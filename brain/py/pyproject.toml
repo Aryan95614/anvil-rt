@@ -1,0 +1,19 @@
+[project]
+name = "brain-ref"
+version = "0.1.0"
+description = "Python reference for the anvil brain (pi0.5) and golden-file writer for the Rust runtime"
+requires-python = ">=3.11"
+dependencies = ["numpy", "torch", "safetensors"]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/brain_ref"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

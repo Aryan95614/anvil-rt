@@ -1,0 +1,3 @@
+//! anvil brain runtime: plain pi0.5 rebuilt in candle, checked against the PyTorch reference (`brain_ref`).
+pub mod gemma;
+pub mod golden;
