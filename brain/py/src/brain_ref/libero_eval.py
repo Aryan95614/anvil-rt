@@ -87,6 +87,21 @@ def use_brain_rt(binary: str, weights: str) -> None:
 
     PI05Pytorch.sample_actions = sample_actions
 
+    import lerobot.scripts.lerobot_eval as le
+
+    make_policy = le.make_policy
+
+    def make_policy_without_network(*a, **kw):
+        """LeRobot's policy minus its 7 GB network: only brain-rt runs it now; preprocessing stays LeRobot's."""
+        import gc
+
+        policy = make_policy(*a, **kw)
+        del policy.model.paligemma_with_expert
+        gc.collect()
+        return policy
+
+    le.make_policy = make_policy_without_network
+
 
 def main() -> None:
     ap = argparse.ArgumentParser()

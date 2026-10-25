@@ -18,3 +18,11 @@ def test_pairs_episodes_across_arms(tmp_path):
     r = summarize(load(tmp_path))["libero_10"]
 
     assert (r["episodes"], r["stock_success"], r["ours_success"], r["both"], r["only_stock"], r["only_ours"]) == (3, 2, 2, 1, 1, 1)
+
+
+def test_skips_suites_without_pairs(tmp_path):
+    d = tmp_path / "stock-libero_spatial-t0"
+    d.mkdir()
+    (d / "eval_info.json").write_text(json.dumps({"per_task": [{"task_id": 0, "metrics": {"successes": [True]}}]}))
+
+    assert summarize(load(tmp_path)) == {}

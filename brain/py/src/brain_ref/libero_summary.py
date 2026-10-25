@@ -37,6 +37,8 @@ def summarize(results: dict[tuple[str, str, int, int], bool]) -> dict:
     for suite in sorted({s for _, s, _, _ in results}):
         pairs = [(results[("stock", s, t, e)], results[("ours", s, t, e)])
                  for (a, s, t, e) in results if a == "stock" and s == suite and ("ours", s, t, e) in results]
+        if not pairs:  # one arm not finished yet
+            continue
         only_stock = sum(a and not b for a, b in pairs)
         only_ours = sum(b and not a for a, b in pairs)
         suites[suite] = {
