@@ -57,11 +57,9 @@ impl Module for QLinear {
             QLinear::Dense(l) => l.forward(x),
             QLinear::W8 { q, scale, bias } => {
                 let w = if x.dtype() == DType::BF16 { dequant_bf16(q, scale)? } else { dequantize(q, scale, x.dtype())? };
-                let y = x.broadcast_matmul(&w.t()?)?;
-                match bias {
-                    Some(b) => y.broadcast_add(&b.to_dtype(y.dtype())?),
-                    None => Ok(y),
-                }
+                // candle's Linear multiplies by the transposed weight without copying it (broadcast_matmul did copy).
+                let bias = bias.as_ref().map(|b| b.to_dtype(x.dtype())).transpose()?;
+                Linear::new(w, bias).forward(x)
             }
         }
     }

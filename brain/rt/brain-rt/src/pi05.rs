@@ -53,6 +53,8 @@ impl Observation {
 /// Wall time of one `sample_actions`, split at the end of the prefix pass (device synchronized).
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 pub struct StepTimes {
+    /// SigLIP over the real cameras (part of `prefix_ms`).
+    pub images_ms: f64,
     pub prefix_ms: f64,
     pub denoise_ms: f64,
 }
@@ -118,17 +120,27 @@ impl Pi05 {
     /// embeddings (1,P,W) and its pad mask (1,P) as 0/1.
     fn embed_prefix(&self, obs: &Observation) -> Result<(Tensor, Tensor)> {
         let (dev, dt) = (&self.device, self.dtype);
+        // All real cameras go through SigLIP as one batch (weights dequantized once, bigger matmuls); a masked
+        // camera's tokens get exactly zero attention, so it gets zeros instead of 27 SigLIP layers.
+        let real: Vec<Tensor> = obs.images.iter().zip(&obs.image_mask).filter(|(_, &r)| r).map(|(i, _)| i.clone()).collect();
+        let tokens = if real.is_empty() {
+            None
+        } else {
+            Some(self.siglip.embed(&Tensor::cat(&real, 0)?.to_device(dev)?.to_dtype(dt)?)?)
+        };
         let mut embs = Vec::new();
         let mut pads = Vec::new();
-        for (img, &real) in obs.images.iter().zip(&obs.image_mask) {
-            // A masked camera's tokens get exactly zero attention, so skip its 27 SigLIP layers.
-            let tokens = if real {
-                self.siglip.embed(&img.to_device(dev)?.to_dtype(dt)?)?
-            } else {
-                Tensor::zeros((1, crate::siglip::PATCHES, crate::siglip::OUT), dt, dev)?
+        let mut next = 0;
+        for &is_real in &obs.image_mask {
+            let t = match (&tokens, is_real) {
+                (Some(all), true) => {
+                    next += 1;
+                    all.narrow(0, next - 1, 1)?
+                }
+                _ => Tensor::zeros((1, crate::siglip::PATCHES, crate::siglip::OUT), dt, dev)?,
             };
-            pads.push(Tensor::full(if real { 1f32 } else { 0f32 }, (1, tokens.dim(1)?), dev)?);
-            embs.push(tokens);
+            pads.push(Tensor::full(if is_real { 1f32 } else { 0f32 }, (1, t.dim(1)?), dev)?);
+            embs.push(t);
         }
         let lang = self.embed_tokens.gather(&obs.ids)?.unsqueeze(0)?.to_device(dev)?.to_dtype(dt)?;
         embs.push((lang * (self.cfg.vlm.width as f64).sqrt())?);
@@ -157,6 +169,8 @@ impl Pi05 {
         let device = &self.device;
         let t0 = std::time::Instant::now();
         let (mut x, prefix_pad) = self.embed_prefix(obs)?;
+        device.synchronize()?;
+        let images_ms = t0.elapsed().as_secs_f64() * 1e3;
         let n_prefix = x.dim(1)?;
         let prefix_mask = make_att_2d_masks(&prefix_pad, &prefix_pad.zeros_like()?)?;
         let prefix_pos = (prefix_pad.cumsum(1)? - 1.0)?;
@@ -198,7 +212,7 @@ impl Pi05 {
         }
         let out = x_t.to_dtype(DType::F32)?.to_device(&Device::Cpu)?;
         device.synchronize()?;
-        Ok((out, StepTimes { prefix_ms, denoise_ms: t1.elapsed().as_secs_f64() * 1e3 }))
+        Ok((out, StepTimes { images_ms, prefix_ms, denoise_ms: t1.elapsed().as_secs_f64() * 1e3 }))
     }
 }
 
