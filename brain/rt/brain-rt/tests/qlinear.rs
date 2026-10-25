@@ -78,3 +78,34 @@ fn fused_dequant_kernel_matches_cpu() {
     let got: Vec<f32> = w.to_dtype(DType::F32).unwrap().to_device(&Device::Cpu).unwrap().flatten_all().unwrap().to_vec1().unwrap();
     assert_eq!(got, reference_bf16(&q, &scale), "kernel must be bit-identical to the CPU path");
 }
+
+fn transposed(v: Vec<f32>, rows: usize, cols: usize) -> Vec<f32> {
+    (0..rows * cols).map(|i| v[(i % rows) * cols + i / rows]).collect()
+}
+
+#[test]
+fn fused_dequant_t_matches_reference_cpu() {
+    let (q, scale) = random_w8(&Device::Cpu);
+
+    let wt = brain_rt::qlinear::dequant_bf16_t(&q, &scale).unwrap();
+
+    assert_eq!(wt.dims(), &[256, 96]);
+    let got: Vec<f32> = wt.to_dtype(DType::F32).unwrap().flatten_all().unwrap().to_vec1().unwrap();
+    assert_eq!(got, transposed(reference_bf16(&q, &scale), 96, 256));
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+fn fused_dequant_t_kernel_matches_cpu() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    // Odd sizes on purpose: tiles must handle edges. 100 rows x 4304 cols uses one scale per row.
+    let q = (candle_core::Tensor::rand(0f32, 255.99, (100, 4304), &Device::Cpu).unwrap()).to_dtype(DType::U8).unwrap();
+    let scale = candle_core::Tensor::rand(1e-4f32, 1e-2, (100, 1), &Device::Cpu).unwrap();
+
+    let gpu = brain_rt::qlinear::dequant_bf16_t(&q.to_device(&dev).unwrap(), &scale.to_device(&dev).unwrap()).unwrap();
+    let cpu = brain_rt::qlinear::dequant_bf16_t(&q, &scale).unwrap();
+
+    let a: Vec<f32> = gpu.to_dtype(DType::F32).unwrap().to_device(&Device::Cpu).unwrap().flatten_all().unwrap().to_vec1().unwrap();
+    let b: Vec<f32> = cpu.to_dtype(DType::F32).unwrap().flatten_all().unwrap().to_vec1().unwrap();
+    assert_eq!(a, b);
+}

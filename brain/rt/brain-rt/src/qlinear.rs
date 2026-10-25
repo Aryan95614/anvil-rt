@@ -5,10 +5,12 @@
 pub const GROUP: usize = 128;
 
 use candle_core::{CpuStorage, CustomOp2, DType, Layout, Module, Result, Shape, Tensor};
-use candle_nn::{Init, Linear, VarBuilder};
+use candle_nn::{Init, VarBuilder};
 
+/// Weights are kept transposed, `wt` = W^T (in, out) contiguous: candle multiplies a contiguous right-hand side ~1.8x
+/// faster than a transposed view on the Orin (`examples/layer_profile.rs`).
 pub enum QLinear {
-    Dense(Linear),
+    Dense { wt: Tensor, bias: Option<Tensor> },
     W8 { q: Tensor, scale: Tensor, bias: Option<Tensor> },
 }
 
@@ -17,11 +19,9 @@ impl QLinear {
     /// VarBuilder's dtype (for layers that run many times per chunk); otherwise each call dequantizes.
     pub fn load(in_dim: usize, out_dim: usize, bias: bool, vb: VarBuilder, dequant_once: bool) -> Result<Self> {
         if !vb.contains_tensor("weight.q") {
-            return Ok(QLinear::Dense(if bias {
-                candle_nn::linear(in_dim, out_dim, vb)?
-            } else {
-                candle_nn::linear_no_bias(in_dim, out_dim, vb)?
-            }));
+            let wt = vb.get((out_dim, in_dim), "weight")?.t()?.contiguous()?;
+            let bias = if bias { Some(vb.get(out_dim, "bias")?) } else { None };
+            return Ok(QLinear::Dense { wt, bias });
         }
         let q = vb.get_with_hints_dtype((out_dim, in_dim), "weight.q", Init::Const(0.), DType::U8)?;
         let scale = if in_dim % GROUP == 0 {
@@ -33,7 +33,7 @@ impl QLinear {
         let bias = if bias { Some(vb.get(out_dim, "bias")?) } else { None };
         if dequant_once {
             // Keep only the dequantized copy: holding the int8 one too would cost another 0.43 GB for the expert.
-            return Ok(QLinear::Dense(Linear::new(dequantize(&q, &scale, vb.dtype())?, bias)));
+            return Ok(QLinear::Dense { wt: dequantize(&q, &scale, vb.dtype())?.t()?.contiguous()?, bias });
         }
         Ok(QLinear::W8 { q, scale, bias })
     }
@@ -53,14 +53,26 @@ fn dequantize(q: &Tensor, scale: &Tensor, dtype: DType) -> Result<Tensor> {
 
 impl Module for QLinear {
     fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        match self {
-            QLinear::Dense(l) => l.forward(x),
+        let (wt, bias) = match self {
+            QLinear::Dense { wt, bias } => (wt.to_dtype(x.dtype())?, bias),
             QLinear::W8 { q, scale, bias } => {
-                let w = if x.dtype() == DType::BF16 { dequant_bf16(q, scale)? } else { dequantize(q, scale, x.dtype())? };
-                // candle's Linear multiplies by the transposed weight without copying it (broadcast_matmul did copy).
-                let bias = bias.as_ref().map(|b| b.to_dtype(x.dtype())).transpose()?;
-                Linear::new(w, bias).forward(x)
+                let wt = if x.dtype() == DType::BF16 {
+                    dequant_bf16_t(q, scale)?
+                } else {
+                    dequantize(q, scale, x.dtype())?.t()?.contiguous()?
+                };
+                (wt, bias)
             }
+        };
+        let dims = x.dims().to_vec();
+        let (in_dim, out_dim) = wt.dims2()?;
+        let rows = x.elem_count() / in_dim;
+        let mut out_dims = dims.clone();
+        *out_dims.last_mut().unwrap() = out_dim;
+        let y = x.reshape((rows, in_dim))?.matmul(&wt)?.reshape(out_dims)?;
+        match bias {
+            Some(b) => y.broadcast_add(&b.to_dtype(y.dtype())?),
+            None => Ok(y),
         }
     }
 }
@@ -72,6 +84,55 @@ pub fn dequant_bf16(q: &Tensor, scale: &Tensor) -> Result<Tensor> {
 }
 
 struct W8Dequant;
+
+/// Like [`dequant_bf16`] but returns W^T, shape (cols, rows), contiguous (CUDA: tiled transpose kernel).
+pub fn dequant_bf16_t(q: &Tensor, scale: &Tensor) -> Result<Tensor> {
+    q.apply_op2_no_bwd(scale, &W8DequantT)
+}
+
+struct W8DequantT;
+
+impl CustomOp2 for W8DequantT {
+    fn name(&self) -> &'static str {
+        "w8-dequant-bf16-t"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout) -> Result<(CpuStorage, Shape)> {
+        let (CpuStorage::BF16(w), shape) = W8Dequant.cpu_fwd(s1, l1, s2, l2)? else { unreachable!() };
+        let (rows, cols) = shape.dims2()?;
+        let wt = (0..rows * cols).map(|i| w[(i % rows) * cols + i / rows]).collect();
+        Ok((CpuStorage::BF16(wt), Shape::from((cols, rows))))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let (rows, cols, group) = dims(l1, l2)?;
+        let dev = &s1.device;
+        let q = s1.as_cuda_slice::<u8>()?.slice(l1.start_offset()..);
+        let s = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
+        // SAFETY: every element is written by the kernel before anyone reads it.
+        let out = unsafe { dev.alloc::<half::bf16>(rows * cols)? };
+        let func = dev.get_or_load_custom_func("w8_dequant_bf16_t", "brain_w8_dequant", W8_PTX)?;
+        let (r, c, g) = (rows as u32, cols as u32, group as u32);
+        let cfg = LaunchConfig { grid_dim: (c.div_ceil(32), r.div_ceil(32), 1), block_dim: (32, 8, 1), shared_mem_bytes: 0 };
+        let mut b = func.builder();
+        b.arg(&q).arg(&s).arg(&out).arg(&r).arg(&c).arg(&g);
+        // SAFETY: argument types and order match the kernel signature.
+        unsafe { b.launch(cfg) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from((cols, rows))))
+    }
+}
+
+#[cfg(feature = "cuda")]
+const W8_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/w8_dequant.ptx"));
 
 /// (rows, cols, group) for a (rows, cols) u8 weight and a (rows, groups) f32 scale, both contiguous.
 fn dims(l1: &Layout, l2: &Layout) -> Result<(usize, usize, usize)> {
@@ -112,14 +173,13 @@ impl CustomOp2 for W8Dequant {
     ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
-        const PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/w8_dequant.ptx"));
         let (rows, cols, group) = dims(l1, l2)?;
         let dev = &s1.device;
         let q = s1.as_cuda_slice::<u8>()?.slice(l1.start_offset()..);
         let s = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
         // SAFETY: every element is written by the kernel before anyone reads it.
         let out = unsafe { dev.alloc::<half::bf16>(rows * cols)? };
-        let func = dev.get_or_load_custom_func("w8_dequant_bf16", "brain_w8_dequant", PTX)?;
+        let func = dev.get_or_load_custom_func("w8_dequant_bf16", "brain_w8_dequant", W8_PTX)?;
         let (r, c, g) = (rows as u32, cols as u32, group as u32);
         let mut b = func.builder();
         b.arg(&q).arg(&s).arg(&out).arg(&r).arg(&c).arg(&g);
