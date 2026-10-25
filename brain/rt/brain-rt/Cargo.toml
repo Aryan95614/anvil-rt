@@ -15,6 +15,7 @@ thiserror = "1"
 clap = { version = "4", features = ["derive"] }
 memmap2 = "0.9"
 half = "2"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

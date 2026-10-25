@@ -54,3 +54,28 @@ fn w8_sample_actions_vs_stock() {
     run_case_with("e2e_three_cameras", Some(dir.clone()), 0.05);
     run_case_with("e2e_one_camera", Some(dir), 0.05);
 }
+
+// A real prompt end to end: the task string and robot state go through brain-rt's own normalization, state bins and
+// tokenizer; the actions must match stock LeRobot fed with ids from Google's SentencePiece (brain_ref.prompt).
+#[test]
+fn task_prompt_end_to_end() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../golden/local/e2e_task_prompt.safetensors");
+    let (Some(dir), true, Ok(tok)) =
+        (default_checkpoint_dir(), path.exists(), brain_rt::prompt::PromptTokenizer::from_default_dir())
+    else {
+        eprintln!("skipped: needs the checkpoint, `make tokenizer` and dump_e2e");
+        return;
+    };
+    let mut g = load_golden(&path).unwrap();
+    let v = |k: &str| g.tensors[k].to_dtype(DType::F64).unwrap().to_vec1::<f64>().unwrap();
+    let (ids, mask) = brain_rt::prompt::prompt_tensors(&tok, &g.meta["task"], &v("state"), &v("state_q01"), &v("state_q99")).unwrap();
+    assert_eq!(ids.to_dtype(DType::F32).unwrap().to_vec2::<f32>().unwrap(), g.tensors["ids"].to_vec2::<f32>().unwrap());
+    g.tensors.insert("ids".into(), ids);
+    g.tensors.insert("id_mask".into(), mask);
+    let model = Pi05::load(&dir, &Pi05Config::base(), DType::F32, &Device::Cpu).unwrap();
+
+    let actions = model.sample_actions(&Observation::from_tensors(&g.tensors).unwrap(), &g.tensors["noise"]).unwrap();
+
+    let diff = assert_close(&actions, &g.tensors["output"], 1e-3).unwrap();
+    println!("task prompt end to end: max abs diff {diff:e}");
+}

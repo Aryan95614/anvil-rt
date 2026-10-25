@@ -54,6 +54,10 @@ enum Cmd {
         /// timed repeats after one warm-up; timings go to stderr as JSON
         #[arg(long, default_value_t = 0)]
         repeat: usize,
+        /// Build the prompt from this task and the obs file's `state`, `state_q01`, `state_q99` (1-D) instead of
+        /// using its `ids`/`id_mask` (needs `make tokenizer`).
+        #[arg(long)]
+        task: Option<String>,
     },
 }
 
@@ -92,11 +96,21 @@ fn run(
     device: &str,
     dtype: &str,
     repeat: usize,
+    task: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let cfg = Pi05Config::base();
     let (run_device, run_dtype) = (parse_device(device)?, parse_dtype(dtype)?);
     let device = candle_core::Device::Cpu;
-    let inputs = candle_core::safetensors::load(&obs, &device)?;
+    let mut inputs = candle_core::safetensors::load(&obs, &device)?;
+    if let Some(task) = task {
+        let vec = |k: &str| -> Result<Vec<f64>, Box<dyn std::error::Error + Send + Sync>> {
+            Ok(inputs.get(k).ok_or(format!("obs file lacks `{k}`"))?.to_dtype(candle_core::DType::F64)?.flatten_all()?.to_vec1()?)
+        };
+        let tok = brain_rt::prompt::PromptTokenizer::from_default_dir()?;
+        let (ids, mask) = brain_rt::prompt::prompt_tensors(&tok, &task, &vec("state")?, &vec("state_q01")?, &vec("state_q99")?)?;
+        inputs.insert("ids".into(), ids);
+        inputs.insert("id_mask".into(), mask);
+    }
     let noise = match noise {
         Some(path) => candle_core::safetensors::load(&path, &device)?.remove("noise").ok_or("no `noise` tensor")?,
         None => match inputs.get("noise") {
@@ -145,7 +159,7 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
-        Cmd::Run { weights, obs, noise, out, device, dtype, repeat } => match run(weights, obs, noise, out, &device, &dtype, repeat) {
+        Cmd::Run { weights, obs, noise, out, device, dtype, repeat, task } => match run(weights, obs, noise, out, &device, &dtype, repeat, task) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");
