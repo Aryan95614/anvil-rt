@@ -36,3 +36,65 @@ extern "C" __global__ void geglu_bf16(const __nv_bfloat16* __restrict__ g, const
         out[i] = __float2bfloat16_rn(y * __bfloat162float(u[i]));
     }
 }
+
+// Rotary embedding (rotate-half layout) fused with the head transpose: x is read through its strides (a projection's
+// (B,T,H,D) memory viewed as (B,H,T,D)) and written contiguous (B,H,T,D). cos/sin are f32 (B,T,D).
+extern "C" __global__ void rope_bf16(const __nv_bfloat16* __restrict__ x, const float* __restrict__ cos,
+                                     const float* __restrict__ sin, __nv_bfloat16* __restrict__ out, unsigned int B,
+                                     unsigned int H, unsigned int T, unsigned int D, long long sb, long long sh,
+                                     long long st, long long sd) {
+    const size_t n = (size_t)B * H * T * D;
+    const unsigned int half = D / 2;
+    for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n; i += (size_t)blockDim.x * gridDim.x) {
+        const unsigned int d = i % D, t = (i / D) % T, h = (i / ((size_t)D * T)) % H;
+        const size_t b = i / ((size_t)D * T * H);
+        const long long base = b * sb + h * sh + t * st;
+        const float xi = __bfloat162float(x[base + d * sd]);
+        const float xr = d < half ? -__bfloat162float(x[base + (d + half) * sd]) : __bfloat162float(x[base + (d - half) * sd]);
+        const size_t cs = (b * T + t) * D + d;
+        out[i] = __float2bfloat16_rn(xi * cos[cs] + xr * sin[cs]);
+    }
+}
+
+// Attention probabilities for one-KV-head attention with the H query heads stacked: raw is (B, H*T, S) = q @ k^T,
+// mask (B, T, S) with 1 = may attend. out = softmax(raw * scale + (mask ? 0 : mask_value)) per row, f32 math.
+extern "C" __global__ void masked_softmax_bf16(const __nv_bfloat16* __restrict__ raw, const float* __restrict__ mask,
+                                               __nv_bfloat16* __restrict__ out, unsigned int H, unsigned int T,
+                                               unsigned int S, float scale, float mask_value) {
+    const size_t row = blockIdx.x;
+    const size_t b = row / ((size_t)H * T);
+    const unsigned int t = (row % ((size_t)H * T)) % T;
+    const __nv_bfloat16* r = raw + row * S;
+    const float* m = mask + (b * T + t) * S;
+    __shared__ float red[32];
+    float mx = -INFINITY;
+    for (unsigned int s = threadIdx.x; s < S; s += blockDim.x)
+        mx = fmaxf(mx, __bfloat162float(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value));
+    for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffff, mx, o));
+    if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = mx;
+    __syncthreads();
+    if (threadIdx.x < 32) {
+        float v = threadIdx.x < (blockDim.x >> 5) ? red[threadIdx.x] : -INFINITY;
+        for (int o = 16; o > 0; o >>= 1) v = fmaxf(v, __shfl_xor_sync(0xffffffff, v, o));
+        if (threadIdx.x == 0) red[0] = v;
+    }
+    __syncthreads();
+    mx = red[0];
+    __syncthreads();
+    float sum = 0.f;
+    for (unsigned int s = threadIdx.x; s < S; s += blockDim.x)
+        sum += __expf(__bfloat162float(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value) - mx);
+    for (int o = 16; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffff, sum, o);
+    if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = sum;
+    __syncthreads();
+    if (threadIdx.x < 32) {
+        float v = threadIdx.x < (blockDim.x >> 5) ? red[threadIdx.x] : 0.f;
+        for (int o = 16; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffff, v, o);
+        if (threadIdx.x == 0) red[0] = v;
+    }
+    __syncthreads();
+    const float inv = 1.f / red[0];
+    for (unsigned int s = threadIdx.x; s < S; s += blockDim.x)
+        out[row * S + s] = __float2bfloat16_rn(
+            __expf(__bfloat162float(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value) - mx) * inv);
+}

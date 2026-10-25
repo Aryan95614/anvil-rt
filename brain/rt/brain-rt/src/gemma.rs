@@ -85,6 +85,9 @@ impl Rope {
 
     /// Applies the rotation to `x` of shape (B, H, T, head_dim).
     pub fn apply(x: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
+        if x.dtype() == candle_core::DType::BF16 {
+            return crate::fused::rope_bf16(x, cos, sin); // one pass, writes (B,H,T,D) contiguous
+        }
         let half = x.dim(D::Minus1)? / 2;
         let x1 = x.narrow(D::Minus1, 0, half)?;
         let x2 = x.narrow(D::Minus1, half, half)?;
@@ -99,6 +102,23 @@ impl Rope {
 pub fn attention(q: &Tensor, k: &Tensor, v: &Tensor, mask: &Tensor, scale: f64) -> Result<Tensor> {
     let (b, h, t, d) = q.dims4()?;
     let s = k.dim(2)?;
+    if k.dim(1)? == 1 {
+        // pi0.5 has one KV head: stack the H query heads into one (B, H*T, D) @ (B, D, S) matmul. No per-head copies
+        // of K/V and a contiguous right-hand side (candle's matmul on a transposed view is ~1.8x slower).
+        let q = q.contiguous()?.reshape((b, h * t, d))?;
+        let raw = q.matmul(&k.squeeze(1)?.t()?.contiguous()?)?;
+        let probs = if raw.dtype() == candle_core::DType::BF16 {
+            crate::fused::masked_softmax_bf16(&raw, mask, scale, h)?
+        } else {
+            let bias = ((mask.to_dtype(candle_core::DType::F32)?.affine(-1.0, 1.0))? * MASK_VALUE)?
+                .unsqueeze(1)?
+                .broadcast_as((b, h, t, s))?
+                .reshape((b, h * t, s))?;
+            candle_nn::ops::softmax_last_dim(&((raw.to_dtype(candle_core::DType::F32)? * scale)? + bias)?)?.to_dtype(q.dtype())?
+        };
+        let out = probs.matmul(&v.squeeze(1)?.contiguous()?)?;
+        return out.reshape((b, h, t, d))?.transpose(1, 2)?.reshape((b, t, h * d));
+    }
     let k = k.broadcast_as((b, h, s, d))?.contiguous()?;
     let v = v.broadcast_as((b, h, s, d))?.contiguous()?;
     let scores = (q.contiguous()?.matmul(&k.t()?)? * scale)?;

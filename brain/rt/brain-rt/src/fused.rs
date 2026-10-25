@@ -130,3 +130,150 @@ impl CustomOp2 for GeGlu {
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
     }
 }
+
+/// Rotary embedding fused with the head transpose: x (B,H,T,D) bf16, any strides; cos/sin (B,T,D) f32.
+/// Returns contiguous (B,H,T,D) bf16.
+pub fn rope_bf16(x: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
+    x.apply_op3_no_bwd(&cos.contiguous()?, &sin.contiguous()?, &RopeOp)
+}
+
+/// softmax(raw * scale + (mask ? 0 : MASK_VALUE)) per row, f32 math. raw (B, H*T, S) bf16 = q @ k^T with the H query
+/// heads stacked (one KV head); mask (B, T, S) f32 0/1.
+pub fn masked_softmax_bf16(raw: &Tensor, mask: &Tensor, scale: f64, heads: usize) -> Result<Tensor> {
+    raw.apply_op2_no_bwd(&mask.to_dtype(candle_core::DType::F32)?.contiguous()?, &MaskedSoftmax { scale: scale as f32, heads })
+}
+
+fn f32s<'a>(s: &'a CpuStorage, l: &Layout, what: &str) -> Result<&'a [f32]> {
+    match s {
+        CpuStorage::F32(v) if l.is_contiguous() => Ok(&v[l.start_offset()..l.start_offset() + l.shape().elem_count()]),
+        _ => candle_core::bail!("{what}: expects contiguous f32"),
+    }
+}
+
+struct RopeOp;
+
+impl candle_core::CustomOp3 for RopeOp {
+    fn name(&self) -> &'static str {
+        "brain-rope-bf16"
+    }
+
+    fn cpu_fwd(
+        &self,
+        s1: &CpuStorage,
+        l1: &Layout,
+        s2: &CpuStorage,
+        l2: &Layout,
+        s3: &CpuStorage,
+        l3: &Layout,
+    ) -> Result<(CpuStorage, Shape)> {
+        let CpuStorage::BF16(x) = s1 else { candle_core::bail!("rope: x must be bf16") };
+        let (cos, sin) = (f32s(s2, l2, "rope cos")?, f32s(s3, l3, "rope sin")?);
+        let (b, h, t, d) = l1.shape().dims4()?;
+        let st = l1.stride();
+        let half = d / 2;
+        let mut out = Vec::with_capacity(b * h * t * d);
+        for (bi, hi, ti, di) in (0..b).flat_map(|bi| (0..h).flat_map(move |hi| (0..t).flat_map(move |ti| (0..d).map(move |di| (bi, hi, ti, di))))) {
+            let base = l1.start_offset() + bi * st[0] + hi * st[1] + ti * st[2];
+            let xi = x[base + di * st[3]].to_f32();
+            let xr = if di < half { -x[base + (di + half) * st[3]].to_f32() } else { x[base + (di - half) * st[3]].to_f32() };
+            let cs = (bi * t + ti) * d + di;
+            out.push(bf16::from_f32(xi * cos[cs] + xr * sin[cs]));
+        }
+        Ok((CpuStorage::BF16(out), Shape::from((b, h, t, d))))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+        s3: &candle_core::CudaStorage,
+        l3: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let (b, h, t, d) = l1.shape().dims4()?;
+        let st: Vec<i64> = l1.stride().iter().map(|&s| s as i64).collect();
+        let dev = &s1.device;
+        let x = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
+        let cos = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
+        let sin = s3.as_cuda_slice::<f32>()?.slice(l3.start_offset()..);
+        let n = b * h * t * d;
+        // SAFETY: every element is written by the kernel.
+        let out = unsafe { dev.alloc::<bf16>(n)? };
+        let func = dev.get_or_load_custom_func("rope_bf16", "brain_fused", PTX)?;
+        let (bb, hh, tt, dd) = (b as u32, h as u32, t as u32, d as u32);
+        let mut bl = func.builder();
+        bl.arg(&x).arg(&cos).arg(&sin).arg(&out).arg(&bb).arg(&hh).arg(&tt).arg(&dd);
+        bl.arg(&st[0]).arg(&st[1]).arg(&st[2]).arg(&st[3]);
+        // SAFETY: argument types and order match the kernel signature.
+        unsafe { bl.launch(LaunchConfig::for_num_elems(n as u32)) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from((b, h, t, d))))
+    }
+}
+
+struct MaskedSoftmax {
+    scale: f32,
+    heads: usize,
+}
+
+impl MaskedSoftmax {
+    fn dims(&self, l1: &Layout, l2: &Layout) -> Result<(usize, usize, usize, usize)> {
+        let (b, ht, s) = l1.shape().dims3()?;
+        let (mb, t, ms) = l2.shape().dims3()?;
+        if !l1.is_contiguous() || mb != b || ms != s || t * self.heads != ht {
+            candle_core::bail!("masked softmax: raw {:?} vs mask {:?} with {} heads", l1.dims(), l2.dims(), self.heads);
+        }
+        Ok((b, self.heads, t, s))
+    }
+}
+
+impl CustomOp2 for MaskedSoftmax {
+    fn name(&self) -> &'static str {
+        "brain-masked-softmax-bf16"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout) -> Result<(CpuStorage, Shape)> {
+        let (_, h, t, s) = self.dims(l1, l2)?;
+        let (raw, mask) = (bf16s(s1, l1, "softmax raw")?, f32s(s2, l2, "softmax mask")?);
+        let mv = crate::gemma::MASK_VALUE as f32;
+        let mut out = Vec::with_capacity(raw.len());
+        for (row, r) in raw.chunks(s).enumerate() {
+            let (bi, ti) = (row / (h * t), (row % (h * t)) % t);
+            let m = &mask[(bi * t + ti) * s..(bi * t + ti + 1) * s];
+            let v: Vec<f32> = r.iter().zip(m).map(|(x, m)| x.to_f32() * self.scale + if *m > 0.5 { 0.0 } else { mv }).collect();
+            let mx = v.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+            let sum: f32 = v.iter().map(|x| (x - mx).exp()).sum();
+            out.extend(v.iter().map(|x| bf16::from_f32((x - mx).exp() / sum)));
+        }
+        Ok((CpuStorage::BF16(out), l1.shape().clone()))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let (b, h, t, s) = self.dims(l1, l2)?;
+        let dev = &s1.device;
+        let raw = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
+        let mask = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
+        // SAFETY: every element is written by the kernel.
+        let out = unsafe { dev.alloc::<bf16>(b * h * t * s)? };
+        let func = dev.get_or_load_custom_func("masked_softmax_bf16", "brain_fused", PTX)?;
+        let (hh, tt, ss, scale, mv) = (h as u32, t as u32, s as u32, self.scale, crate::gemma::MASK_VALUE as f32);
+        let mut bl = func.builder();
+        bl.arg(&raw).arg(&mask).arg(&out).arg(&hh).arg(&tt).arg(&ss).arg(&scale).arg(&mv);
+        let cfg = LaunchConfig { grid_dim: ((b * h * t) as u32, 1, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
+        // SAFETY: argument types and order match the kernel signature.
+        unsafe { bl.launch(cfg) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
+    }
+}
