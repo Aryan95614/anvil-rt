@@ -16,7 +16,17 @@ pi0.5 in full precision (f32); actions reach about 0.9.
 | 6 | Fused RMSNorm, fused gelu x up | 2.23 s | kernels within one bf16 step; layer error unchanged | yes |
 | 7 | Fused rotary + masked softmax; one-KV-head attention as one matmul | 1.51 s | 0.0016 / 0.053 (mean unchanged) | yes (bf16 rounding only) |
 | 8 | Action expert kept unquantized (no extra memory) | 1.52 s | 0.0016 / 0.045 | improves accuracy |
-| 9 | CUDA Graph replay of the denoising step | **1.48 s** | bit-identical to step 8 | yes |
+| 9 | CUDA Graph replay of the denoising step | 1.48 s | bit-identical to step 8 | yes |
+| 10 | 8-bit weights stored pre-transposed: dequantize is a streaming pass, no transpose | 1.29 s | bit-identical to step 9 | yes |
+| 11 | Masked cameras and prompt padding dropped from the prefix (968 -> 800 tokens here) | **1.21 s** | f32: exact (4e-6); bf16: 0.0051 / 0.074 on LIBERO frames (step 9: 0.0044 / 0.045) | yes (bf16 rounding only) |
+
+With two cameras (LIBERO, prefix 968 -> ~560 tokens) step 11 is 1.17 -> 0.93 s per chunk.
+
+**Task success (LIBERO simulator, Oct 25):** LIBERO-fine-tuned pi0.5 (`lerobot/pi05_libero_finetuned`), stock LeRobot vs
+ours (8-bit, Rust), same scenes and seeds, 100 episodes each: **85 / 100 vs 85 / 100**. LIBERO-Spatial 42 vs 45 / 50,
+LIBERO-10 43 vs 40 / 50; every disagreement is a single episode either way (exact McNemar p = 0.25 per suite). No
+measurable loss in task success. (Ours ran on CPU in f32 there, so this tests the 8-bit step; the GPU kernels differ
+from it only by bf16 rounding.)
 
 **The point:** after making it fit (step 2), every speedup is lossless. The mean error stays at 0.0016 from 7.04 s down
 to 1.48 s (4.8x), and each step is either bit-identical or differs only by bf16 rounding (checked against Rust CPU twins

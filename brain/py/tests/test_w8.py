@@ -80,4 +80,52 @@ def test_convert_strips_finetune_prefix(tmp_path):
     convert(tmp_path, tmp_path / "w8.safetensors", "test")
 
     with safe_open(str(tmp_path / "w8.safetensors"), framework="pt") as f:
-        assert sorted(f.keys()) == sorted([lin + ".q", lin + ".scale", "time_mlp_in.bias"])
+        assert sorted(f.keys()) == sorted([lin + ".qt", lin + ".scale_t", "time_mlp_in.bias"])
+        assert f.get_tensor(lin + ".qt").shape == (256, 4) and f.get_tensor(lin + ".scale_t").shape == (2, 4)
+
+
+def test_transpose_for_runtime():
+    from brain_ref.w8 import quantize, transpose_for_runtime
+
+    for w in (torch.randn(8, 256), torch.randn(8, 4304)):
+        q, scale = quantize(w)
+        qt, st = transpose_for_runtime(q, scale)
+
+        assert torch.equal(qt.T, q)
+        assert st.shape == ((2, 8) if w.shape[1] == 256 else (1, 8))
+
+
+def test_relayout_keeps_int8_values(tmp_path):
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+
+    from brain_ref.w8 import quantize, relayout
+
+    q, scale = quantize(torch.randn(8, 256))
+    save_file({"a.weight.q": q, "a.weight.scale": scale, "b.bias": torch.ones(3)}, str(tmp_path / "old.safetensors"))
+
+    relayout(tmp_path / "old.safetensors", tmp_path / "new.safetensors")
+
+    with safe_open(str(tmp_path / "new.safetensors"), framework="pt") as f:
+        assert sorted(f.keys()) == ["a.weight.qt", "a.weight.scale_t", "b.bias"]
+        assert torch.equal(f.get_tensor("a.weight.qt").T, q) and torch.equal(f.get_tensor("a.weight.scale_t").T, scale)
+        assert f.metadata()["format"] == "brain-w8t"
+
+
+def test_rotation_preserves_products_and_shrinks_outlier_error():
+    from brain_ref.w8 import dequantize, hadamard, quantize, rot_block, rotate_input
+
+    h = hadamard(128)
+    torch.testing.assert_close(h @ h, torch.eye(128), atol=1e-6, rtol=0)
+    assert [rot_block(n) for n in (2048, 16384, 1152, 4304)] == [128, 128, 128, 16]
+    torch.manual_seed(0)
+    w, x = torch.randn(64, 512), torch.randn(5, 512)
+    w[:, 7] *= 50  # one outlier input channel, as real layers have
+
+    wr = rotate_input(w)
+    xr = (x.reshape(5, 4, 128) @ h).reshape(5, 512)
+
+    torch.testing.assert_close(xr @ wr.T, x @ w.T, atol=1e-3, rtol=1e-4)
+    plain = (x @ dequantize(*quantize(w)).T - x @ w.T).abs().mean()
+    rotated = (xr @ dequantize(*quantize(wr)).T - x @ w.T).abs().mean()
+    assert rotated < plain

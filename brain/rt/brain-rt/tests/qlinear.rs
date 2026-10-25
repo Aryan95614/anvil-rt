@@ -109,3 +109,74 @@ fn fused_dequant_t_kernel_matches_cpu() {
     let b: Vec<f32> = cpu.to_dtype(DType::F32).unwrap().flatten_all().unwrap().to_vec1().unwrap();
     assert_eq!(a, b);
 }
+
+/// Old layout (q (out, in), scale (out, groups)) -> pre-transposed (qt (in, out), st (groups, out)).
+fn to_t(q: &candle_core::Tensor, scale: &candle_core::Tensor) -> (candle_core::Tensor, candle_core::Tensor) {
+    (q.t().unwrap().contiguous().unwrap(), scale.t().unwrap().contiguous().unwrap())
+}
+
+fn bits(t: &candle_core::Tensor) -> Vec<f32> {
+    t.to_dtype(DType::F32).unwrap().to_device(&Device::Cpu).unwrap().flatten_all().unwrap().to_vec1().unwrap()
+}
+
+#[test]
+fn pre_transposed_dequant_is_bit_identical_cpu() {
+    let (q, scale) = random_w8(&Device::Cpu);
+    let rq = (candle_core::Tensor::rand(0f32, 255.99, (104, 4304), &Device::Cpu).unwrap()).to_dtype(DType::U8).unwrap();
+    let rs = candle_core::Tensor::rand(1e-4f32, 1e-2, (104, 1), &Device::Cpu).unwrap(); // per-row: 128 does not divide 4304
+
+    for (q, s) in [(q, scale), (rq, rs)] {
+        let (qt, st) = to_t(&q, &s);
+        assert_eq!(bits(&brain_rt::qlinear::dequant_t_bf16(&qt, &st).unwrap()), bits(&brain_rt::qlinear::dequant_bf16_t(&q, &s).unwrap()));
+    }
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+fn pre_transposed_dequant_kernel_is_bit_identical() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    let q = (candle_core::Tensor::rand(0f32, 255.99, (2048, 4304), &Device::Cpu).unwrap()).to_dtype(DType::U8).unwrap();
+    let s = candle_core::Tensor::rand(1e-4f32, 1e-2, (2048, 1), &Device::Cpu).unwrap();
+    let (gq, gs) = random_w8(&Device::Cpu);
+
+    for (q, s) in [(q, s), (gq, gs)] {
+        let (qt, st) = to_t(&q, &s);
+        let gpu = brain_rt::qlinear::dequant_t_bf16(&qt.to_device(&dev).unwrap(), &st.to_device(&dev).unwrap()).unwrap();
+        assert_eq!(bits(&gpu), bits(&brain_rt::qlinear::dequant_bf16_t(&q, &s).unwrap()));
+    }
+}
+
+#[test]
+fn pre_transposed_layout_loads_and_matches() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../golden/w8_linear.safetensors");
+    let mut tensors = candle_core::safetensors::load(&path, &Device::Cpu).unwrap();
+    let g = load_golden(&path).unwrap();
+    let (qt, st) = to_t(&tensors["weight.q"], &tensors["weight.scale"]);
+    tensors.retain(|k, _| !k.starts_with("weight"));
+    tensors.insert("weight.qt".into(), qt);
+    tensors.insert("weight.scale_t".into(), st);
+    let vb = VarBuilder::from_tensors(tensors, DType::F32, &Device::Cpu);
+
+    let lin = QLinear::load(256, 96, false, vb, false).unwrap();
+
+    assert!(lin.is_w8());
+    assert_close_rel(&lin.forward(&g.tensors["input"]).unwrap(), &g.tensors["output"], 1e-5).unwrap();
+}
+
+#[test]
+fn hadamard_rotation_is_exact_in_f32() {
+    use brain_rt::qlinear::{hadamard, rot_block, rotate};
+    let dev = Device::Cpu;
+    assert_eq!([2048, 16384, 1152, 4304].map(rot_block), [128, 128, 128, 16]);
+    let h = hadamard(128, &dev).unwrap();
+    let eye = candle_core::Tensor::eye(128, DType::F32, &dev).unwrap();
+    assert_close_rel(&h.matmul(&h).unwrap(), &eye, 1e-6).unwrap();
+    let w = candle_core::Tensor::randn(0f32, 1f32, (96, 256), &dev).unwrap();
+    let x = candle_core::Tensor::randn(0f32, 1f32, (5, 256), &dev).unwrap();
+
+    // W·H per 128-block of inputs, as brain_ref.w8.rotate_input stores it; rotate(x)·(W·H)ᵀ must equal x·Wᵀ.
+    let wr = w.reshape((96 * 2, 128)).unwrap().matmul(&h).unwrap().reshape((96, 256)).unwrap();
+    let y = rotate(&x, &h).unwrap().matmul(&wr.t().unwrap()).unwrap();
+
+    assert_close_rel(&y, &x.matmul(&w.t().unwrap()).unwrap(), 1e-5).unwrap();
+}

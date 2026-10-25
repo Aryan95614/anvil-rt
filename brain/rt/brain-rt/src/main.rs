@@ -50,6 +50,12 @@ enum Cmd {
         /// real action dimensions to score (LIBERO: 7; the model pads to 32)
         #[arg(long, default_value_t = 7)]
         action_dims: usize,
+        /// run brain-rt on only the first N seeds (the stock bars still use all of them)
+        #[arg(long)]
+        seeds: Option<usize>,
+        /// W8A8 study: round every W8 layer's input to int8 per token (see `qlinear::set_a8`)
+        #[arg(long)]
+        a8: bool,
     },
     /// Run pi0.5 once: observation file in, 50x32 normalized action chunk out (JSON).
     Run {
@@ -135,8 +141,11 @@ fn parse_dtype(d: &str) -> Result<candle_core::DType, Box<dyn std::error::Error 
     })
 }
 
-fn eval(weights: PathBuf, dir: PathBuf, device: &str, dtype: &str, dims: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let model = Pi05::load(&weights, &Pi05Config::base(), parse_dtype(dtype)?, &parse_device(device)?)?;
+#[allow(clippy::too_many_arguments)]
+fn eval(weights: PathBuf, dir: PathBuf, device: &str, dtype: &str, dims: usize, seeds: Option<usize>, a8: bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    brain_rt::qlinear::set_a8(a8);
+    let dev = parse_device(device)?;
+    let model = Pi05::load(&weights, &config_for(&dev), parse_dtype(dtype)?, &dev)?;
     let mut files: Vec<_> = std::fs::read_dir(&dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "safetensors")).collect();
     files.sort();
     let mut frames = Vec::new();
@@ -145,7 +154,7 @@ fn eval(weights: PathBuf, dir: PathBuf, device: &str, dtype: &str, dims: usize) 
         let obs = Observation::from_tensors(&g.tensors)?;
         let k = g.meta["seeds"].parse::<usize>()?;
         let mut ours = Vec::new();
-        for s in 0..k {
+        for s in 0..seeds.unwrap_or(k).min(k) {
             ours.push(model.sample_actions(&obs, &g.tensors[&format!("noise_{s}")])?);
         }
         let stock: Vec<_> = (0..k).map(|s| g.tensors[&format!("f32_{s}")].clone()).collect();
@@ -154,7 +163,7 @@ fn eval(weights: PathBuf, dir: PathBuf, device: &str, dtype: &str, dims: usize) 
         eprintln!("{}: ours {:.5}/{:.4}  stock-bf16 {:?}/{:?}  seed spread {:.4}/{:.3}", f.display(), c.ours_mean, c.ours_max, c.bf16_mean, c.bf16_max, c.spread_mean, c.spread_max);
         frames.push(serde_json::json!({ "file": f.file_name().map(|n| n.to_string_lossy().to_string()), "frame": g.meta.get("frame"), "comparison": c }));
     }
-    println!("{}", serde_json::json!({ "device": device, "dtype": dtype, "weights": weights, "action_dims": dims, "frames": frames }));
+    println!("{}", serde_json::json!({ "device": device, "dtype": dtype, "weights": weights, "action_dims": dims, "a8": a8, "frames": frames }));
     Ok(())
 }
 
@@ -239,7 +248,7 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
-        Cmd::Eval { weights, dir, device, dtype, action_dims } => match eval(weights, dir, &device, &dtype, action_dims) {
+        Cmd::Eval { weights, dir, device, dtype, action_dims, seeds, a8 } => match eval(weights, dir, &device, &dtype, action_dims, seeds, a8) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");

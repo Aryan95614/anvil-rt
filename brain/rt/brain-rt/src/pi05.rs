@@ -150,20 +150,26 @@ impl Pi05 {
         let mut embs = Vec::new();
         let mut pads = Vec::new();
         let mut next = 0;
+        // Masked cameras and prompt padding are dropped from the prefix (unless BRAIN_KEEP_PADDING is set): no token
+        // may attend to them, and they do not advance the RoPE positions (cumsum of the pad mask), so the real tokens
+        // see exactly the same keys and positions. Saves their trip through all 18 VLM layers (LIBERO: 968 -> ~560).
+        let keep_padding = std::env::var_os("BRAIN_KEEP_PADDING").is_some();
         for &is_real in &obs.image_mask {
             let t = match (&tokens, is_real) {
                 (Some(all), true) => {
                     next += 1;
                     all.narrow(0, next - 1, 1)?
                 }
+                _ if !keep_padding => continue,
                 _ => Tensor::zeros((1, crate::siglip::PATCHES, crate::siglip::OUT), dt, dev)?,
             };
             pads.push(Tensor::full(if is_real { 1f32 } else { 0f32 }, (1, t.dim(1)?), dev)?);
             embs.push(t);
         }
-        let lang = self.embed_tokens.gather(&obs.ids)?.unsqueeze(0)?.to_device(dev)?.to_dtype(dt)?;
+        let (ids, id_mask) = if keep_padding { (obs.ids.clone(), obs.id_mask.clone()) } else { trim_right_padding(&obs.ids, &obs.id_mask)? };
+        let lang = self.embed_tokens.gather(&ids)?.unsqueeze(0)?.to_device(dev)?.to_dtype(dt)?;
         embs.push((lang * (self.cfg.vlm.width as f64).sqrt())?);
-        pads.push(obs.id_mask.to_device(dev)?.to_dtype(DType::F32)?);
+        pads.push(id_mask.to_device(dev)?.to_dtype(DType::F32)?);
         Ok((Tensor::cat(&embs, 1)?, Tensor::cat(&pads, 1)?))
     }
 
@@ -233,6 +239,20 @@ impl Pi05 {
         device.synchronize()?;
         Ok((out, StepTimes { images_ms, prefix_ms, denoise_ms: t1.elapsed().as_secs_f64() * 1e3 }))
     }
+}
+
+/// Right padding of the prompt, cut to the next multiple of 32 real tokens (a few prefix lengths, so the denoising CUDA
+/// graph is rarely re-captured). Masks that are not a run of ones then zeros are left as they are.
+fn trim_right_padding(ids: &Tensor, mask: &Tensor) -> Result<(Tensor, Tensor)> {
+    let m: Vec<f32> = mask.to_dtype(DType::F32)?.flatten_all()?.to_vec1()?;
+    let n = m.iter().take_while(|&&v| v > 0.5).count();
+    if m[n..].iter().any(|&v| v > 0.5) {
+        return Ok((ids.clone(), mask.clone()));
+    }
+    let keep = n.div_ceil(32).max(1) * 32;
+    let keep = keep.min(m.len());
+    let last = ids.rank() - 1;
+    Ok((ids.narrow(last, 0, keep)?, mask.narrow(mask.rank() - 1, 0, keep)?))
 }
 
 impl Pi05 {

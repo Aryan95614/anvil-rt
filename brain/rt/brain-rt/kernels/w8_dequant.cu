@@ -43,3 +43,27 @@ extern "C" __global__ void w8_dequant_bf16_t(const uint8_t* __restrict__ q, cons
         if (c < cols && r < rows) out[(size_t)c * rows + r] = tile[threadIdx.x][j];
     }
 }
+
+// Pre-transposed layout (`weight.qt` (in, out), `weight.scale_t` (in / group, out), see brain_ref.w8): the output W^T
+// is already in storage order, so this is a pure streaming pass, no transpose. out[i, o] = (qt[i, o] - 128) *
+// st[i / group, o]; same arithmetic and rounding as above, so bit-identical. One block row per weight row (no 64-bit
+// index division, which dominated a grid-stride version); each thread does 8 consecutive weights: one 8-byte load, two
+// float4 scale loads, one 16-byte store (cols must be a multiple of 8). Launch: grid (ceil(cols / 8 / 256), rows), 256.
+extern "C" __global__ void w8t_dequant_bf16(const uint8_t* __restrict__ qt, const float* __restrict__ st,
+                                            __nv_bfloat16* __restrict__ out, unsigned int rows, unsigned int cols,
+                                            unsigned int group) {
+    const unsigned int r = blockIdx.y, c8 = blockIdx.x * blockDim.x + threadIdx.x;
+    if (r >= rows || c8 * 8 >= cols) return;
+    const size_t v = (size_t)r * (cols / 8) + c8;
+    const float4* s = reinterpret_cast<const float4*>(st + (size_t)(r / group) * cols + c8 * 8);
+    const float4 s0 = s[0], s1 = s[1];
+    const uint2 b = reinterpret_cast<const uint2*>(qt)[v];
+    const float x[8] = {(float)(b.x & 0xff), (float)((b.x >> 8) & 0xff), (float)((b.x >> 16) & 0xff), (float)(b.x >> 24),
+                        (float)(b.y & 0xff), (float)((b.y >> 8) & 0xff), (float)((b.y >> 16) & 0xff), (float)(b.y >> 24)};
+    __nv_bfloat162 o[4];
+    o[0] = __floats2bfloat162_rn((x[0] - 128.f) * s0.x, (x[1] - 128.f) * s0.y);
+    o[1] = __floats2bfloat162_rn((x[2] - 128.f) * s0.z, (x[3] - 128.f) * s0.w);
+    o[2] = __floats2bfloat162_rn((x[4] - 128.f) * s1.x, (x[5] - 128.f) * s1.y);
+    o[3] = __floats2bfloat162_rn((x[6] - 128.f) * s1.z, (x[7] - 128.f) * s1.w);
+    reinterpret_cast<uint4*>(out)[v] = *reinterpret_cast<const uint4*>(o);
+}

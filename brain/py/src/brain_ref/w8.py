@@ -1,6 +1,10 @@
 """W8 weights for pi0.5: symmetric int8 with one scale per 128 inputs of each output row (per row when 128 does not
 divide the input size), stored as u8 (value + 128); scale shape (out, in/128) or (out,).
 
+Stored pre-transposed for the runtime: `<name>.qt` = q^T (in, out) and `<name>.scale_t` = scale^T (groups, out), or
+(1, out) for per-row scales, so dequantizing on the robot is a streaming pass that already yields W^T (the layout the
+matmul wants); brain-rt also still reads the original `.q` (out, in) + `.scale` (out, groups) layout.
+
 `python -m brain_ref.w8 <out_file> [checkpoint_dir]` converts a checkpoint (default lerobot/pi05_base; fine-tunes such as
 lerobot/pi05_libero_finetuned save keys under `model.`, which is stripped): 2D linear weights -> `<name>.q` + `<name>.scale`; the
 tied token embedding (paligemma lm_head) -> bf16; the unused expert lm_head is dropped; the rest stays f32.
@@ -68,7 +72,33 @@ def dequantize(q: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
     return dequantize_rows(q.reshape(out_dim * groups, in_dim // groups), scale.reshape(-1)).reshape(out_dim, in_dim)
 
 
-def convert(src: Path, out: Path, source: str = "lerobot/pi05_base") -> None:
+def transpose_for_runtime(q: torch.Tensor, scale: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """(q (out, in), scale (out, groups) or (out,)) -> (qt (in, out), scale_t (groups, out))."""
+    return q.T.contiguous(), (scale[None, :] if scale.ndim == 1 else scale.T).contiguous()
+
+
+def rot_block(in_dim: int) -> int:
+    """Input-rotation block size; must match brain-rt `qlinear::rot_block`."""
+    return GROUP if in_dim % GROUP == 0 else min(in_dim & -in_dim, GROUP)
+
+
+def hadamard(n: int) -> torch.Tensor:
+    """Normalized Sylvester Hadamard matrix (symmetric, orthogonal)."""
+    h = torch.ones(1, 1)
+    while h.shape[0] < n:
+        h = torch.cat([torch.cat([h, h], 1), torch.cat([h, -h], 1)], 0)
+    return h / n**0.5
+
+
+def rotate_input(w: torch.Tensor) -> torch.Tensor:
+    """W·blockdiag(H): with the input rotated the same way at run time, x·Wᵀ is unchanged (H·H = I), but each
+    quantization group now holds a mix of the original weights, so single large weights no longer set the scale."""
+    out_dim, in_dim = w.shape
+    b = rot_block(in_dim)
+    return (w.float().reshape(out_dim, in_dim // b, b) @ hadamard(b)).reshape(out_dim, in_dim)
+
+
+def convert(src: Path, out: Path, source: str = "lerobot/pi05_base", rotate: bool = False) -> None:
     tensors = {}
     with safe_open(str(src / "model.safetensors"), framework="pt") as f:
         for key in f.keys():
@@ -79,12 +109,31 @@ def convert(src: Path, out: Path, source: str = "lerobot/pi05_base") -> None:
             if name == EMBEDDING or (keep_unquantized(name) and is_linear_weight(name, t.shape)):
                 tensors[name] = t.to(torch.bfloat16)
             elif is_linear_weight(name, t.shape):
-                tensors[name + ".q"], tensors[name + ".scale"] = quantize(t)
+                if rotate:
+                    tensors[name + ".rqt"], tensors[name + ".rscale_t"] = transpose_for_runtime(*quantize(rotate_input(t)))
+                else:
+                    tensors[name + ".qt"], tensors[name + ".scale_t"] = transpose_for_runtime(*quantize(t))
             else:
                 tensors[name] = t.float()
     out.parent.mkdir(parents=True, exist_ok=True)
-    save_file(tensors, str(out), metadata={"format": "brain-w8", "source": source})
+    save_file(tensors, str(out), metadata={"format": "brain-w8t-rot" if rotate else "brain-w8t", "source": source})
     print(f"{len(tensors)} tensors, {out.stat().st_size / 1e9:.2f} GB -> {out}")
+
+
+def relayout(src_file: Path, out_file: Path) -> None:
+    """Rewrite an original-layout W8 file (`.q` / `.scale`) in the runtime layout; the int8 values are untouched."""
+    tensors = {}
+    with safe_open(str(src_file), framework="pt") as f:
+        meta = f.metadata() or {}
+        for k in f.keys():
+            if k.endswith(".q"):
+                base = k[: -len(".q")]
+                tensors[base + ".qt"], tensors[base + ".scale_t"] = transpose_for_runtime(f.get_tensor(k), f.get_tensor(base + ".scale"))
+            elif not k.endswith(".scale"):
+                tensors[k] = f.get_tensor(k)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    save_file(tensors, str(out_file), metadata={**meta, "format": "brain-w8t"})
+    print(f"{len(tensors)} tensors -> {out_file}")
 
 
 def write_linear_golden(path: Path) -> None:
@@ -101,6 +150,13 @@ def write_linear_golden(path: Path) -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--rotate":  # python -m brain_ref.w8 --rotate <out_file> [checkpoint_dir]
+        src = Path(sys.argv[3]) if len(sys.argv) > 3 else checkpoint_dir()
+        convert(src, Path(sys.argv[2]), str(src) if len(sys.argv) > 3 else "lerobot/pi05_base", rotate=True)
+        sys.exit()
+    if sys.argv[1] == "--relayout":  # python -m brain_ref.w8 --relayout <old_w8_file> <out_file>
+        relayout(Path(sys.argv[2]), Path(sys.argv[3]))
+        sys.exit()
     write_linear_golden(Path(__file__).resolve().parents[3] / "golden" / "w8_linear.safetensors")
     src = Path(sys.argv[2]) if len(sys.argv) > 2 else checkpoint_dir()
     convert(src, Path(sys.argv[1]), str(src) if len(sys.argv) > 2 else "lerobot/pi05_base")
