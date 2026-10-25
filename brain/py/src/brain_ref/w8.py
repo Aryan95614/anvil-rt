@@ -1,7 +1,8 @@
 """W8 weights for pi0.5: symmetric int8 with one scale per 128 inputs of each output row (per row when 128 does not
 divide the input size), stored as u8 (value + 128); scale shape (out, in/128) or (out,).
 
-`python -m brain_ref.w8 <out_file>` converts the f32 checkpoint: 2D linear weights -> `<name>.q` + `<name>.scale`; the
+`python -m brain_ref.w8 <out_file> [checkpoint_dir]` converts a checkpoint (default lerobot/pi05_base; fine-tunes such as
+lerobot/pi05_libero_finetuned save keys under `model.`, which is stripped): 2D linear weights -> `<name>.q` + `<name>.scale`; the
 tied token embedding (paligemma lm_head) -> bf16; the unused expert lm_head is dropped; the rest stays f32.
 Also writes golden/w8_linear.safetensors for the Rust W8Linear test.
 """
@@ -67,13 +68,14 @@ def dequantize(q: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
     return dequantize_rows(q.reshape(out_dim * groups, in_dim // groups), scale.reshape(-1)).reshape(out_dim, in_dim)
 
 
-def convert(src: Path, out: Path) -> None:
+def convert(src: Path, out: Path, source: str = "lerobot/pi05_base") -> None:
     tensors = {}
     with safe_open(str(src / "model.safetensors"), framework="pt") as f:
-        for name in f.keys():
+        for key in f.keys():
+            name = key.removeprefix("model.")
             if name in DROPPED:
                 continue
-            t = f.get_tensor(name)
+            t = f.get_tensor(key)
             if name == EMBEDDING or (keep_unquantized(name) and is_linear_weight(name, t.shape)):
                 tensors[name] = t.to(torch.bfloat16)
             elif is_linear_weight(name, t.shape):
@@ -81,7 +83,7 @@ def convert(src: Path, out: Path) -> None:
             else:
                 tensors[name] = t.float()
     out.parent.mkdir(parents=True, exist_ok=True)
-    save_file(tensors, str(out), metadata={"format": "brain-w8", "source": "lerobot/pi05_base"})
+    save_file(tensors, str(out), metadata={"format": "brain-w8", "source": source})
     print(f"{len(tensors)} tensors, {out.stat().st_size / 1e9:.2f} GB -> {out}")
 
 
@@ -100,4 +102,5 @@ def write_linear_golden(path: Path) -> None:
 
 if __name__ == "__main__":
     write_linear_golden(Path(__file__).resolve().parents[3] / "golden" / "w8_linear.safetensors")
-    convert(checkpoint_dir(), Path(sys.argv[1]))
+    src = Path(sys.argv[2]) if len(sys.argv) > 2 else checkpoint_dir()
+    convert(src, Path(sys.argv[1]), str(src) if len(sys.argv) > 2 else "lerobot/pi05_base")

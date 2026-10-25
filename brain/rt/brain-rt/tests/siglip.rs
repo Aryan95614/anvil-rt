@@ -14,7 +14,7 @@ fn siglip_matches_pytorch() {
     };
     let g = load_golden(&path).unwrap();
     let vb = Weights::open(&dir).unwrap().var_builder(DType::F32, &Device::Cpu).unwrap();
-    let siglip = Siglip::new(vb.pp(&g.meta["vision_weights"]), vb.pp(&g.meta["projector_weights"])).unwrap();
+    let siglip = Siglip::new(vb.pp(&g.meta["vision_weights"]), vb.pp(&g.meta["projector_weights"]), false).unwrap();
 
     let out = siglip.embed(&g.tensors["image"]).unwrap();
 

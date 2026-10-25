@@ -46,7 +46,7 @@ pub fn run(vb: candle_nn::VarBuilder, device: &Device, dtype: DType, prefix: usi
     let rnd = |s: &[usize]| Tensor::randn(0f32, 1f32, s, device)?.to_dtype(dtype);
     let mut out = Vec::new();
 
-    let siglip = Siglip::new(vb.pp(VISION), vb.pp(PROJECTOR))?;
+    let siglip = Siglip::new(vb.pp(VISION), vb.pp(PROJECTOR), false)?;
     let img = rnd(&[1, 3, 224, 224])?;
     let (median_ms, min_ms) = time(device, 2, iters, || siglip.embed(&img))?;
     out.push(Timing { part: "siglip_1_image", median_ms, min_ms });

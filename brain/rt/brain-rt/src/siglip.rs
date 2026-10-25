@@ -5,8 +5,8 @@ use candle_nn::{conv2d, layer_norm, Conv2d, Conv2dConfig, LayerNorm, Module, Var
 
 use crate::qlinear::QLinear;
 
-fn linear(i: usize, o: usize, vb: VarBuilder) -> Result<QLinear> {
-    QLinear::load(i, o, true, vb, false)
+fn linear(i: usize, o: usize, vb: VarBuilder, dequant_once: bool) -> Result<QLinear> {
+    QLinear::load(i, o, true, vb, dequant_once)
 }
 
 pub const HIDDEN: usize = 1152;
@@ -31,17 +31,17 @@ struct EncoderLayer {
 }
 
 impl EncoderLayer {
-    fn new(vb: VarBuilder) -> Result<Self> {
+    fn new(vb: VarBuilder, dq: bool) -> Result<Self> {
         let attn = vb.pp("self_attn");
         Ok(Self {
             layer_norm1: layer_norm(HIDDEN, EPS, vb.pp("layer_norm1"))?,
             layer_norm2: layer_norm(HIDDEN, EPS, vb.pp("layer_norm2"))?,
-            q_proj: linear(HIDDEN, HIDDEN, attn.pp("q_proj"))?,
-            k_proj: linear(HIDDEN, HIDDEN, attn.pp("k_proj"))?,
-            v_proj: linear(HIDDEN, HIDDEN, attn.pp("v_proj"))?,
-            out_proj: linear(HIDDEN, HIDDEN, attn.pp("out_proj"))?,
-            fc1: linear(HIDDEN, MLP, vb.pp("mlp").pp("fc1"))?,
-            fc2: linear(MLP, HIDDEN, vb.pp("mlp").pp("fc2"))?,
+            q_proj: linear(HIDDEN, HIDDEN, attn.pp("q_proj"), dq)?,
+            k_proj: linear(HIDDEN, HIDDEN, attn.pp("k_proj"), dq)?,
+            v_proj: linear(HIDDEN, HIDDEN, attn.pp("v_proj"), dq)?,
+            out_proj: linear(HIDDEN, HIDDEN, attn.pp("out_proj"), dq)?,
+            fc1: linear(HIDDEN, MLP, vb.pp("mlp").pp("fc1"), dq)?,
+            fc2: linear(MLP, HIDDEN, vb.pp("mlp").pp("fc2"), dq)?,
         })
     }
 
@@ -71,15 +71,16 @@ pub struct Siglip {
 
 impl Siglip {
     /// `vision`: `...vision_tower.vision_model`; `projector`: `...multi_modal_projector.linear`.
-    pub fn new(vision: VarBuilder, projector: VarBuilder) -> Result<Self> {
+    /// `dequant_once`: W8 weights are dequantized at load and kept (see `GemmaConfig::dequant_once`).
+    pub fn new(vision: VarBuilder, projector: VarBuilder, dequant_once: bool) -> Result<Self> {
         let emb = vision.pp("embeddings");
         let cfg = Conv2dConfig { stride: PATCH, ..Default::default() };
         Ok(Self {
             patch_embedding: conv2d(3, HIDDEN, PATCH, cfg, emb.pp("patch_embedding"))?,
             position_embedding: emb.pp("position_embedding").get((PATCHES, HIDDEN), "weight")?,
-            layers: (0..LAYERS).map(|i| EncoderLayer::new(vision.pp(format!("encoder.layers.{i}")))).collect::<Result<_>>()?,
+            layers: (0..LAYERS).map(|i| EncoderLayer::new(vision.pp(format!("encoder.layers.{i}")), dequant_once)).collect::<Result<_>>()?,
             post_layernorm: layer_norm(HIDDEN, EPS, vision.pp("post_layernorm"))?,
-            projector: linear(HIDDEN, OUT, projector)?,
+            projector: linear(HIDDEN, OUT, projector, dequant_once)?,
         })
     }
 

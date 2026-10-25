@@ -75,6 +75,42 @@ enum Cmd {
         #[arg(long)]
         task: Option<String>,
     },
+    /// Keep the model loaded and answer requests: each stdin line is the path of an obs file (the `run --obs` format,
+    /// with `noise`); writes `<path>.out.safetensors` with `actions` (1,50,32) and prints `ok` (or `err <why>`).
+    Serve {
+        #[arg(long)]
+        weights: PathBuf,
+        #[arg(long, default_value = "cpu")]
+        device: String,
+        #[arg(long, default_value = "f32")]
+        dtype: String,
+    },
+}
+
+fn serve(weights: PathBuf, device: &str, dtype: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    use std::io::{BufRead, Write};
+    let device = parse_device(device)?;
+    let model = Pi05::load(&weights, &config_for(&device), parse_dtype(dtype)?, &device)?;
+    let answer = |path: &str| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let inputs = candle_core::safetensors::load(path, &candle_core::Device::Cpu)?;
+        let noise = inputs.get("noise").ok_or("obs file lacks `noise`")?;
+        let actions = model.sample_actions(&Observation::from_tensors(&inputs)?, noise)?;
+        let out = std::collections::HashMap::from([("actions".to_string(), actions.to_dtype(candle_core::DType::F32)?.to_device(&candle_core::Device::Cpu)?)]);
+        candle_core::safetensors::save(&out, format!("{path}.out.safetensors"))?;
+        Ok(())
+    };
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "ready")?;
+    stdout.flush()?;
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        match answer(line.trim()) {
+            Ok(()) => writeln!(stdout, "ok")?,
+            Err(e) => writeln!(stdout, "err {}", e.to_string().replace('\n', " "))?,
+        }
+        stdout.flush()?;
+    }
+    Ok(())
 }
 
 fn parse_device(d: &str) -> Result<candle_core::Device, Box<dyn std::error::Error + Send + Sync>> {
@@ -83,6 +119,11 @@ fn parse_device(d: &str) -> Result<candle_core::Device, Box<dyn std::error::Erro
         "cuda" => brain_rt::device::cuda(0)?,
         d => return Err(format!("unknown device {d}").into()),
     })
+}
+
+/// pi0.5 sizes for a device: on the CPU, W8 weights are dequantized once at load (see `Pi05Config::dequant_all_once`).
+fn config_for(device: &candle_core::Device) -> Pi05Config {
+    if device.is_cpu() { Pi05Config::base().dequant_all_once() } else { Pi05Config::base() }
 }
 
 fn parse_dtype(d: &str) -> Result<candle_core::DType, Box<dyn std::error::Error + Send + Sync>> {
@@ -137,8 +178,8 @@ fn run(
     repeat: usize,
     task: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let cfg = Pi05Config::base();
     let (run_device, run_dtype) = (parse_device(device)?, parse_dtype(dtype)?);
+    let cfg = config_for(&run_device);
     let device = candle_core::Device::Cpu;
     let mut inputs = candle_core::safetensors::load(&obs, &device)?;
     if let Some(task) = task {
@@ -199,6 +240,13 @@ fn main() -> ExitCode {
             }
         },
         Cmd::Eval { weights, dir, device, dtype, action_dims } => match eval(weights, dir, &device, &dtype, action_dims) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(2)
+            }
+        },
+        Cmd::Serve { weights, device, dtype } => match serve(weights, &device, &dtype) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");

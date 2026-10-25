@@ -62,3 +62,22 @@ def test_expert_stays_unquantized():
 
     assert keep_unquantized("paligemma_with_expert.gemma_expert.model.layers.0.mlp.up_proj.weight")
     assert not keep_unquantized("paligemma_with_expert.paligemma.model.language_model.layers.0.mlp.up_proj.weight")
+
+
+def test_convert_strips_finetune_prefix(tmp_path):
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+
+    from brain_ref.w8 import convert
+
+    lin = "paligemma_with_expert.paligemma.model.language_model.layers.0.mlp.up_proj.weight"
+    save_file(
+        {"model." + lin: torch.randn(4, 256, dtype=torch.bfloat16), "model.time_mlp_in.bias": torch.zeros(4),
+         "model.paligemma_with_expert.gemma_expert.lm_head.weight": torch.zeros(2, 2)},
+        str(tmp_path / "model.safetensors"),
+    )
+
+    convert(tmp_path, tmp_path / "w8.safetensors", "test")
+
+    with safe_open(str(tmp_path / "w8.safetensors"), framework="pt") as f:
+        assert sorted(f.keys()) == sorted([lin + ".q", lin + ".scale", "time_mlp_in.bias"])

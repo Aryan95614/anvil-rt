@@ -1,0 +1,106 @@
+"""Task success in the LIBERO simulator: stock LeRobot pi0.5 vs brain-rt, everything else identical.
+
+Runs LeRobot's own `lerobot-eval` (same env, seeds, pre/post-processing, noise draws). With `--brain-weights`, only
+the network core (`PI05Pytorch.sample_actions`) is swapped for a `brain-rt serve` process; images, prompt and
+normalization still come from LeRobot. The PaliGemma tokenizer is gated on the Hub, so both arms use Google's
+SentencePiece file converted to tokenizer.json (`make tokenizer`; ids proven equal in tests/test_prompt.py).
+
+`python -m brain_ref.libero_eval [--brain-weights W8_FILE_OR_DIR] [--brain-rt BIN] -- <lerobot-eval args>`
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import torch
+
+TOKENIZER = Path.home() / ".cache" / "brain" / "tokenizer" / "tokenizer.json"
+GATED = "google/paligemma-3b-pt-224"
+
+
+def use_local_tokenizer() -> None:
+    from transformers import PreTrainedTokenizerFast
+
+    import lerobot.processor.tokenizer_processor as tp
+
+    original = tp.AutoTokenizer.from_pretrained
+
+    def from_pretrained(name, *a, **kw):
+        if name != GATED:
+            return original(name, *a, **kw)
+        return PreTrainedTokenizerFast(
+            tokenizer_file=str(TOKENIZER), bos_token="<bos>", eos_token="<eos>", pad_token="<pad>",
+            unk_token="<unk>", mask_token="<mask>",
+        )
+
+    tp.AutoTokenizer.from_pretrained = from_pretrained
+
+
+class BrainRt:
+    """One `brain-rt serve` process: obs file path in on stdin, `ok` out, actions in `<path>.out.safetensors`."""
+
+    def __init__(self, binary: str, weights: str):
+        self.proc = subprocess.Popen(
+            [binary, "serve", "--weights", weights, "--device", "cpu", "--dtype", "f32"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        self.dir = tempfile.mkdtemp(prefix="brain-rt-")
+        if (line := self.proc.stdout.readline().strip()) != "ready":
+            raise RuntimeError(f"brain-rt serve did not start: {line!r}")
+
+    def sample(self, images, img_masks, tokens, masks, noise) -> torch.Tensor:
+        from safetensors.torch import load_file, save_file
+
+        path = os.path.join(self.dir, "obs.safetensors")
+        save_file(
+            {**{f"image_{k}": im.float().clone() for k, im in enumerate(images)},
+             "image_mask": torch.stack([m.reshape(-1)[0] for m in img_masks]).float(),
+             "ids": tokens.float().clone(), "id_mask": masks.float().clone(), "noise": noise.float().clone()},
+            path,
+        )
+        self.proc.stdin.write(path + "\n")
+        self.proc.stdin.flush()
+        if (line := self.proc.stdout.readline().strip()) != "ok":
+            raise RuntimeError(f"brain-rt: {line}")
+        return load_file(path + ".out.safetensors")["actions"]
+
+
+def use_brain_rt(binary: str, weights: str) -> None:
+    from lerobot.policies.pi05.modeling_pi05 import PI05Pytorch
+
+    rt = BrainRt(binary, weights)
+
+    @torch.no_grad()
+    def sample_actions(self, images, img_masks, tokens, masks, states=None, state_masks=None, noise=None, **kw):
+        b = tokens.shape[0]
+        if noise is None:  # same draw as stock, so both arms consume the RNG identically
+            noise = self.sample_noise((b, self.config.chunk_size, self.config.max_action_dim), tokens.device)
+        out = [
+            rt.sample([im[i : i + 1] for im in images], [m[i : i + 1] for m in img_masks], tokens[i : i + 1],
+                      masks[i : i + 1], noise[i : i + 1])
+            for i in range(b)
+        ]
+        return torch.cat(out).to(tokens.device)
+
+    PI05Pytorch.sample_actions = sample_actions
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--brain-weights")
+    ap.add_argument("--brain-rt", default=str(Path(__file__).resolve().parents[3] / "rt" / "target" / "release" / "brain-rt"))
+    args, rest = ap.parse_known_args()
+    use_local_tokenizer()
+    if args.brain_weights:
+        use_brain_rt(args.brain_rt, args.brain_weights)
+    from lerobot.scripts.lerobot_eval import eval_main
+
+    sys.argv = [sys.argv[0], *[a for a in rest if a != "--"]]
+    eval_main()
+
+
+if __name__ == "__main__":
+    main()

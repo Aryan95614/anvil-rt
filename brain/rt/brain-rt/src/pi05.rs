@@ -114,7 +114,7 @@ impl Pi05 {
             #[cfg(feature = "cuda-graphs")]
             graph: std::cell::RefCell::new(None),
             siglip: {
-                let s = Siglip::new(pg.pp("model.vision_tower.vision_model"), pg.pp("model.multi_modal_projector.linear"))?;
+                let s = Siglip::new(pg.pp("model.vision_tower.vision_model"), pg.pp("model.multi_modal_projector.linear"), cfg.vision_dequant_once)?;
                 log("siglip");
                 s
             },

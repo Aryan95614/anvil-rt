@@ -24,6 +24,8 @@ pub struct Pi05Config {
     pub steps: usize,
     pub image_size: usize,
     pub max_tokens: usize,
+    /// W8 SigLIP + projector: dequantize once at load (see `GemmaConfig::dequant_once`).
+    pub vision_dequant_once: bool,
 }
 
 impl Pi05Config {
@@ -37,6 +39,15 @@ impl Pi05Config {
             steps: 10,
             image_size: 224,
             max_tokens: 200,
+            vision_dequant_once: false,
         }
+    }
+
+    /// Every W8 layer dequantized once at load: same numbers, no per-call dequantize. For the CPU, where memory is
+    /// plentiful and per-call dequantizing (single-threaded elementwise ops) dominates; f32 costs 4 bytes per weight.
+    pub fn dequant_all_once(mut self) -> Self {
+        self.vlm.dequant_once = true;
+        self.vision_dequant_once = true;
+        self
     }
 }
