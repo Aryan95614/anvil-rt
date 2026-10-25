@@ -38,14 +38,18 @@ def auroc(score: np.ndarray, label: np.ndarray) -> float:
 
 
 def ridge(x: np.ndarray, y: np.ndarray, lam: float) -> np.ndarray:
-    xb = np.hstack([x, np.ones((len(x), 1), np.float32)])
-    # Dual form: n chunks << 18432 features.
-    a = np.linalg.solve(xb @ xb.T + lam * np.eye(len(xb)), y)
-    return xb.T @ a
+    """Weights plus an unpenalized intercept (last entry); dual form since chunks << 18432 features."""
+    xm, ym = x.mean(0), y.mean()
+    xc = (x - xm).astype(np.float64)
+    if xc.shape[1] < xc.shape[0]:  # few features (the step-count baseline): primal form
+        w = np.linalg.solve(xc.T @ xc + lam * np.eye(xc.shape[1]), xc.T @ (y - ym))
+    else:
+        w = xc.T @ np.linalg.solve(xc @ xc.T + lam * np.eye(len(xc)), y - ym)
+    return np.append(w, ym - xm @ w)
 
 
 def predict(w: np.ndarray, x: np.ndarray) -> np.ndarray:
-    return np.hstack([x, np.ones((len(x), 1), np.float32)]) @ w
+    return x @ w[:-1] + w[-1]
 
 
 def cross_validate(eps: list[dict], target: str, folds: int = 5, lam: float = 1e3, seed: int = 0) -> dict:
@@ -70,7 +74,7 @@ def cross_validate(eps: list[dict], target: str, folds: int = 5, lam: float = 1e
         w = ridge((xtr - mu) / sd, ytr, lam)
         preds_mem.append(predict(w, (xte - mu) / sd))
         sb = np.stack([str_, str_ ** 2], 1) / 500.0
-        wb = ridge(sb, ytr, 1e-3)
+        wb = ridge(sb, ytr, 1e-6)
         preds_step.append(predict(wb, np.stack([ste, ste ** 2], 1) / 500.0))
         ys.append(yte)
     y, pm, ps = np.concatenate(ys), np.concatenate(preds_mem), np.concatenate(preds_step)

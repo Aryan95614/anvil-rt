@@ -22,3 +22,9 @@ def test_probe_finds_a_planted_done_signal():
     r = cross_validate(eps, "about_done", lam=10.0)
 
     assert r["auroc_memory"] > 0.9
+
+
+def test_step_baseline_fits_pure_time_progress():
+    eps = [{"steps": np.arange(0, 300, 50), "feats": np.zeros((6, 4), np.float32), "success": True, "end": 300} for _ in range(10)]
+
+    assert cross_validate(eps, "progress")["r2_step_only"] > 0.99
