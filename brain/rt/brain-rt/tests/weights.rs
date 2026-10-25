@@ -68,3 +68,17 @@ fn inventory_reports_missing() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stdout).contains("c.weight"));
 }
+
+#[test]
+fn open_rejects_non_safetensors_without_panicking() {
+    let dir = std::env::temp_dir().join(format!("brain-rt-bad-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut bytes = u64::MAX.to_le_bytes().to_vec();
+    bytes.extend_from_slice(b"not json at all");
+    std::fs::write(dir.join("model.safetensors"), bytes).unwrap();
+
+    let err = Weights::open(&dir).err().expect("garbage must be an error").to_string();
+
+    assert!(err.contains("not a safetensors file"), "{err}");
+    std::fs::remove_dir_all(&dir).ok();
+}

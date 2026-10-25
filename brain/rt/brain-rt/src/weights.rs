@@ -40,9 +40,15 @@ impl Weights {
         let mut f = std::fs::File::open(&file)?;
         let mut len = [0u8; 8];
         f.read_exact(&mut len)?;
-        let mut buf = vec![0u8; u64::from_le_bytes(len) as usize];
+        let header_len = u64::from_le_bytes(len);
+        // safetensors caps headers at 100 MB; anything larger is not a safetensors file.
+        if header_len > 100_000_000 {
+            return Err(format!("{} is not a safetensors file (header length {header_len})", file.display()).into());
+        }
+        let mut buf = vec![0u8; header_len as usize];
         f.read_exact(&mut buf)?;
-        let raw: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&buf)?;
+        let raw: BTreeMap<String, serde_json::Value> = serde_json::from_slice(&buf)
+            .map_err(|e| format!("{} is not a safetensors file ({e})", file.display()))?;
         let header = raw
             .into_iter()
             .filter(|(k, _)| k != "__metadata__")

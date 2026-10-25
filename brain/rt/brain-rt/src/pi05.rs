@@ -28,10 +28,23 @@ pub struct Observation {
 
 impl Observation {
     /// From `image_0..image_N`, `image_mask`, `ids`, `id_mask` (the `brain-rt run --obs` file layout).
+    /// Errors (never panics) on a missing key, 0 or more than 3 cameras, or an image that is not (1,3,224,224).
     pub fn from_tensors(t: &HashMap<String, Tensor>) -> Result<Self> {
-        let image_mask: Vec<bool> = t["image_mask"].to_vec1::<f32>()?.into_iter().map(|m| m > 0.5).collect();
-        let images = (0..image_mask.len()).map(|i| t[&format!("image_{i}")].clone()).collect();
-        Ok(Self { images, image_mask, ids: t["ids"].to_dtype(DType::U32)?, id_mask: t["id_mask"].clone() })
+        let get = |k: &str| t.get(k).ok_or_else(|| candle_core::Error::Msg(format!("observation lacks `{k}`")));
+        let image_mask: Vec<bool> = get("image_mask")?.flatten_all()?.to_vec1::<f32>()?.into_iter().map(|m| m > 0.5).collect();
+        if !(1..=3).contains(&image_mask.len()) {
+            candle_core::bail!("expected 1 to 3 cameras, got {}", image_mask.len());
+        }
+        let mut images = Vec::with_capacity(image_mask.len());
+        for i in 0..image_mask.len() {
+            let img = get(&format!("image_{i}"))?;
+            let want = [1, 3, crate::siglip::IMAGE, crate::siglip::IMAGE];
+            if img.dims() != want {
+                candle_core::bail!("image_{i} has shape {:?}, expected {want:?}", img.dims());
+            }
+            images.push(img.clone());
+        }
+        Ok(Self { images, image_mask, ids: get("ids")?.to_dtype(DType::U32)?, id_mask: get("id_mask")?.clone() })
     }
 }
 
@@ -77,7 +90,12 @@ impl Pi05 {
         let mut embs = Vec::new();
         let mut pads = Vec::new();
         for (img, &real) in obs.images.iter().zip(&obs.image_mask) {
-            let tokens = self.siglip.embed(img)?;
+            // A masked camera's tokens get exactly zero attention, so skip its 27 SigLIP layers.
+            let tokens = if real {
+                self.siglip.embed(img)?
+            } else {
+                Tensor::zeros((1, crate::siglip::PATCHES, crate::siglip::OUT), DType::F32, img.device())?
+            };
             pads.push(Tensor::full(if real { 1f32 } else { 0f32 }, (1, tokens.dim(1)?), img.device())?);
             embs.push(tokens);
         }
