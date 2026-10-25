@@ -91,19 +91,83 @@ pub fn attention(q: &Tensor, k: &Tensor, v: &Tensor, mask: &Tensor, scale: f64) 
     probs.matmul(&v)?.transpose(1, 2)?.reshape((b, t, h * d))
 }
 
-/// One Gemma decoder layer without adaptive norms (the PaliGemma side of pi0.5).
+/// Adaptive RMSNorm (pi0.5's action expert): `cond` drives scale, shift and a residual gate (LeRobot `PiGemmaRMSNorm`).
+pub struct AdaRmsNorm {
+    dense: Linear,
+    dim: usize,
+    eps: f64,
+}
+
+impl AdaRmsNorm {
+    pub fn new(dim: usize, cond_dim: usize, eps: f64, vb: VarBuilder) -> Result<Self> {
+        Ok(Self { dense: candle_nn::linear(cond_dim, 3 * dim, vb.pp("dense"))?, dim, eps })
+    }
+
+    /// x (B,T,W), cond (B,cond_dim) -> (normed, gate (B,1,W)).
+    pub fn forward(&self, x: &Tensor, cond: &Tensor) -> Result<(Tensor, Tensor)> {
+        let rms = (x.sqr()?.mean_keepdim(D::Minus1)? + self.eps)?.sqrt()?;
+        let m = self.dense.forward(cond)?.unsqueeze(1)?;
+        let (scale, shift, gate) =
+            (m.narrow(D::Minus1, 0, self.dim)?, m.narrow(D::Minus1, self.dim, self.dim)?, m.narrow(D::Minus1, 2 * self.dim, self.dim)?);
+        let normed = x.broadcast_div(&rms)?.broadcast_mul(&(scale + 1.0)?)?.broadcast_add(&shift)?;
+        Ok((normed, gate))
+    }
+}
+
+/// A Gemma norm, plain (PaliGemma) or adaptive (action expert).
+pub enum Norm {
+    Plain(RmsNorm),
+    Ada(AdaRmsNorm),
+}
+
+impl Norm {
+    fn new(cfg: &crate::config::GemmaConfig, vb: VarBuilder) -> Result<Self> {
+        Ok(if cfg.adarms {
+            Norm::Ada(AdaRmsNorm::new(cfg.width, cfg.width, 1e-6, vb)?)
+        } else {
+            Norm::Plain(RmsNorm::new(cfg.width, 1e-6, vb)?)
+        })
+    }
+
+    /// Returns the normed input and, for adaptive norms, the residual gate.
+    pub fn forward(&self, x: &Tensor, cond: Option<&Tensor>) -> Result<(Tensor, Option<Tensor>)> {
+        match (self, cond) {
+            (Norm::Plain(n), _) => Ok((n.forward(x)?, None)),
+            (Norm::Ada(n), Some(c)) => n.forward(x, c).map(|(y, g)| (y, Some(g))),
+            (Norm::Ada(_), None) => candle_core::bail!("adaptive norm needs a condition"),
+        }
+    }
+}
+
+/// `x + y * gate`, or `x + y` without a gate (LeRobot `_gated_residual`).
+pub fn gated_residual(x: &Tensor, y: &Tensor, gate: Option<&Tensor>) -> Result<Tensor> {
+    match gate {
+        Some(g) => x + y.broadcast_mul(g)?,
+        None => x + y,
+    }
+}
+
+/// One Gemma decoder layer as pi0.5 uses it, with plain or adaptive norms.
 pub struct GemmaDecoderLayer {
-    input_layernorm: RmsNorm,
-    post_attention_layernorm: RmsNorm,
+    input_layernorm: Norm,
+    post_attention_layernorm: Norm,
     q_proj: Linear,
     k_proj: Linear,
     v_proj: Linear,
     o_proj: Linear,
     mlp: GemmaMlp,
-    rope: Rope,
+    pub rope: Rope,
     heads: usize,
     kv_heads: usize,
-    head_dim: usize,
+    pub head_dim: usize,
+}
+
+/// A layer's attention inputs before RoPE: q (B,H,T,D), k and v (B,KV,T,D), plus the input-norm gate.
+pub struct Projected {
+    pub q: Tensor,
+    pub k: Tensor,
+    pub v: Tensor,
+    pub gate: Option<Tensor>,
 }
 
 impl GemmaDecoderLayer {
@@ -111,8 +175,8 @@ impl GemmaDecoderLayer {
         let (w, hd) = (cfg.width, cfg.head_dim);
         let attn = vb.pp("self_attn");
         Ok(Self {
-            input_layernorm: RmsNorm::new(w, 1e-6, vb.pp("input_layernorm"))?,
-            post_attention_layernorm: RmsNorm::new(w, 1e-6, vb.pp("post_attention_layernorm"))?,
+            input_layernorm: Norm::new(cfg, vb.pp("input_layernorm"))?,
+            post_attention_layernorm: Norm::new(cfg, vb.pp("post_attention_layernorm"))?,
             q_proj: linear_no_bias(w, cfg.heads * hd, attn.pp("q_proj"))?,
             k_proj: linear_no_bias(w, cfg.kv_heads * hd, attn.pp("k_proj"))?,
             v_proj: linear_no_bias(w, cfg.kv_heads * hd, attn.pp("v_proj"))?,
@@ -125,18 +189,32 @@ impl GemmaDecoderLayer {
         })
     }
 
-    /// x (B,T,W), pos (B,T), mask (B,T,T) -> (B,T,W).
-    pub fn forward(&self, x: &Tensor, pos: &Tensor, mask: &Tensor) -> Result<Tensor> {
+    pub fn project(&self, x: &Tensor, cond: Option<&Tensor>) -> Result<Projected> {
         let (b, t, _) = x.dims3()?;
-        let h = self.input_layernorm.forward(x)?;
+        let (h, gate) = self.input_layernorm.forward(x, cond)?;
         let split = |y: Tensor, n: usize| y.reshape((b, t, n, self.head_dim))?.transpose(1, 2);
+        Ok(Projected {
+            q: split(self.q_proj.forward(&h)?, self.heads)?,
+            k: split(self.k_proj.forward(&h)?, self.kv_heads)?,
+            v: split(self.v_proj.forward(&h)?, self.kv_heads)?,
+            gate,
+        })
+    }
+
+    /// Output projection, gated residual, post-attention norm, MLP, gated residual.
+    pub fn finish(&self, x: &Tensor, att: &Tensor, gate: Option<&Tensor>, cond: Option<&Tensor>) -> Result<Tensor> {
+        let x = gated_residual(x, &self.o_proj.forward(att)?, gate)?;
+        let (h, gate) = self.post_attention_layernorm.forward(&x, cond)?;
+        gated_residual(&x, &self.mlp.forward(&h)?, gate.as_ref())
+    }
+
+    /// Self-attention over `x` alone: x (B,T,W), pos (B,T), mask (B,T,T) -> (B,T,W).
+    pub fn forward(&self, x: &Tensor, pos: &Tensor, mask: &Tensor) -> Result<Tensor> {
+        let p = self.project(x, None)?;
         let (cos, sin) = self.rope.cos_sin(pos)?;
-        let q = Rope::apply(&split(self.q_proj.forward(&h)?, self.heads)?, &cos, &sin)?;
-        let k = Rope::apply(&split(self.k_proj.forward(&h)?, self.kv_heads)?, &cos, &sin)?;
-        let v = split(self.v_proj.forward(&h)?, self.kv_heads)?;
-        let att = attention(&q, &k, &v, mask, (self.head_dim as f64).powf(-0.5))?;
-        let x = (x + self.o_proj.forward(&att)?)?;
-        let h = self.post_attention_layernorm.forward(&x)?;
-        x + self.mlp.forward(&h)?
+        let q = Rope::apply(&p.q, &cos, &sin)?;
+        let k = Rope::apply(&p.k, &cos, &sin)?;
+        let att = attention(&q, &k, &p.v, mask, (self.head_dim as f64).powf(-0.5))?;
+        self.finish(x, &att, p.gate.as_ref(), None)
     }
 }

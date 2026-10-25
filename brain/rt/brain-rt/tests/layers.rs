@@ -27,3 +27,38 @@ fn vlm_layer0_matches_pytorch() {
     let diff = assert_close_rel(&out, &g.tensors["output"], 1e-5).unwrap();
     println!("vlm layer 0 max abs diff {diff:e}");
 }
+
+#[test]
+fn att_mask_matches_lerobot() {
+    let g = load_golden(&golden("joint_layer0.safetensors")).unwrap();
+
+    let mask = brain_rt::joint::make_att_2d_masks(&g.tensors["pad"], &g.tensors["att"]).unwrap();
+
+    assert_close_rel(&mask, &g.tensors["mask"], 0.0).unwrap();
+}
+
+#[test]
+fn joint_layer0_matches_pytorch() {
+    let Some(dir) = default_checkpoint_dir() else {
+        eprintln!("skipped: lerobot/pi05_base not downloaded");
+        return;
+    };
+    let g = load_golden(&golden("joint_layer0.safetensors")).unwrap();
+    let vb = Weights::open(&dir).unwrap().var_builder(DType::F32, &Device::Cpu).unwrap();
+    let cfg = Pi05Config::base();
+    let layer = brain_rt::joint::JointLayer::new(
+        &cfg,
+        vb.pp(&g.meta["vlm_weights"]),
+        vb.pp(&g.meta["expert_weights"]),
+    )
+    .unwrap();
+    let pos = g.tensors["positions"].to_dtype(DType::U32).unwrap();
+
+    let (p, s) = layer
+        .forward(&g.tensors["prefix"], &g.tensors["suffix"], &g.tensors["cond"], &pos, &g.tensors["mask"])
+        .unwrap();
+
+    let dp = assert_close_rel(&p, &g.tensors["prefix_out"], 1e-5).unwrap();
+    let ds = assert_close_rel(&s, &g.tensors["suffix_out"], 1e-5).unwrap();
+    println!("joint layer 0 max abs diff: prefix {dp:e}, suffix {ds:e}");
+}

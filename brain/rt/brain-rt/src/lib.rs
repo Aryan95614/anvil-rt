@@ -3,3 +3,4 @@ pub mod gemma;
 pub mod golden;
 pub mod config;
 pub mod weights;
+pub mod joint;
