@@ -49,3 +49,19 @@ def test_brain_rt_protocol(tmp_path):
 
     torch.testing.assert_close(out, noise * 2 + 2)
     rt.proc.kill()
+
+
+def test_pool_memory_shape_and_masking():
+    from brain_ref.libero_eval import pool_memory
+
+    pad = torch.tensor([[1.0, 1.0, 0.0]])
+    out = {"prefix_pad": pad}
+    for i in range(2):
+        out[f"k_{i:02}"] = torch.stack([torch.full((4,), 1.0), torch.full((4,), 3.0), torch.full((4,), 100.0)])[None, None]
+        out[f"v_{i:02}"] = out[f"k_{i:02}"] * 2
+
+    f = pool_memory(out)
+
+    assert f.shape == (2 * 2 * 2 * 4,)
+    assert f[:4].tolist() == [2.0] * 4  # mean over the two real tokens; the padded 100s are ignored
+    assert f[16:20].tolist() == [3.0] * 4  # "last" pooling = last real token

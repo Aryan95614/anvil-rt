@@ -99,7 +99,7 @@ fn serve(weights: PathBuf, device: &str, dtype: &str) -> Result<(), Box<dyn std:
     use std::io::{BufRead, Write};
     let device = parse_device(device)?;
     let model = Pi05::load(&weights, &config_for(&device), parse_dtype(dtype)?, &device)?;
-    let dump_memory = std::env::var_os("BRAIN_DUMP_MEMORY").is_some();
+    let dump_memory = std::env::var("BRAIN_DUMP_MEMORY").is_ok_and(|v| !v.is_empty());
     let answer = |path: &str| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let inputs = candle_core::safetensors::load(path, &candle_core::Device::Cpu)?;
         let noise = inputs.get("noise").ok_or("obs file lacks `noise`")?;

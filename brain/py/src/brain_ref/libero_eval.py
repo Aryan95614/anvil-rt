@@ -15,6 +15,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import numpy as np
 import torch
 
 TOKENIZER = Path.home() / ".cache" / "brain" / "tokenizer" / "tokenizer.json"
@@ -65,13 +66,34 @@ class BrainRt:
         self.proc.stdin.flush()
         if (line := self.proc.stdout.readline().strip()) != "ok":
             raise RuntimeError(f"brain-rt: {line}")
-        return load_file(path + ".out.safetensors")["actions"]
+        out = load_file(path + ".out.safetensors")
+        if "k_00" in out:  # BRAIN_DUMP_MEMORY: keep a compact summary of Anvil's prefix memory (issue #33)
+            self.last_memory = pool_memory(out)
+        return out["actions"]
+
+
+RT: "BrainRt | None" = None  # the running brain-rt, for callers that read `last_memory`
+
+
+def pool_memory(out: dict[str, torch.Tensor]) -> np.ndarray:
+    """Anvil's prefix memory -> one vector: per layer, keys (pre-RoPE) and values averaged over the real prefix
+    tokens, then the same at the last real token (the end of the prompt). 18 layers x (256 + 256) x 2 = 18432."""
+    pad = out["prefix_pad"].reshape(-1) > 0.5
+    last = int(pad.nonzero().max())
+    feats = []
+    for pool in ("mean", "last"):
+        for i in range(sum(k.startswith("k_") for k in out)):
+            for kv in ("k", "v"):
+                t = out[f"{kv}_{i:02}"].float().reshape(-1, out[f"{kv}_{i:02}"].shape[-1])  # (prefix, 256)
+                feats.append(t[pad].mean(0) if pool == "mean" else t[last])
+    return torch.cat(feats).numpy()
 
 
 def use_brain_rt(binary: str, weights: str) -> None:
     from lerobot.policies.pi05.modeling_pi05 import PI05Pytorch
 
-    rt = BrainRt(binary, weights)
+    global RT
+    rt = RT = BrainRt(binary, weights)
 
     @torch.no_grad()
     def sample_actions(self, images, img_masks, tokens, masks, states=None, state_masks=None, noise=None, **kw):
