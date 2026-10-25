@@ -118,6 +118,40 @@ def dump_joint_layer0(out_dir: Path) -> None:
     )
 
 
+VISION_PREFIX = "paligemma_with_expert.paligemma.model.vision_tower."
+PROJECTOR_PREFIX = "paligemma_with_expert.paligemma.model.multi_modal_projector."
+
+
+@torch.no_grad()
+def dump_siglip(out_dir: Path) -> None:
+    """Vision tower + projector on one image. ~2.6 MB, so it goes to golden/local/ (git-ignored)."""
+    from transformers.models.auto import CONFIG_MAPPING
+    from transformers.models.paligemma.modeling_paligemma import PaliGemmaMultiModalProjector
+    from transformers.models.siglip.modeling_siglip import SiglipVisionModel
+
+    cfg = CONFIG_MAPPING["paligemma"]()
+    cfg.text_config.hidden_size = 2048
+    cfg.vision_config.image_size, cfg.vision_config.intermediate_size = 224, 4304
+    cfg.vision_config.projection_dim, cfg.vision_config.projector_hidden_act = 2048, "gelu_fast"
+    cfg.vision_config._attn_implementation = "eager"
+    tower = SiglipVisionModel(cfg.vision_config).eval()
+    projector = PaliGemmaMultiModalProjector(cfg).eval()
+    load_prefixed(tower, VISION_PREFIX)
+    load_prefixed(projector, PROJECTOR_PREFIX)
+
+    torch.manual_seed(SEED)
+    image = torch.rand(1, 3, 224, 224) * 2 - 1
+    out = projector(tower(image).last_hidden_state)
+    (out_dir / "local").mkdir(exist_ok=True)
+    write_golden(
+        str(out_dir / "local" / "siglip.safetensors"),
+        {"image": image, "output": out},
+        {"layer": "siglip+projector", "vision_weights": VISION_PREFIX + "vision_model",
+         "projector_weights": PROJECTOR_PREFIX + "linear", "seed": str(SEED)},
+    )
+
+
 if __name__ == "__main__":
     dump_vlm_layer0(Path(sys.argv[1]))
     dump_joint_layer0(Path(sys.argv[1]))
+    dump_siglip(Path(sys.argv[1]))

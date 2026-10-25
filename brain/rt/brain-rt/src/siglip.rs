@@ -1,0 +1,91 @@
+//! SigLIP So400m/14 vision tower + PaliGemma projector, as pi0.5 uses them (HF `SiglipVisionModel`, no pooling head).
+
+use candle_core::{Result, Tensor};
+use candle_nn::{conv2d, layer_norm, linear, Conv2d, Conv2dConfig, LayerNorm, Linear, Module, VarBuilder};
+
+pub const HIDDEN: usize = 1152;
+pub const LAYERS: usize = 27;
+pub const HEADS: usize = 16;
+pub const MLP: usize = 4304;
+pub const PATCH: usize = 14;
+pub const IMAGE: usize = 224;
+pub const PATCHES: usize = (IMAGE / PATCH) * (IMAGE / PATCH);
+pub const OUT: usize = 2048;
+const EPS: f64 = 1e-6;
+
+struct EncoderLayer {
+    layer_norm1: LayerNorm,
+    layer_norm2: LayerNorm,
+    q_proj: Linear,
+    k_proj: Linear,
+    v_proj: Linear,
+    out_proj: Linear,
+    fc1: Linear,
+    fc2: Linear,
+}
+
+impl EncoderLayer {
+    fn new(vb: VarBuilder) -> Result<Self> {
+        let attn = vb.pp("self_attn");
+        Ok(Self {
+            layer_norm1: layer_norm(HIDDEN, EPS, vb.pp("layer_norm1"))?,
+            layer_norm2: layer_norm(HIDDEN, EPS, vb.pp("layer_norm2"))?,
+            q_proj: linear(HIDDEN, HIDDEN, attn.pp("q_proj"))?,
+            k_proj: linear(HIDDEN, HIDDEN, attn.pp("k_proj"))?,
+            v_proj: linear(HIDDEN, HIDDEN, attn.pp("v_proj"))?,
+            out_proj: linear(HIDDEN, HIDDEN, attn.pp("out_proj"))?,
+            fc1: linear(HIDDEN, MLP, vb.pp("mlp").pp("fc1"))?,
+            fc2: linear(MLP, HIDDEN, vb.pp("mlp").pp("fc2"))?,
+        })
+    }
+
+    fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        let (b, t, _) = x.dims3()?;
+        let hd = HIDDEN / HEADS;
+        let h = self.layer_norm1.forward(x)?;
+        let split = |y: Tensor| y.reshape((b, t, HEADS, hd))?.transpose(1, 2)?.contiguous();
+        let q = split(self.q_proj.forward(&h)?)?;
+        let k = split(self.k_proj.forward(&h)?)?;
+        let v = split(self.v_proj.forward(&h)?)?;
+        let probs = candle_nn::ops::softmax_last_dim(&(q.matmul(&k.t()?)? * (hd as f64).powf(-0.5))?)?;
+        let att = probs.matmul(&v)?.transpose(1, 2)?.reshape((b, t, HIDDEN))?;
+        let x = (x + self.out_proj.forward(&att)?)?;
+        let h = self.layer_norm2.forward(&x)?;
+        x + self.fc2.forward(&self.fc1.forward(&h)?.gelu()?)?
+    }
+}
+
+pub struct Siglip {
+    patch_embedding: Conv2d,
+    position_embedding: Tensor,
+    layers: Vec<EncoderLayer>,
+    post_layernorm: LayerNorm,
+    projector: Linear,
+}
+
+impl Siglip {
+    /// `vision`: `...vision_tower.vision_model`; `projector`: `...multi_modal_projector.linear`.
+    pub fn new(vision: VarBuilder, projector: VarBuilder) -> Result<Self> {
+        let emb = vision.pp("embeddings");
+        let cfg = Conv2dConfig { stride: PATCH, ..Default::default() };
+        Ok(Self {
+            patch_embedding: conv2d(3, HIDDEN, PATCH, cfg, emb.pp("patch_embedding"))?,
+            position_embedding: emb.pp("position_embedding").get((PATCHES, HIDDEN), "weight")?,
+            layers: (0..LAYERS).map(|i| EncoderLayer::new(vision.pp(format!("encoder.layers.{i}")))).collect::<Result<_>>()?,
+            post_layernorm: layer_norm(HIDDEN, EPS, vision.pp("post_layernorm"))?,
+            projector: linear(HIDDEN, OUT, projector)?,
+        })
+    }
+
+    /// image (B,3,224,224) in [-1,1] -> image tokens (B,256,2048).
+    pub fn embed(&self, image: &Tensor) -> Result<Tensor> {
+        let patches = self.patch_embedding.forward(image)?.flatten_from(2)?.transpose(1, 2)?;
+        let mut x = patches.broadcast_add(&self.position_embedding)?;
+        for layer in &self.layers {
+            x = layer.forward(&x)?;
+        }
+        self.projector.forward(&self.post_layernorm.forward(&x)?)
+    }
+
+}
+
