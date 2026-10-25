@@ -55,3 +55,10 @@ def test_group_falls_back_to_rows_when_not_divisible():
     _, scale = quantize(torch.randn(4, 4304), group=128)
 
     assert scale.shape == (4,)
+
+
+def test_expert_stays_unquantized():
+    from brain_ref.w8 import keep_unquantized
+
+    assert keep_unquantized("paligemma_with_expert.gemma_expert.model.layers.0.mlp.up_proj.weight")
+    assert not keep_unquantized("paligemma_with_expert.paligemma.model.language_model.layers.0.mlp.up_proj.weight")

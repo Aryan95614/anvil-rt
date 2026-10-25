@@ -18,6 +18,13 @@ from brain_ref.golden import write_golden
 
 EMBEDDING = "paligemma_with_expert.paligemma.lm_head.weight"
 DROPPED = ("paligemma_with_expert.gemma_expert.lm_head.weight",)
+# The action expert runs 180 times per chunk and is kept dequantized in bf16 on the robot anyway (0.86 GB either way),
+# so storing it unquantized costs no runtime memory and removes quantization error from the most-used weights.
+UNQUANTIZED = ("paligemma_with_expert.gemma_expert.",)
+
+
+def keep_unquantized(name: str) -> bool:
+    return name.startswith(UNQUANTIZED)
 
 
 def is_linear_weight(name: str, shape) -> bool:
@@ -67,7 +74,7 @@ def convert(src: Path, out: Path) -> None:
             if name in DROPPED:
                 continue
             t = f.get_tensor(name)
-            if name == EMBEDDING:
+            if name == EMBEDDING or (keep_unquantized(name) and is_linear_weight(name, t.shape)):
                 tensors[name] = t.to(torch.bfloat16)
             elif is_linear_weight(name, t.shape):
                 tensors[name + ".q"], tensors[name + ".scale"] = quantize(t)
