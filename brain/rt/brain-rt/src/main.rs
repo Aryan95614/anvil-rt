@@ -83,6 +83,8 @@ enum Cmd {
     },
     /// Keep the model loaded and answer requests: each stdin line is the path of an obs file (the `run --obs` format,
     /// with `noise`); writes `<path>.out.safetensors` with `actions` (1,50,32) and prints `ok` (or `err <why>`).
+    /// With BRAIN_DUMP_MEMORY set it also writes Anvil's prefix memory there (`k_LL` before RoPE, `v_LL`, bf16;
+    /// `prefix_pad`), for the C2C link (issue #33).
     Serve {
         #[arg(long)]
         weights: PathBuf,
@@ -97,11 +99,25 @@ fn serve(weights: PathBuf, device: &str, dtype: &str) -> Result<(), Box<dyn std:
     use std::io::{BufRead, Write};
     let device = parse_device(device)?;
     let model = Pi05::load(&weights, &config_for(&device), parse_dtype(dtype)?, &device)?;
+    let dump_memory = std::env::var_os("BRAIN_DUMP_MEMORY").is_some();
     let answer = |path: &str| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let inputs = candle_core::safetensors::load(path, &candle_core::Device::Cpu)?;
         let noise = inputs.get("noise").ok_or("obs file lacks `noise`")?;
-        let actions = model.sample_actions(&Observation::from_tensors(&inputs)?, noise)?;
-        let out = std::collections::HashMap::from([("actions".to_string(), actions.to_dtype(candle_core::DType::F32)?.to_device(&candle_core::Device::Cpu)?)]);
+        let obs = Observation::from_tensors(&inputs)?;
+        let cpu = |t: &candle_core::Tensor| t.to_dtype(candle_core::DType::F32)?.to_device(&candle_core::Device::Cpu);
+        let mut out = std::collections::HashMap::new();
+        if dump_memory {
+            // Issue #33: Anvil's prefix memory next to the actions, for training the C2C link.
+            let (actions, memory) = model.sample_actions_with_memory(&obs, noise)?;
+            out.insert("actions".to_string(), cpu(&actions)?);
+            out.insert("prefix_pad".to_string(), cpu(&memory.pad)?);
+            for (i, (k, v)) in memory.layers.iter().enumerate() {
+                out.insert(format!("k_{i:02}"), k.to_dtype(candle_core::DType::BF16)?.to_device(&candle_core::Device::Cpu)?);
+                out.insert(format!("v_{i:02}"), v.to_dtype(candle_core::DType::BF16)?.to_device(&candle_core::Device::Cpu)?);
+            }
+        } else {
+            out.insert("actions".to_string(), cpu(&model.sample_actions(&obs, noise)?)?);
+        }
         candle_core::safetensors::save(&out, format!("{path}.out.safetensors"))?;
         Ok(())
     };

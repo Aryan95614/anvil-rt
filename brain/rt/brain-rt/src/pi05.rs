@@ -191,6 +191,16 @@ impl Pi05 {
     }
 
     pub fn sample_actions_timed(&self, obs: &Observation, noise: &Tensor) -> Result<(Tensor, StepTimes)> {
+        self.sample(obs, noise, false).map(|(a, t, _)| (a, t))
+    }
+
+    /// Also returns Anvil's prefix memory for the C2C link (issue #33): per VLM layer the keys before RoPE (so a
+    /// receiver can apply its own positions) and the values, (1, 1, prefix, 256) each, plus the prefix pad mask.
+    pub fn sample_actions_with_memory(&self, obs: &Observation, noise: &Tensor) -> Result<(Tensor, PrefixMemory)> {
+        self.sample(obs, noise, true).map(|(a, _, m)| (a, m.expect("requested")))
+    }
+
+    fn sample(&self, obs: &Observation, noise: &Tensor, keep_memory: bool) -> Result<(Tensor, StepTimes, Option<PrefixMemory>)> {
         let device = &self.device;
         let t0 = std::time::Instant::now();
         let (mut x, prefix_pad) = self.embed_prefix(obs)?;
@@ -203,8 +213,12 @@ impl Pi05 {
         let scale = (self.cfg.vlm.head_dim as f64).powf(-0.5);
 
         let mut cache = Vec::with_capacity(self.layers.len());
+        let mut memory = keep_memory.then(|| PrefixMemory { layers: Vec::new(), pad: prefix_pad.clone() });
         for layer in &self.layers {
             let p = layer.vlm.project(&x, None)?;
+            if let Some(m) = memory.as_mut() {
+                m.layers.push((p.k.clone(), p.v.clone()));
+            }
             let (q, k) = (Rope::apply(&p.q, &cos, &sin)?, Rope::apply(&p.k, &cos, &sin)?);
             let att = attention(&q, &k, &p.v, &prefix_mask, scale)?;
             x = layer.vlm.finish(&x, &att, p.gate.as_ref(), None)?;
@@ -237,8 +251,14 @@ impl Pi05 {
         }
         let out = x_t.to_dtype(DType::F32)?.to_device(&Device::Cpu)?;
         device.synchronize()?;
-        Ok((out, StepTimes { images_ms, prefix_ms, denoise_ms: t1.elapsed().as_secs_f64() * 1e3 }))
+        Ok((out, StepTimes { images_ms, prefix_ms, denoise_ms: t1.elapsed().as_secs_f64() * 1e3 }, memory))
     }
+}
+
+/// Anvil's prefix memory: per VLM layer (keys before RoPE, values), and the prefix pad mask (1, prefix).
+pub struct PrefixMemory {
+    pub layers: Vec<(Tensor, Tensor)>,
+    pub pad: Tensor,
 }
 
 /// Right padding of the prompt, cut to the next multiple of 32 real tokens (a few prefix lengths, so the denoising CUDA
