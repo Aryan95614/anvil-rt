@@ -4,7 +4,7 @@
 /// Must match `brain_ref.w8.GROUP`.
 pub const GROUP: usize = 128;
 
-use candle_core::{DType, Module, Result, Tensor};
+use candle_core::{CpuStorage, CustomOp2, DType, Layout, Module, Result, Shape, Tensor};
 use candle_nn::{Init, Linear, VarBuilder};
 
 pub enum QLinear {
@@ -56,7 +56,7 @@ impl Module for QLinear {
         match self {
             QLinear::Dense(l) => l.forward(x),
             QLinear::W8 { q, scale, bias } => {
-                let w = dequantize(q, scale, x.dtype())?;
+                let w = if x.dtype() == DType::BF16 { dequant_bf16(q, scale)? } else { dequantize(q, scale, x.dtype())? };
                 let y = x.broadcast_matmul(&w.t()?)?;
                 match bias {
                     Some(b) => y.broadcast_add(&b.to_dtype(y.dtype())?),
@@ -64,5 +64,69 @@ impl Module for QLinear {
                 }
             }
         }
+    }
+}
+
+/// Fused W8 -> bf16 dequantize: one pass over the int8 weight. On CUDA it runs `kernels/w8_dequant.cu`; on the CPU the
+/// same arithmetic in Rust. Bit-identical to `dequantize(.., BF16)` (both compute in f32 and round to nearest).
+pub fn dequant_bf16(q: &Tensor, scale: &Tensor) -> Result<Tensor> {
+    q.apply_op2_no_bwd(scale, &W8Dequant)
+}
+
+struct W8Dequant;
+
+/// (rows, cols, group) for a (rows, cols) u8 weight and a (rows, groups) f32 scale, both contiguous.
+fn dims(l1: &Layout, l2: &Layout) -> Result<(usize, usize, usize)> {
+    let (rows, cols) = l1.shape().dims2()?;
+    let (srows, groups) = l2.shape().dims2()?;
+    if srows != rows || groups == 0 || cols % groups != 0 || (cols / groups) % 4 != 0 {
+        candle_core::bail!("w8 dequant: weight {:?} and scale {:?} do not fit", l1.dims(), l2.dims());
+    }
+    if !l1.is_contiguous() || !l2.is_contiguous() {
+        candle_core::bail!("w8 dequant: inputs must be contiguous");
+    }
+    Ok((rows, cols, cols / groups))
+}
+
+impl CustomOp2 for W8Dequant {
+    fn name(&self) -> &'static str {
+        "w8-dequant-bf16"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout) -> Result<(CpuStorage, Shape)> {
+        let (rows, cols, group) = dims(l1, l2)?;
+        let (CpuStorage::U8(q), CpuStorage::F32(s)) = (s1, s2) else { candle_core::bail!("w8 dequant: expects u8 and f32") };
+        let (q, s) = (&q[l1.start_offset()..], &s[l2.start_offset()..]);
+        let groups = cols / group;
+        let out = (0..rows * cols)
+            .map(|i| half::bf16::from_f32((q[i] as f32 - 128.0) * s[(i / cols) * groups + (i % cols) / group]))
+            .collect();
+        Ok((CpuStorage::BF16(out), Shape::from((rows, cols))))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        const PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/w8_dequant.ptx"));
+        let (rows, cols, group) = dims(l1, l2)?;
+        let dev = &s1.device;
+        let q = s1.as_cuda_slice::<u8>()?.slice(l1.start_offset()..);
+        let s = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
+        // SAFETY: every element is written by the kernel before anyone reads it.
+        let out = unsafe { dev.alloc::<half::bf16>(rows * cols)? };
+        let func = dev.get_or_load_custom_func("w8_dequant_bf16", "brain_w8_dequant", PTX)?;
+        let (r, c, g) = (rows as u32, cols as u32, group as u32);
+        let mut b = func.builder();
+        b.arg(&q).arg(&s).arg(&out).arg(&r).arg(&c).arg(&g);
+        // SAFETY: argument types and order match the kernel signature.
+        unsafe { b.launch(LaunchConfig::for_num_elems((rows * cols / 4) as u32)) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from((rows, cols))))
     }
 }

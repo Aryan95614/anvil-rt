@@ -42,3 +42,39 @@ fn load_rejects_wrong_format() {
 
     assert!(err.contains("96") && err.contains("256"), "{err}");
 }
+
+fn random_w8(device: &Device) -> (candle_core::Tensor, candle_core::Tensor) {
+    let q = (candle_core::Tensor::rand(0f32, 255.99, (96, 256), &Device::Cpu).unwrap()).to_dtype(DType::U8).unwrap();
+    let scale = candle_core::Tensor::rand(1e-4f32, 1e-2, (96, 2), &Device::Cpu).unwrap();
+    (q.to_device(device).unwrap(), scale.to_device(device).unwrap())
+}
+
+/// The reference: (q - 128) * scale per group of 128 inputs, in f32, rounded to bf16.
+fn reference_bf16(q: &candle_core::Tensor, scale: &candle_core::Tensor) -> Vec<f32> {
+    let w = ((q.to_dtype(DType::F32).unwrap() - 128.0).unwrap().reshape((96, 2, 128)).unwrap()
+        .broadcast_mul(&scale.unsqueeze(2).unwrap()).unwrap())
+    .reshape((96, 256)).unwrap();
+    w.to_dtype(DType::BF16).unwrap().to_dtype(DType::F32).unwrap().flatten_all().unwrap().to_vec1().unwrap()
+}
+
+#[test]
+fn fused_dequant_matches_reference_cpu() {
+    let (q, scale) = random_w8(&Device::Cpu);
+
+    let w = brain_rt::qlinear::dequant_bf16(&q, &scale).unwrap();
+
+    assert_eq!(w.dtype(), DType::BF16);
+    assert_eq!(w.to_dtype(DType::F32).unwrap().flatten_all().unwrap().to_vec1::<f32>().unwrap(), reference_bf16(&q, &scale));
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+fn fused_dequant_kernel_matches_cpu() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    let (q, scale) = random_w8(&Device::Cpu);
+
+    let w = brain_rt::qlinear::dequant_bf16(&q.to_device(&dev).unwrap(), &scale.to_device(&dev).unwrap()).unwrap();
+
+    let got: Vec<f32> = w.to_dtype(DType::F32).unwrap().to_device(&Device::Cpu).unwrap().flatten_all().unwrap().to_vec1().unwrap();
+    assert_eq!(got, reference_bf16(&q, &scale), "kernel must be bit-identical to the CPU path");
+}
