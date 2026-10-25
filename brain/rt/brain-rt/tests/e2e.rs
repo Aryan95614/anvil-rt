@@ -1,0 +1,34 @@
+use std::path::PathBuf;
+use std::time::Instant;
+
+use brain_rt::config::Pi05Config;
+use brain_rt::golden::{assert_close, load_golden};
+use brain_rt::pi05::{Observation, Pi05};
+use brain_rt::weights::default_checkpoint_dir;
+
+fn run_case(name: &str) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../golden/local/{name}.safetensors"));
+    let (Some(dir), true) = (default_checkpoint_dir(), path.exists()) else {
+        eprintln!("skipped: needs the checkpoint and golden/local/{name}.safetensors (python -m brain_ref.dump_e2e)");
+        return;
+    };
+    let g = load_golden(&path).unwrap();
+    let t0 = Instant::now();
+    let model = Pi05::load(&dir, &Pi05Config::base()).unwrap();
+    let load_s = t0.elapsed().as_secs_f32();
+    let obs = Observation::from_tensors(&g.tensors).unwrap();
+
+    let t1 = Instant::now();
+    let actions = model.sample_actions(&obs, &g.tensors["noise"]).unwrap();
+    let run_s = t1.elapsed().as_secs_f32();
+
+    let diff = assert_close(&actions, &g.tensors["output"], 1e-3).unwrap();
+    println!("{name}: max abs diff {diff:e}; load {load_s:.1}s, sample_actions {run_s:.1}s (Mac CPU, f32)");
+}
+
+// One test runs both cases: the model is ~14.5 GB in f32 and must not be loaded twice in parallel.
+#[test]
+fn sample_actions_matches_pytorch_three_and_one_camera() {
+    run_case("e2e_three_cameras");
+    run_case("e2e_one_camera");
+}

@@ -5,3 +5,4 @@ pub mod config;
 pub mod weights;
 pub mod joint;
 pub mod siglip;
+pub mod pi05;
