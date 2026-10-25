@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use candle_core::{DType, Device, Result, Tensor};
-use candle_nn::{linear, Linear, Module};
+use candle_nn::Module;
+
+use crate::qlinear::QLinear;
 
 use crate::config::Pi05Config;
 use crate::gemma::{attention, AdaRmsNorm, Rope};
@@ -48,60 +50,89 @@ impl Observation {
     }
 }
 
+/// Wall time of one `sample_actions`, split at the end of the prefix pass (device synchronized).
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct StepTimes {
+    pub prefix_ms: f64,
+    pub denoise_ms: f64,
+}
+
 pub struct Pi05 {
     cfg: Pi05Config,
+    device: Device,
+    dtype: DType,
     siglip: Siglip,
-    embed_tokens: Tensor,
+    embed_tokens: crate::embedding::EmbeddingRows,
     layers: Vec<JointLayer>,
     expert_norm: AdaRmsNorm,
-    action_in_proj: Linear,
-    action_out_proj: Linear,
-    time_mlp_in: Linear,
-    time_mlp_out: Linear,
+    action_in_proj: QLinear,
+    action_out_proj: QLinear,
+    time_mlp_in: QLinear,
+    time_mlp_out: QLinear,
 }
 
 impl Pi05 {
-    pub fn load(dir: &Path, cfg: &Pi05Config) -> crate::weights::anyhow_like::Result<Self> {
-        let vb = Weights::open(dir)?.var_builder(DType::F32, &Device::Cpu)?;
+    /// Loads the f32 checkpoint or its W8 conversion (`brain_ref.w8`) onto `device`, activations in `dtype`.
+    /// The token embedding is never loaded: the prompt's rows are read from the mmapped file and moved to `device`.
+    pub fn load(dir: &Path, cfg: &Pi05Config, dtype: DType, device: &Device) -> crate::weights::anyhow_like::Result<Self> {
+        let weights = Weights::open(dir)?;
+        let vb = weights.var_builder(dtype, device)?;
+        let log = |what: &str| {
+            if std::env::var_os("BRAIN_LOG").is_some() {
+                let free = std::fs::read_to_string("/proc/meminfo").ok().and_then(|m| {
+                    Some(m.lines().filter(|l| ["MemFree", "MemAvailable", "Cached:", "NvMapMemUsed"].iter().any(|k| l.starts_with(k))).map(|l| l.split_whitespace().take(2).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join(", "))
+                });
+                eprintln!("load: {what}; {}", free.unwrap_or_else(|| "?".into()));
+            }
+        };
         let pg = vb.pp(ROOT).pp("paligemma");
         let ex = vb.pp(ROOT).pp("gemma_expert").pp("model");
-        let (w, e, a) = (cfg.vlm.width, cfg.expert.width, cfg.max_action_dim);
+        let (e, a) = (cfg.expert.width, cfg.max_action_dim);
         Ok(Self {
             cfg: *cfg,
-            siglip: Siglip::new(pg.pp("model.vision_tower.vision_model"), pg.pp("model.multi_modal_projector.linear"))?,
+            device: device.clone(),
+            dtype,
+            siglip: {
+                let s = Siglip::new(pg.pp("model.vision_tower.vision_model"), pg.pp("model.multi_modal_projector.linear"))?;
+                log("siglip");
+                s
+            },
             // Tied embedding: stored once as lm_head (see test_reference_model_matches_inventory).
-            embed_tokens: pg.pp("lm_head").get((257_152, w), "weight")?,
+            embed_tokens: crate::embedding::EmbeddingRows::open(&weights.file, &format!("{ROOT}.paligemma.lm_head.weight"))?,
             layers: (0..cfg.vlm.depth)
                 .map(|i| {
-                    JointLayer::new(cfg, pg.pp(format!("model.language_model.layers.{i}")), ex.pp(format!("layers.{i}")))
+                    let l = JointLayer::new(cfg, pg.pp(format!("model.language_model.layers.{i}")), ex.pp(format!("layers.{i}")));
+                    log(&format!("layer {i}"));
+                    l
                 })
                 .collect::<Result<_>>()?,
             expert_norm: AdaRmsNorm::new(e, e, 1e-6, ex.pp("norm"))?,
-            action_in_proj: linear(a, e, vb.pp("action_in_proj"))?,
-            action_out_proj: linear(e, a, vb.pp("action_out_proj"))?,
-            time_mlp_in: linear(e, e, vb.pp("time_mlp_in"))?,
-            time_mlp_out: linear(e, e, vb.pp("time_mlp_out"))?,
+            action_in_proj: QLinear::load(a, e, true, vb.pp("action_in_proj"), true)?,
+            action_out_proj: QLinear::load(e, a, true, vb.pp("action_out_proj"), true)?,
+            time_mlp_in: QLinear::load(e, e, true, vb.pp("time_mlp_in"), true)?,
+            time_mlp_out: QLinear::load(e, e, true, vb.pp("time_mlp_out"), true)?,
         })
     }
 
     /// Image tokens, then language tokens scaled by sqrt(width) (Gemma's scaled word embedding). Returns the prefix
     /// embeddings (1,P,W) and its pad mask (1,P) as 0/1.
     fn embed_prefix(&self, obs: &Observation) -> Result<(Tensor, Tensor)> {
+        let (dev, dt) = (&self.device, self.dtype);
         let mut embs = Vec::new();
         let mut pads = Vec::new();
         for (img, &real) in obs.images.iter().zip(&obs.image_mask) {
             // A masked camera's tokens get exactly zero attention, so skip its 27 SigLIP layers.
             let tokens = if real {
-                self.siglip.embed(img)?
+                self.siglip.embed(&img.to_device(dev)?.to_dtype(dt)?)?
             } else {
-                Tensor::zeros((1, crate::siglip::PATCHES, crate::siglip::OUT), DType::F32, img.device())?
+                Tensor::zeros((1, crate::siglip::PATCHES, crate::siglip::OUT), dt, dev)?
             };
-            pads.push(Tensor::full(if real { 1f32 } else { 0f32 }, (1, tokens.dim(1)?), img.device())?);
+            pads.push(Tensor::full(if real { 1f32 } else { 0f32 }, (1, tokens.dim(1)?), dev)?);
             embs.push(tokens);
         }
-        let lang = self.embed_tokens.index_select(&obs.ids.flatten_all()?, 0)?.unsqueeze(0)?;
+        let lang = self.embed_tokens.gather(&obs.ids)?.unsqueeze(0)?.to_device(dev)?.to_dtype(dt)?;
         embs.push((lang * (self.cfg.vlm.width as f64).sqrt())?);
-        pads.push(obs.id_mask.to_dtype(DType::F32)?);
+        pads.push(obs.id_mask.to_device(dev)?.to_dtype(DType::F32)?);
         Ok((Tensor::cat(&embs, 1)?, Tensor::cat(&pads, 1)?))
     }
 
@@ -114,12 +145,17 @@ impl Pi05 {
         };
         let (sin, cos): (Vec<f32>, Vec<f32>) =
             (0..half).map(|i| ((t as f64 * scale(i)).sin() as f32, (t as f64 * scale(i)).cos() as f32)).unzip();
-        Tensor::from_vec([sin, cos].concat(), (1, 2 * half), device)
+        Tensor::from_vec([sin, cos].concat(), (1, 2 * half), device)?.to_dtype(self.dtype)
     }
 
-    /// The (1,50,32) action chunk in the model's normalized space.
+    /// The (1,50,32) action chunk in the model's normalized space, as f32 on the CPU.
     pub fn sample_actions(&self, obs: &Observation, noise: &Tensor) -> Result<Tensor> {
-        let device = noise.device();
+        self.sample_actions_timed(obs, noise).map(|(a, _)| a)
+    }
+
+    pub fn sample_actions_timed(&self, obs: &Observation, noise: &Tensor) -> Result<(Tensor, StepTimes)> {
+        let device = &self.device;
+        let t0 = std::time::Instant::now();
         let (mut x, prefix_pad) = self.embed_prefix(obs)?;
         let n_prefix = x.dim(1)?;
         let prefix_mask = make_att_2d_masks(&prefix_pad, &prefix_pad.zeros_like()?)?;
@@ -136,6 +172,9 @@ impl Pi05 {
             cache.push((k, p.v));
         }
 
+        device.synchronize()?;
+        let prefix_ms = t0.elapsed().as_secs_f64() * 1e3;
+        let t1 = std::time::Instant::now();
         let chunk = self.cfg.chunk;
         let n_real = prefix_pad.sum_all()?.to_scalar::<f32>()?;
         let suffix_pos = (Tensor::arange(0f32, chunk as f32, device)? + n_real as f64)?.unsqueeze(0)?;
@@ -146,7 +185,7 @@ impl Pi05 {
         )?;
 
         let dt = -1.0 / self.cfg.steps as f64;
-        let mut x_t = noise.clone();
+        let mut x_t = noise.to_device(device)?.to_dtype(self.dtype)?;
         for step in 0..self.cfg.steps {
             let t = (1.0 + step as f64 * dt) as f32;
             let cond = self.time_mlp_out.forward(&self.time_mlp_in.forward(&self.time_embedding(t, device)?)?.silu()?)?.silu()?;
@@ -157,7 +196,9 @@ impl Pi05 {
             let (h, _) = self.expert_norm.forward(&h, &cond)?;
             x_t = (x_t + (self.action_out_proj.forward(&h)? * dt)?)?;
         }
-        Ok(x_t)
+        let out = x_t.to_dtype(DType::F32)?.to_device(&Device::Cpu)?;
+        device.synchronize()?;
+        Ok((out, StepTimes { prefix_ms, denoise_ms: t1.elapsed().as_secs_f64() * 1e3 }))
     }
 }
 

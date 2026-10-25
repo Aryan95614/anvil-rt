@@ -47,21 +47,35 @@ enum Cmd {
         noise: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
+        #[arg(long, default_value = "cpu")]
+        device: String,
+        #[arg(long, default_value = "f32")]
+        dtype: String,
+        /// timed repeats after one warm-up; timings go to stderr as JSON
+        #[arg(long, default_value_t = 0)]
+        repeat: usize,
     },
 }
 
-fn bench(weights: PathBuf, device: &str, dtype: &str, prefix: usize, iters: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let device = match device {
+fn parse_device(d: &str) -> Result<candle_core::Device, Box<dyn std::error::Error + Send + Sync>> {
+    Ok(match d {
         "cpu" => candle_core::Device::Cpu,
-        "cuda" => candle_core::Device::new_cuda(0)?,
+        "cuda" => brain_rt::device::cuda(0)?,
         d => return Err(format!("unknown device {d}").into()),
-    };
-    let dtype = match dtype {
+    })
+}
+
+fn parse_dtype(d: &str) -> Result<candle_core::DType, Box<dyn std::error::Error + Send + Sync>> {
+    Ok(match d {
         "f32" => candle_core::DType::F32,
         "bf16" => candle_core::DType::BF16,
         "f16" => candle_core::DType::F16,
         d => return Err(format!("unknown dtype {d}").into()),
-    };
+    })
+}
+
+fn bench(weights: PathBuf, device: &str, dtype: &str, prefix: usize, iters: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let (device, dtype) = (parse_device(device)?, parse_dtype(dtype)?);
     let vb = Weights::open(&weights)?.var_builder(dtype, &device)?;
     let timings = brain_rt::bench::run(vb, &device, dtype, prefix, iters)?;
     let chunk = brain_rt::bench::chunk_estimate_ms(&timings);
@@ -69,8 +83,18 @@ fn bench(weights: PathBuf, device: &str, dtype: &str, prefix: usize, iters: usiz
     Ok(())
 }
 
-fn run(weights: PathBuf, obs: PathBuf, noise: Option<PathBuf>, out: PathBuf) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+#[allow(clippy::too_many_arguments)]
+fn run(
+    weights: PathBuf,
+    obs: PathBuf,
+    noise: Option<PathBuf>,
+    out: PathBuf,
+    device: &str,
+    dtype: &str,
+    repeat: usize,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let cfg = Pi05Config::base();
+    let (run_device, run_dtype) = (parse_device(device)?, parse_dtype(dtype)?);
     let device = candle_core::Device::Cpu;
     let inputs = candle_core::safetensors::load(&obs, &device)?;
     let noise = match noise {
@@ -80,8 +104,17 @@ fn run(weights: PathBuf, obs: PathBuf, noise: Option<PathBuf>, out: PathBuf) -> 
             None => candle_core::Tensor::randn(0f32, 1f32, (1, cfg.chunk, cfg.max_action_dim), &device)?,
         },
     };
-    let model = Pi05::load(&weights, &cfg)?;
-    let actions = model.sample_actions(&Observation::from_tensors(&inputs)?, &noise)?;
+    let t0 = std::time::Instant::now();
+    let model = Pi05::load(&weights, &cfg, run_dtype, &run_device)?;
+    let load_s = t0.elapsed().as_secs_f64();
+    eprintln!("loaded in {load_s:.1}s");
+    let observation = Observation::from_tensors(&inputs)?;
+    let (actions, first) = model.sample_actions_timed(&observation, &noise)?;
+    let mut timed = Vec::new();
+    for _ in 0..repeat {
+        timed.push(model.sample_actions_timed(&observation, &noise)?.1);
+    }
+    eprintln!("{}", serde_json::json!({ "load_s": load_s, "first": first, "timed": timed }));
     let rows: Vec<Vec<f32>> = actions.squeeze(0)?.to_vec2()?;
     std::fs::write(&out, serde_json::json!({ "actions": rows }).to_string())?;
     println!("wrote {} x {} actions to {}", rows.len(), rows[0].len(), out.display());
@@ -112,7 +145,7 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
-        Cmd::Run { weights, obs, noise, out } => match run(weights, obs, noise, out) {
+        Cmd::Run { weights, obs, noise, out, device, dtype, repeat } => match run(weights, obs, noise, out, &device, &dtype, repeat) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");

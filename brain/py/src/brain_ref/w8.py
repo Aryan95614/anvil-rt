@@ -1,4 +1,5 @@
-"""W8 weights for pi0.5: symmetric int8, one scale per output row, stored as u8 (value + 128).
+"""W8 weights for pi0.5: symmetric int8 with one scale per 128 inputs of each output row (per row when 128 does not
+divide the input size), stored as u8 (value + 128); scale shape (out, in/128) or (out,).
 
 `python -m brain_ref.w8 <out_file>` converts the f32 checkpoint: 2D linear weights -> `<name>.q` + `<name>.scale`; the
 tied token embedding (paligemma lm_head) -> bf16; the unused expert lm_head is dropped; the rest stays f32.
@@ -40,6 +41,25 @@ def dequantize_rows(q: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
     return (q.float() - 128.0) * scale[:, None]
 
 
+GROUP = 128
+
+
+def quantize(w: torch.Tensor, group: int = GROUP) -> tuple[torch.Tensor, torch.Tensor]:
+    out_dim, in_dim = w.shape
+    if in_dim % group:
+        return quantize_rows(w)
+    q, scale = quantize_rows(w.reshape(out_dim * in_dim // group, group))
+    return q.reshape(out_dim, in_dim), scale.reshape(out_dim, in_dim // group)
+
+
+def dequantize(q: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+    if scale.ndim == 1:
+        return dequantize_rows(q, scale)
+    out_dim, in_dim = q.shape
+    groups = scale.shape[1]
+    return dequantize_rows(q.reshape(out_dim * groups, in_dim // groups), scale.reshape(-1)).reshape(out_dim, in_dim)
+
+
 def convert(src: Path, out: Path) -> None:
     tensors = {}
     with safe_open(str(src / "model.safetensors"), framework="pt") as f:
@@ -50,7 +70,7 @@ def convert(src: Path, out: Path) -> None:
             if name == EMBEDDING:
                 tensors[name] = t.to(torch.bfloat16)
             elif is_linear_weight(name, t.shape):
-                tensors[name + ".q"], tensors[name + ".scale"] = quantize_rows(t)
+                tensors[name + ".q"], tensors[name + ".scale"] = quantize(t)
             else:
                 tensors[name] = t.float()
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -60,15 +80,15 @@ def convert(src: Path, out: Path) -> None:
 
 def write_linear_golden(path: Path) -> None:
     torch.manual_seed(0)
-    w, x = torch.randn(96, 64), torch.randn(2, 5, 64)
-    q, scale = quantize_rows(w)
-    y = x @ dequantize_rows(q, scale).T
-    write_golden(str(path), {"input": x, "output": y, "weight.scale": scale}, {"layer": "w8_linear", "in": "64", "out": "96"})
+    w, x = torch.randn(96, 256), torch.randn(2, 5, 256)
+    q, scale = quantize(w)
+    y = x @ dequantize(q, scale).T
+    write_golden(str(path), {"input": x, "output": y, "weight.scale": scale}, {"layer": "w8_linear", "in": "256", "out": "96"})
     # write_golden casts to f32; the u8 tensor is stored as-is next to it.
     from safetensors.torch import load_file
 
     stored = load_file(str(path))
-    save_file({**stored, "weight.q": q}, str(path), metadata={"layer": "w8_linear", "in": "64", "out": "96"})
+    save_file({**stored, "weight.q": q}, str(path), metadata={"layer": "w8_linear", "in": "256", "out": "96"})
 
 
 if __name__ == "__main__":

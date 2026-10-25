@@ -7,3 +7,6 @@ pub mod joint;
 pub mod siglip;
 pub mod pi05;
 pub mod bench;
+pub mod qlinear;
+pub mod embedding;
+pub mod device;

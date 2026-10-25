@@ -121,6 +121,8 @@ dependencies = [
  "candle-core",
  "candle-nn",
  "clap",
+ "libc",
+ "memmap2",
  "safetensors 0.8.0",
  "serde",
  "serde_json",

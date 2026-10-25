@@ -82,3 +82,25 @@ fn open_rejects_non_safetensors_without_panicking() {
     assert!(err.contains("not a safetensors file"), "{err}");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn read_backend_loads_like_mmap_and_checks_shapes() {
+    let dir = std::env::temp_dir().join(format!("brain-rt-read-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = Tensor::arange(0f32, 6., &Device::Cpu).unwrap().reshape((2, 3)).unwrap();
+    let q = Tensor::new(&[1u8, 128, 255], &Device::Cpu).unwrap();
+    let tensors: HashMap<String, Tensor> = [("a.weight".to_string(), a.clone()), ("a.weight.q".to_string(), q.clone())].into();
+    candle_core::safetensors::save(&tensors, dir.join("model.safetensors")).unwrap();
+    let vb = Weights::open(&dir).unwrap().var_builder(DType::F32, &Device::Cpu).unwrap();
+
+    let got = vb.pp("a").get((2, 3), "weight").unwrap();
+    let got_q = vb.pp("a").get_with_hints_dtype(3, "weight.q", candle_nn::Init::Const(0.), DType::U8).unwrap();
+
+    assert_eq!(got.to_vec2::<f32>().unwrap(), a.to_vec2::<f32>().unwrap());
+    assert_eq!(got_q.to_vec1::<u8>().unwrap(), vec![1, 128, 255]);
+    assert!(vb.contains_tensor("a.weight") && !vb.contains_tensor("b.weight"));
+    let err = vb.pp("a").get((3, 2), "weight").err().unwrap().to_string();
+    assert!(err.contains("[2, 3]") && err.contains("[3, 2]"), "{err}");
+    assert!(vb.pp("b").get(1, "weight").is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}

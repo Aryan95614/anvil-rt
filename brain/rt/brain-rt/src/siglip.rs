@@ -1,7 +1,13 @@
 //! SigLIP So400m/14 vision tower + PaliGemma projector, as pi0.5 uses them (HF `SiglipVisionModel`, no pooling head).
 
 use candle_core::{Result, Tensor};
-use candle_nn::{conv2d, layer_norm, linear, Conv2d, Conv2dConfig, LayerNorm, Linear, Module, VarBuilder};
+use candle_nn::{conv2d, layer_norm, Conv2d, Conv2dConfig, LayerNorm, Module, VarBuilder};
+
+use crate::qlinear::QLinear;
+
+fn linear(i: usize, o: usize, vb: VarBuilder) -> Result<QLinear> {
+    QLinear::load(i, o, true, vb, false)
+}
 
 pub const HIDDEN: usize = 1152;
 pub const LAYERS: usize = 27;
@@ -16,12 +22,12 @@ const EPS: f64 = 1e-6;
 struct EncoderLayer {
     layer_norm1: LayerNorm,
     layer_norm2: LayerNorm,
-    q_proj: Linear,
-    k_proj: Linear,
-    v_proj: Linear,
-    out_proj: Linear,
-    fc1: Linear,
-    fc2: Linear,
+    q_proj: QLinear,
+    k_proj: QLinear,
+    v_proj: QLinear,
+    out_proj: QLinear,
+    fc1: QLinear,
+    fc2: QLinear,
 }
 
 impl EncoderLayer {
@@ -60,7 +66,7 @@ pub struct Siglip {
     position_embedding: Tensor,
     layers: Vec<EncoderLayer>,
     post_layernorm: LayerNorm,
-    projector: Linear,
+    projector: QLinear,
 }
 
 impl Siglip {

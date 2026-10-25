@@ -1,7 +1,9 @@
 //! Gemma blocks as pi0.5 uses them (PaliGemma's Gemma 2B and the 300M action expert).
 
 use candle_core::{Result, Tensor, D};
-use candle_nn::{linear_no_bias, Linear, Module, VarBuilder};
+use candle_nn::{Module, VarBuilder};
+
+use crate::qlinear::QLinear;
 
 /// Gemma RMSNorm: `x * rsqrt(mean(x^2) + eps) * (1 + weight)`, computed in f32.
 pub struct RmsNorm {
@@ -25,17 +27,21 @@ impl RmsNorm {
 
 /// Gemma MLP: `down(gelu_tanh(gate(x)) * up(x))`, no biases.
 pub struct GemmaMlp {
-    gate_proj: Linear,
-    up_proj: Linear,
-    down_proj: Linear,
+    gate_proj: QLinear,
+    up_proj: QLinear,
+    down_proj: QLinear,
 }
 
 impl GemmaMlp {
     pub fn new(dim: usize, hidden: usize, vb: VarBuilder) -> Result<Self> {
+        Self::load(dim, hidden, vb, false)
+    }
+
+    pub fn load(dim: usize, hidden: usize, vb: VarBuilder, dequant_once: bool) -> Result<Self> {
         Ok(Self {
-            gate_proj: linear_no_bias(dim, hidden, vb.pp("gate_proj"))?,
-            up_proj: linear_no_bias(dim, hidden, vb.pp("up_proj"))?,
-            down_proj: linear_no_bias(hidden, dim, vb.pp("down_proj"))?,
+            gate_proj: QLinear::load(dim, hidden, false, vb.pp("gate_proj"), dequant_once)?,
+            up_proj: QLinear::load(dim, hidden, false, vb.pp("up_proj"), dequant_once)?,
+            down_proj: QLinear::load(hidden, dim, false, vb.pp("down_proj"), dequant_once)?,
         })
     }
 
@@ -98,14 +104,14 @@ pub fn attention(q: &Tensor, k: &Tensor, v: &Tensor, mask: &Tensor, scale: f64) 
 
 /// Adaptive RMSNorm (pi0.5's action expert): `cond` drives scale, shift and a residual gate (LeRobot `PiGemmaRMSNorm`).
 pub struct AdaRmsNorm {
-    dense: Linear,
+    dense: QLinear,
     dim: usize,
     eps: f64,
 }
 
 impl AdaRmsNorm {
     pub fn new(dim: usize, cond_dim: usize, eps: f64, vb: VarBuilder) -> Result<Self> {
-        Ok(Self { dense: candle_nn::linear(cond_dim, 3 * dim, vb.pp("dense"))?, dim, eps })
+        Ok(Self { dense: QLinear::load(cond_dim, 3 * dim, true, vb.pp("dense"), true)?, dim, eps })
     }
 
     /// x (B,T,W), cond (B,cond_dim) -> (normed, gate (B,1,W)).
@@ -114,7 +120,7 @@ impl AdaRmsNorm {
         let dtype = x.dtype();
         let x = x.to_dtype(candle_core::DType::F32)?;
         let rms = (x.sqr()?.mean_keepdim(D::Minus1)? + self.eps)?.sqrt()?;
-        let m = self.dense.forward(&cond.to_dtype(self.dense.weight().dtype())?)?.to_dtype(candle_core::DType::F32)?.unsqueeze(1)?;
+        let m = self.dense.forward(cond)?.to_dtype(candle_core::DType::F32)?.unsqueeze(1)?;
         let (scale, shift, gate) =
             (m.narrow(D::Minus1, 0, self.dim)?, m.narrow(D::Minus1, self.dim, self.dim)?, m.narrow(D::Minus1, 2 * self.dim, self.dim)?);
         let normed = x.broadcast_div(&rms)?.broadcast_mul(&(scale + 1.0)?)?.broadcast_add(&shift)?;
@@ -159,10 +165,10 @@ pub fn gated_residual(x: &Tensor, y: &Tensor, gate: Option<&Tensor>) -> Result<T
 pub struct GemmaDecoderLayer {
     input_layernorm: Norm,
     post_attention_layernorm: Norm,
-    q_proj: Linear,
-    k_proj: Linear,
-    v_proj: Linear,
-    o_proj: Linear,
+    q_proj: QLinear,
+    k_proj: QLinear,
+    v_proj: QLinear,
+    o_proj: QLinear,
     mlp: GemmaMlp,
     pub rope: Rope,
     heads: usize,
@@ -185,11 +191,11 @@ impl GemmaDecoderLayer {
         Ok(Self {
             input_layernorm: Norm::new(cfg, vb.pp("input_layernorm"))?,
             post_attention_layernorm: Norm::new(cfg, vb.pp("post_attention_layernorm"))?,
-            q_proj: linear_no_bias(w, cfg.heads * hd, attn.pp("q_proj"))?,
-            k_proj: linear_no_bias(w, cfg.kv_heads * hd, attn.pp("k_proj"))?,
-            v_proj: linear_no_bias(w, cfg.kv_heads * hd, attn.pp("v_proj"))?,
-            o_proj: linear_no_bias(cfg.heads * hd, w, attn.pp("o_proj"))?,
-            mlp: GemmaMlp::new(w, cfg.mlp, vb.pp("mlp"))?,
+            q_proj: QLinear::load(w, cfg.heads * hd, false, attn.pp("q_proj"), cfg.dequant_once)?,
+            k_proj: QLinear::load(w, cfg.kv_heads * hd, false, attn.pp("k_proj"), cfg.dequant_once)?,
+            v_proj: QLinear::load(w, cfg.kv_heads * hd, false, attn.pp("v_proj"), cfg.dequant_once)?,
+            o_proj: QLinear::load(cfg.heads * hd, w, false, attn.pp("o_proj"), cfg.dequant_once)?,
+            mlp: GemmaMlp::load(w, cfg.mlp, vb.pp("mlp"), cfg.dequant_once)?,
             rope: Rope::new(hd, 10_000.0, vb.device())?,
             heads: cfg.heads,
             kv_heads: cfg.kv_heads,

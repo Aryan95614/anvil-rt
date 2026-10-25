@@ -32,3 +32,26 @@ def test_keeps_non_linears():
     assert not is_linear_weight("paligemma_with_expert.paligemma.lm_head.weight", (257152, 2048))
     assert not is_linear_weight(root + "language_model.layers.0.input_layernorm.weight", (2048,))
     assert not is_linear_weight(root + "vision_tower.vision_model.embeddings.patch_embedding.weight", (1152, 3, 14, 14))
+
+
+def test_group_roundtrip_error_bound():
+    from brain_ref.w8 import dequantize, quantize
+
+    torch.manual_seed(0)
+    w = torch.randn(8, 512)
+    w[0, 3] = 40.0  # one outlier must only coarsen its own group
+
+    q, scale = quantize(w, group=128)
+
+    assert scale.shape == (8, 4)
+    err = (w - dequantize(q, scale)).abs().reshape(8, 4, 128)
+    assert torch.all(err <= scale[:, :, None] / 2 + 1e-6)
+    assert err[0, 1:].max() < 0.05
+
+
+def test_group_falls_back_to_rows_when_not_divisible():
+    from brain_ref.w8 import quantize
+
+    _, scale = quantize(torch.randn(4, 4304), group=128)
+
+    assert scale.shape == (4,)
