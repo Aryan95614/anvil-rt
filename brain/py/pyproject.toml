@@ -2,8 +2,14 @@
 name = "brain-ref"
 version = "0.1.0"
 description = "Python reference for the anvil brain (pi0.5) and golden-file writer for the Rust runtime"
-requires-python = ">=3.11"
-dependencies = ["numpy", "torch", "safetensors"]
+requires-python = ">=3.12"
+dependencies = [
+    "numpy",
+    "torch",
+    "safetensors",
+    "lerobot[pi]",
+    "huggingface-hub>=1.33.0",
+]
 
 [dependency-groups]
 dev = ["pytest"]
@@ -17,3 +23,6 @@ packages = ["src/brain_ref"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv.sources]
+lerobot = { git = "https://github.com/huggingface/lerobot.git", rev = "d3793b7e36522321c1c455f0dc4826db3793dceb" }
