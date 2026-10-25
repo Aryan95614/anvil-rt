@@ -52,3 +52,10 @@ pub fn assert_close(a: &Tensor, b: &Tensor, tol: f32) -> Result<f32, GoldenError
     }
     Ok(diff)
 }
+
+/// Like [`assert_close`] with tolerance `rel * max|expected|`: for real-weight layers whose outputs reach the
+/// hundreds, where float32 rounding alone exceeds a fixed 1e-4.
+pub fn assert_close_rel(a: &Tensor, expected: &Tensor, rel: f32) -> Result<f32, GoldenError> {
+    let scale = expected.to_dtype(DType::F32)?.abs()?.flatten_all()?.max(0)?.to_scalar::<f32>()?;
+    assert_close(a, expected, rel * scale.max(1.0))
+}

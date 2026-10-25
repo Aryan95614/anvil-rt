@@ -58,3 +58,13 @@ fn assert_close_reports_shapes() {
 
     assert!(err.contains("[2, 3]") && err.contains("[3, 2]"), "{err}");
 }
+
+#[test]
+fn assert_close_rel_scales_with_magnitude() {
+    let a = Tensor::new(&[1000.0f32, -2.0], &Device::Cpu).unwrap();
+    let near = Tensor::new(&[1000.005f32, -2.0], &Device::Cpu).unwrap();
+    let far = Tensor::new(&[1000.5f32, -2.0], &Device::Cpu).unwrap();
+
+    assert!(brain_rt::golden::assert_close_rel(&near, &a, 1e-5).is_ok());
+    assert!(brain_rt::golden::assert_close_rel(&far, &a, 1e-5).is_err());
+}
