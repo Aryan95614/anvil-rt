@@ -1,0 +1,28 @@
+# pi0.5 on an 8 GB Jetson Orin Nano: the speed ladder (Oct 24, 2026)
+
+One action chunk = 3 camera images + a 200-token prompt -> 50 future actions (10 denoising steps). All numbers measured
+on the board (Jetson Orin Nano Super, MAXN_SUPER), same inputs and noise every time. Accuracy is against stock LeRobot
+pi0.5 in full precision (f32); actions reach about 0.9.
+
+| # | Step | Chunk time | Error vs stock (mean / max) | Lossless? |
+|---|---|---|---|---|
+| 0 | Stock PyTorch pi0.5 on the board | **does not fit** (7.2 GB even in bf16) | — | — |
+| — | Stock PyTorch, per-part estimate if it fitted (bf16) | 2.13 s | (bf16 alone: max 0.006 / 0.008) | — |
+| 1 | Our Rust + candle port, f32 (Mac CPU) | — | max 0.0000025 | yes: same model |
+| 2 | 8-bit weights so it fits (one scale per 128 weights) | 7.04 s | 0.0016 / 0.037 | **the one lossy step** |
+| 3 | Fused int8 -> bf16 dequantize kernel | 4.09 s | identical to step 2 (0.0 difference) | yes |
+| 4 | Matmul without copying the weight; all cameras in one image batch | 2.48 s | 0.0016 / 0.049 (mean unchanged) | yes (bf16 rounding only) |
+| 5 | Weights stored transposed (tiled transpose kernel) | 2.42 s | same math, new layout | yes |
+| 6 | Fused RMSNorm, fused gelu x up | 2.23 s | kernels within one bf16 step; layer error unchanged | yes |
+| 7 | Fused rotary + masked softmax; one-KV-head attention as one matmul | 1.51 s | 0.0016 / 0.053 (mean unchanged) | yes (bf16 rounding only) |
+| 8 | Action expert kept unquantized (no extra memory) | 1.52 s | 0.0016 / 0.045 | improves accuracy |
+| 9 | CUDA Graph replay of the denoising step | **1.48 s** | bit-identical to step 8 | yes |
+
+**The point:** after making it fit (step 2), every speedup is lossless. The mean error stays at 0.0016 from 7.04 s down
+to 1.48 s (4.8x), and each step is either bit-identical or differs only by bf16 rounding (checked against Rust CPU twins
+and against stock PyTorch's own bf16 error: on one layer ours is 0.568 mean vs PyTorch's 0.638). The single lossy
+decision is 8-bit weights, and it is what lets the model run on the board at all. Single camera: 1.26 s per chunk.
+
+How to defend each number: every kernel has a CPU twin and a test (`brain/rt/brain-rt/tests/`); the end-to-end checks
+compare against stock LeRobot outputs saved from Python (`brain/py/src/brain_ref/dump_e2e.py`); full log in
+`brain/BENCH-JETSON-2026-10-24.md`.
