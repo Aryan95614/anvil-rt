@@ -18,6 +18,10 @@ impl RmsNorm {
 
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
         let dtype = x.dtype();
+        if dtype == candle_core::DType::BF16 {
+            // One fused pass instead of five (crate::fused, kernels/fused.cu).
+            return crate::fused::rms_norm_bf16(&x.contiguous()?, &self.weight.to_dtype(dtype)?, self.eps as f32);
+        }
         let x = x.to_dtype(candle_core::DType::F32)?;
         let rms = (x.sqr()?.mean_keepdim(D::Minus1)? + self.eps)?.sqrt()?;
         let scale = (self.weight.to_dtype(candle_core::DType::F32)? + 1.0)?;
@@ -46,8 +50,13 @@ impl GemmaMlp {
     }
 
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        let gate = self.gate_proj.forward(x)?.gelu()?;
-        self.down_proj.forward(&(gate * self.up_proj.forward(x)?)?)
+        let (gate, up) = (self.gate_proj.forward(x)?, self.up_proj.forward(x)?);
+        let h = if gate.dtype() == candle_core::DType::BF16 {
+            crate::fused::geglu_bf16(&gate, &up)? // one pass instead of gelu then multiply
+        } else {
+            (gate.gelu()? * up)?
+        };
+        self.down_proj.forward(&h)
     }
 }
 
