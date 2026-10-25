@@ -62,3 +62,26 @@ fn joint_layer0_matches_pytorch() {
     let ds = assert_close_rel(&s, &g.tensors["suffix_out"], 1e-5).unwrap();
     println!("joint layer 0 max abs diff: prefix {dp:e}, suffix {ds:e}");
 }
+
+// candle's CPU backend has no bf16 matmul, so this runs on the Jetson (`cargo test --features cuda`).
+#[cfg(feature = "cuda")]
+#[test]
+fn vlm_layer0_runs_in_bf16() {
+    let device = Device::new_cuda(0).unwrap();
+    let Some(dir) = default_checkpoint_dir() else {
+        eprintln!("skipped: lerobot/pi05_base not downloaded");
+        return;
+    };
+    let g = load_golden(&golden("vlm_layer0.safetensors")).unwrap();
+    let vb = Weights::open(&dir).unwrap().var_builder(DType::BF16, &device).unwrap();
+    let layer = GemmaDecoderLayer::new(&Pi05Config::base().vlm, vb.pp(&g.meta["weights"])).unwrap();
+    let pos = g.tensors["positions"].to_dtype(DType::U32).unwrap().to_device(&device).unwrap();
+    let x = g.tensors["input"].to_dtype(DType::BF16).unwrap().to_device(&device).unwrap();
+    let mask = g.tensors["mask"].to_device(&device).unwrap();
+
+    let out = layer.forward(&x, &pos, &mask).unwrap().to_device(&Device::Cpu).unwrap();
+
+    assert_eq!(out.dtype(), DType::BF16);
+    let diff = assert_close_rel(&out.to_dtype(DType::F32).unwrap(), &g.tensors["output"], 2e-2).unwrap();
+    println!("vlm layer 0 bf16 max abs diff {diff:e}");
+}

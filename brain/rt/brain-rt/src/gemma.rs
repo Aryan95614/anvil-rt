@@ -74,7 +74,8 @@ impl Rope {
         let x1 = x.narrow(D::Minus1, 0, half)?;
         let x2 = x.narrow(D::Minus1, half, half)?;
         let rotated = Tensor::cat(&[&x2.neg()?, &x1], D::Minus1)?;
-        x.broadcast_mul(&cos.unsqueeze(1)?)? + rotated.broadcast_mul(&sin.unsqueeze(1)?)?
+        let (cos, sin) = (cos.to_dtype(x.dtype())?.unsqueeze(1)?, sin.to_dtype(x.dtype())?.unsqueeze(1)?);
+        x.broadcast_mul(&cos)? + rotated.broadcast_mul(&sin)?
     }
 }
 
@@ -86,8 +87,12 @@ pub fn attention(q: &Tensor, k: &Tensor, v: &Tensor, mask: &Tensor, scale: f64) 
     let k = k.broadcast_as((b, h, s, d))?.contiguous()?;
     let v = v.broadcast_as((b, h, s, d))?.contiguous()?;
     let scores = (q.contiguous()?.matmul(&k.t()?)? * scale)?;
-    let bias = ((mask.to_dtype(candle_core::DType::F32)?.affine(-1.0, 1.0))? * MASK_VALUE)?.unsqueeze(1)?;
-    let probs = candle_nn::ops::softmax_last_dim(&scores.broadcast_add(&bias)?)?;
+    let bias = ((mask.to_dtype(candle_core::DType::F32)?.affine(-1.0, 1.0))? * MASK_VALUE)?
+        .unsqueeze(1)?
+        .to_dtype(scores.dtype())?;
+    // Like HF eager attention: softmax in f32, then back to the activation dtype.
+    let probs = candle_nn::ops::softmax_last_dim(&scores.broadcast_add(&bias)?.to_dtype(candle_core::DType::F32)?)?
+        .to_dtype(q.dtype())?;
     probs.matmul(&v)?.transpose(1, 2)?.reshape((b, t, h * d))
 }
 
@@ -105,12 +110,15 @@ impl AdaRmsNorm {
 
     /// x (B,T,W), cond (B,cond_dim) -> (normed, gate (B,1,W)).
     pub fn forward(&self, x: &Tensor, cond: &Tensor) -> Result<(Tensor, Tensor)> {
+        // Variance and modulation in f32, like LeRobot `PiGemmaRMSNorm`; output back in x's dtype.
+        let dtype = x.dtype();
+        let x = x.to_dtype(candle_core::DType::F32)?;
         let rms = (x.sqr()?.mean_keepdim(D::Minus1)? + self.eps)?.sqrt()?;
-        let m = self.dense.forward(cond)?.unsqueeze(1)?;
+        let m = self.dense.forward(&cond.to_dtype(self.dense.weight().dtype())?)?.to_dtype(candle_core::DType::F32)?.unsqueeze(1)?;
         let (scale, shift, gate) =
             (m.narrow(D::Minus1, 0, self.dim)?, m.narrow(D::Minus1, self.dim, self.dim)?, m.narrow(D::Minus1, 2 * self.dim, self.dim)?);
         let normed = x.broadcast_div(&rms)?.broadcast_mul(&(scale + 1.0)?)?.broadcast_add(&shift)?;
-        Ok((normed, gate))
+        Ok((normed.to_dtype(dtype)?, gate.to_dtype(dtype)?))
     }
 }
 

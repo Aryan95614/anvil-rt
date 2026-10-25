@@ -6,3 +6,4 @@ pub mod weights;
 pub mod joint;
 pub mod siglip;
 pub mod pi05;
+pub mod bench;

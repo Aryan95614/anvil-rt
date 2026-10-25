@@ -152,16 +152,32 @@ impl Pi05 {
             let cond = self.time_mlp_out.forward(&self.time_mlp_in.forward(&self.time_embedding(t, device)?)?.silu()?)?.silu()?;
             let mut h = self.action_in_proj.forward(&x_t)?;
             for (layer, (k_prefix, v_prefix)) in self.layers.iter().zip(&cache) {
-                let p = layer.expert.project(&h, Some(&cond))?;
-                let q = Rope::apply(&p.q, &s_cos, &s_sin)?;
-                let k = Tensor::cat(&[k_prefix, &Rope::apply(&p.k, &s_cos, &s_sin)?], 2)?;
-                let v = Tensor::cat(&[v_prefix, &p.v], 2)?;
-                let att = attention(&q, &k, &v, &suffix_mask, scale)?;
-                h = layer.expert.finish(&h, &att, p.gate.as_ref(), Some(&cond))?;
+                h = expert_step(&layer.expert, &h, &cond, k_prefix, v_prefix, (&s_cos, &s_sin), &suffix_mask, scale)?;
             }
             let (h, _) = self.expert_norm.forward(&h, &cond)?;
             x_t = (x_t + (self.action_out_proj.forward(&h)? * dt)?)?;
         }
         Ok(x_t)
     }
+}
+
+/// One action-expert layer during denoising: the suffix attends to the cached prefix K/V plus itself.
+/// Shared by `Pi05::sample_actions` and `brain-rt bench`.
+#[allow(clippy::too_many_arguments)]
+pub fn expert_step(
+    expert: &crate::gemma::GemmaDecoderLayer,
+    h: &Tensor,
+    cond: &Tensor,
+    k_prefix: &Tensor,
+    v_prefix: &Tensor,
+    (cos, sin): (&Tensor, &Tensor),
+    mask: &Tensor,
+    scale: f64,
+) -> Result<Tensor> {
+    let p = expert.project(h, Some(cond))?;
+    let q = Rope::apply(&p.q, cos, sin)?;
+    let k = Tensor::cat(&[k_prefix, &Rope::apply(&p.k, cos, sin)?], 2)?;
+    let v = Tensor::cat(&[v_prefix, &p.v], 2)?;
+    let att = attention(&q, &k, &v, mask, scale)?;
+    expert.finish(h, &att, p.gate.as_ref(), Some(cond))
 }

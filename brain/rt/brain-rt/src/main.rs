@@ -21,6 +21,20 @@ enum Cmd {
         #[arg(long, default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../../golden/pi05_inventory.json"))]
         inventory: PathBuf,
     },
+    /// Time pi0.5 per part (SigLIP, one VLM layer, one expert step) on a device and dtype; prints JSON.
+    Bench {
+        #[arg(long)]
+        weights: PathBuf,
+        #[arg(long, default_value = "cpu")]
+        device: String,
+        #[arg(long, default_value = "f32")]
+        dtype: String,
+        /// prefix length: 3 x 256 image tokens + 200 prompt tokens
+        #[arg(long, default_value_t = 968)]
+        prefix: usize,
+        #[arg(long, default_value_t = 10)]
+        iters: usize,
+    },
     /// Run pi0.5 once: observation file in, 50x32 normalized action chunk out (JSON).
     Run {
         #[arg(long)]
@@ -34,6 +48,25 @@ enum Cmd {
         #[arg(long)]
         out: PathBuf,
     },
+}
+
+fn bench(weights: PathBuf, device: &str, dtype: &str, prefix: usize, iters: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let device = match device {
+        "cpu" => candle_core::Device::Cpu,
+        "cuda" => candle_core::Device::new_cuda(0)?,
+        d => return Err(format!("unknown device {d}").into()),
+    };
+    let dtype = match dtype {
+        "f32" => candle_core::DType::F32,
+        "bf16" => candle_core::DType::BF16,
+        "f16" => candle_core::DType::F16,
+        d => return Err(format!("unknown dtype {d}").into()),
+    };
+    let vb = Weights::open(&weights)?.var_builder(dtype, &device)?;
+    let timings = brain_rt::bench::run(vb, &device, dtype, prefix, iters)?;
+    let chunk = brain_rt::bench::chunk_estimate_ms(&timings);
+    println!("{}", serde_json::json!({ "runtime": "brain-rt", "dtype": format!("{dtype:?}"), "prefix": prefix, "parts": timings, "chunk_estimate_ms": chunk }));
+    Ok(())
 }
 
 fn run(weights: PathBuf, obs: PathBuf, noise: Option<PathBuf>, out: PathBuf) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -72,6 +105,13 @@ fn main() -> ExitCode {
             }
             if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
         }
+        Cmd::Bench { weights, device, dtype, prefix, iters } => match bench(weights, &device, &dtype, prefix, iters) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(2)
+            }
+        },
         Cmd::Run { weights, obs, noise, out } => match run(weights, obs, noise, out) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
