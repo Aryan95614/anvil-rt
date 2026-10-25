@@ -23,6 +23,11 @@ to 1.48 s (4.8x), and each step is either bit-identical or differs only by bf16 
 and against stock PyTorch's own bf16 error: on one layer ours is 0.568 mean vs PyTorch's 0.638). The single lossy
 decision is 8-bit weights, and it is what lets the model run on the board at all. Single camera: 1.26 s per chunk.
 
+**Is it good enough? (real LIBERO frames, 6 frames x 8 seeds)** Our full Jetson stack vs stock f32: mean 0.0044, worst
+0.045. Stock pi0.5 vs itself in its own bf16 mode: mean 0.0042, worst 0.052. Stock vs itself with a different noise
+seed: mean 0.22, worst 1.48. So our error is the size of stock's own bf16 rounding and 50x smaller than the policy's
+own randomness. (Fidelity to stock, not task success: that is the LIBERO simulator test, next.)
+
 How to defend each number: every kernel has a CPU twin and a test (`brain/rt/brain-rt/tests/`); the end-to-end checks
 compare against stock LeRobot outputs saved from Python (`brain/py/src/brain_ref/dump_e2e.py`); full log in
 `brain/BENCH-JETSON-2026-10-24.md`.

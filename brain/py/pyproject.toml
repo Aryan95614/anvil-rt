@@ -13,7 +13,9 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "pillow>=12.3.0",
     "protobuf>=7.36.2",
+    "pyarrow>=26.0.0",
     "pytest",
     "sentencepiece>=0.2.2",
     "tokenizers>=0.22.2",

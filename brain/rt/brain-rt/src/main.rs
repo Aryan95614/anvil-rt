@@ -35,6 +35,22 @@ enum Cmd {
         #[arg(long, default_value_t = 10)]
         iters: usize,
     },
+    /// Good enough vs stock? Runs brain-rt on `brain_ref.good_enough` files and prints its error next to stock's own
+    /// seed-to-seed spread and bf16 error (JSON).
+    Eval {
+        #[arg(long)]
+        weights: PathBuf,
+        /// directory of frame_*.safetensors
+        #[arg(long)]
+        dir: PathBuf,
+        #[arg(long, default_value = "cpu")]
+        device: String,
+        #[arg(long, default_value = "f32")]
+        dtype: String,
+        /// real action dimensions to score (LIBERO: 7; the model pads to 32)
+        #[arg(long, default_value_t = 7)]
+        action_dims: usize,
+    },
     /// Run pi0.5 once: observation file in, 50x32 normalized action chunk out (JSON).
     Run {
         #[arg(long)]
@@ -76,6 +92,29 @@ fn parse_dtype(d: &str) -> Result<candle_core::DType, Box<dyn std::error::Error 
         "f16" => candle_core::DType::F16,
         d => return Err(format!("unknown dtype {d}").into()),
     })
+}
+
+fn eval(weights: PathBuf, dir: PathBuf, device: &str, dtype: &str, dims: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let model = Pi05::load(&weights, &Pi05Config::base(), parse_dtype(dtype)?, &parse_device(device)?)?;
+    let mut files: Vec<_> = std::fs::read_dir(&dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "safetensors")).collect();
+    files.sort();
+    let mut frames = Vec::new();
+    for f in &files {
+        let g = brain_rt::golden::load_golden(f)?;
+        let obs = Observation::from_tensors(&g.tensors)?;
+        let k = g.meta["seeds"].parse::<usize>()?;
+        let mut ours = Vec::new();
+        for s in 0..k {
+            ours.push(model.sample_actions(&obs, &g.tensors[&format!("noise_{s}")])?);
+        }
+        let stock: Vec<_> = (0..k).map(|s| g.tensors[&format!("f32_{s}")].clone()).collect();
+        let bf16: Vec<_> = (0..k).filter_map(|s| g.tensors.get(&format!("bf16_{s}")).cloned()).collect();
+        let c = brain_rt::eval::compare(&ours, &stock, (bf16.len() == k).then_some(bf16.as_slice()), dims)?;
+        eprintln!("{}: ours {:.5}/{:.4}  stock-bf16 {:?}/{:?}  seed spread {:.4}/{:.3}", f.display(), c.ours_mean, c.ours_max, c.bf16_mean, c.bf16_max, c.spread_mean, c.spread_max);
+        frames.push(serde_json::json!({ "file": f.file_name().map(|n| n.to_string_lossy().to_string()), "frame": g.meta.get("frame"), "comparison": c }));
+    }
+    println!("{}", serde_json::json!({ "device": device, "dtype": dtype, "weights": weights, "action_dims": dims, "frames": frames }));
+    Ok(())
 }
 
 fn bench(weights: PathBuf, device: &str, dtype: &str, prefix: usize, iters: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -153,6 +192,13 @@ fn main() -> ExitCode {
             if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::from(1) }
         }
         Cmd::Bench { weights, device, dtype, prefix, iters } => match bench(weights, &device, &dtype, prefix, iters) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(2)
+            }
+        },
+        Cmd::Eval { weights, dir, device, dtype, action_dims } => match eval(weights, dir, &device, &dtype, action_dims) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("error: {e}");

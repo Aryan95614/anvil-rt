@@ -12,3 +12,4 @@ pub mod embedding;
 pub mod device;
 pub mod fused;
 pub mod prompt;
+pub mod eval;
