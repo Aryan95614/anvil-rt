@@ -79,3 +79,30 @@ fn task_prompt_end_to_end() {
     let diff = assert_close(&actions, &g.tensors["output"], 1e-3).unwrap();
     println!("task prompt end to end: max abs diff {diff:e}");
 }
+
+// CUDA Graphs must not change a single bit: eager vs first graph call (capture) vs a later call (replay with a
+// refreshed prefix). Runs on the Jetson with the W8 weights ($BRAIN_W8_DIR or ~/.cache/brain/pi05_w8).
+#[cfg(feature = "cuda-graphs")]
+#[test]
+fn cuda_graph_is_bit_identical() {
+    let dir = std::env::var_os("BRAIN_W8_DIR").map(PathBuf::from).or_else(w8_dir);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../golden/local/e2e_three_cameras.safetensors");
+    let (Some(dir), true) = (dir, path.exists()) else {
+        eprintln!("skipped: needs W8 weights and the e2e golden");
+        return;
+    };
+    let g = load_golden(&path).unwrap();
+    let dev = brain_rt::device::cuda(0).unwrap();
+    let model = Pi05::load(&dir, &Pi05Config::base(), DType::BF16, &dev).unwrap();
+    let obs = Observation::from_tensors(&g.tensors).unwrap();
+    let bits = |t: candle_core::Tensor| t.to_vec3::<f32>().unwrap();
+
+    model.set_cuda_graph(false);
+    let eager = bits(model.sample_actions(&obs, &g.tensors["noise"]).unwrap());
+    model.set_cuda_graph(true);
+    let captured = bits(model.sample_actions(&obs, &g.tensors["noise"]).unwrap());
+    let replayed = bits(model.sample_actions(&obs, &g.tensors["noise"]).unwrap());
+
+    assert_eq!(captured, eager, "capture changed the result");
+    assert_eq!(replayed, eager, "replay changed the result");
+}

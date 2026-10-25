@@ -6,6 +6,8 @@
 #     (inference repeats the same shapes); the cache is flushed and the allocation retried if the board runs out.
 #  3. In that mode cudarc also synchronizes the stream on every free. candle uses one stream per device, so a cached
 #     block reused on it is only written after earlier work on it finishes -> that per-free sync is removed.
+#  4. CUDA Graphs: blocks allocated while a graph is captured keep their own pool (cudarc::driver::result::
+#     set_block_pool), so ordinary tensors can never land in a graph's scratch memory between replays.
 # Copies cudarc into $HOME, patches it, and points this build at it. Run from brain/rt on the Jetson, then build with
 # --features brain-rt/cuda. The Mac build is unaffected.
 set -euo pipefail
@@ -24,10 +26,11 @@ old_m = """pub unsafe fn malloc_sync(num_bytes: usize) -> Result<sys::CUdevicept
 }"""
 new_m = """pub unsafe fn malloc_sync(num_bytes: usize) -> Result<sys::CUdeviceptr, DriverError> {
     // brain-rt Jetson patch: reuse freed blocks of the same size (see brain/rt/jetson-sync-alloc.sh).
+    let pool = BLOCK_POOL.load(std::sync::atomic::Ordering::Relaxed);
     if num_bytes > 0 {
         let mut c = block_cache().lock().unwrap();
-        if let Some(p) = c.free.get_mut(&num_bytes).and_then(|v| v.pop()) {
-            c.live.insert(p, num_bytes);
+        if let Some(p) = c.free.get_mut(&(pool, num_bytes)).and_then(|v| v.pop()) {
+            c.live.insert(p, (pool, num_bytes));
             return Ok(p);
         }
     }
@@ -38,15 +41,23 @@ new_m = """pub unsafe fn malloc_sync(num_bytes: usize) -> Result<sys::CUdevicept
     }
     let p = dev_ptr.assume_init();
     if num_bytes > 0 {
-        block_cache().lock().unwrap().live.insert(p, num_bytes);
+        block_cache().lock().unwrap().live.insert(p, (pool, num_bytes));
     }
     Ok(p)
 }
 
+static BLOCK_POOL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// brain-rt Jetson patch: blocks allocated from now on belong to `pool` and are only ever reused by allocations made
+/// while that pool is active (0 = ordinary). A CUDA graph captured under its own pool keeps its scratch memory.
+pub fn set_block_pool(pool: u32) {
+    BLOCK_POOL.store(pool, std::sync::atomic::Ordering::Relaxed);
+}
+
 #[derive(Default)]
 struct BlockCache {
-    live: std::collections::HashMap<sys::CUdeviceptr, usize>,
-    free: std::collections::HashMap<usize, Vec<sys::CUdeviceptr>>,
+    live: std::collections::HashMap<sys::CUdeviceptr, (u32, usize)>,
+    free: std::collections::HashMap<(u32, usize), Vec<sys::CUdeviceptr>>,
 }
 
 fn block_cache() -> &'static std::sync::Mutex<BlockCache> {
@@ -55,7 +66,12 @@ fn block_cache() -> &'static std::sync::Mutex<BlockCache> {
 }
 
 unsafe fn flush_block_cache() {
-    let blocks: Vec<_> = block_cache().lock().unwrap().free.drain().flat_map(|(_, v)| v).collect();
+    // Only ordinary blocks: a graph's pool must keep its scratch memory.
+    let blocks: Vec<_> = {
+        let mut c = block_cache().lock().unwrap();
+        let keys: Vec<_> = c.free.keys().filter(|(pool, _)| *pool == 0).cloned().collect();
+        keys.into_iter().flat_map(|k| c.free.remove(&k).unwrap_or_default()).collect()
+    };
     for p in blocks {
         let _ = sys::cuMemFree_v2(p);
     }
@@ -65,8 +81,8 @@ old_f = """pub unsafe fn free_sync(dptr: sys::CUdeviceptr) -> Result<(), DriverE
 }"""
 new_f = """pub unsafe fn free_sync(dptr: sys::CUdeviceptr) -> Result<(), DriverError> {
     let mut c = block_cache().lock().unwrap();
-    if let Some(n) = c.live.remove(&dptr) {
-        c.free.entry(n).or_default().push(dptr);
+    if let Some(key) = c.live.remove(&dptr) {
+        c.free.entry(key).or_default().push(dptr);
         return Ok(());
     }
     drop(c);

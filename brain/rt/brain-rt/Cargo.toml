@@ -22,3 +22,5 @@ libc = "0.2"
 
 [features]
 cuda = ["candle-core/cuda", "candle-nn/cuda"]
+# CUDA Graph replay of the denoising step. Needs the cudarc patched by jetson-sync-alloc.sh (set_block_pool).
+cuda-graphs = ["cuda"]

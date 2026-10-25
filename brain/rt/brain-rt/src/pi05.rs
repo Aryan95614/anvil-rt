@@ -59,10 +59,26 @@ pub struct StepTimes {
     pub denoise_ms: f64,
 }
 
+/// One captured denoising step (CUDA only): inputs are copied into its fixed buffers, then it is replayed.
+#[cfg(feature = "cuda-graphs")]
+struct DenoiseGraph {
+    graph: candle_core::cuda_backend::cudarc::driver::CudaGraph,
+    x_in: Tensor,
+    temb_in: Tensor,
+    cache: Vec<(Tensor, Tensor)>,
+    cos: Tensor,
+    sin: Tensor,
+    mask: Tensor,
+    out: Tensor,
+}
+
 pub struct Pi05 {
     cfg: Pi05Config,
     device: Device,
     dtype: DType,
+    use_graph: std::cell::Cell<bool>,
+    #[cfg(feature = "cuda-graphs")]
+    graph: std::cell::RefCell<Option<DenoiseGraph>>,
     siglip: Siglip,
     embed_tokens: crate::embedding::EmbeddingRows,
     layers: Vec<JointLayer>,
@@ -94,6 +110,9 @@ impl Pi05 {
             cfg: *cfg,
             device: device.clone(),
             dtype,
+            use_graph: std::cell::Cell::new(cfg!(feature = "cuda-graphs") && device.is_cuda() && std::env::var_os("BRAIN_NO_GRAPH").is_none()),
+            #[cfg(feature = "cuda-graphs")]
+            graph: std::cell::RefCell::new(None),
             siglip: {
                 let s = Siglip::new(pg.pp("model.vision_tower.vision_model"), pg.pp("model.multi_modal_projector.linear"))?;
                 log("siglip");
@@ -202,17 +221,130 @@ impl Pi05 {
         let mut x_t = noise.to_device(device)?.to_dtype(self.dtype)?;
         for step in 0..self.cfg.steps {
             let t = (1.0 + step as f64 * dt) as f32;
-            let cond = self.time_mlp_out.forward(&self.time_mlp_in.forward(&self.time_embedding(t, device)?)?.silu()?)?.silu()?;
-            let mut h = self.action_in_proj.forward(&x_t)?;
-            for (layer, (k_prefix, v_prefix)) in self.layers.iter().zip(&cache) {
-                h = expert_step(&layer.expert, &h, &cond, k_prefix, v_prefix, (&s_cos, &s_sin), &suffix_mask, scale)?;
-            }
-            let (h, _) = self.expert_norm.forward(&h, &cond)?;
-            x_t = (x_t + (self.action_out_proj.forward(&h)? * dt)?)?;
+            let temb = self.time_embedding(t, device)?;
+            let v = if self.use_graph.get() {
+                self.velocity_graph(&x_t, &temb, &cache, &s_cos, &s_sin, &suffix_mask, scale, step == 0)?
+            } else {
+                self.velocity(&x_t, &temb, &cache, &s_cos, &s_sin, &suffix_mask, scale)?
+            };
+            x_t = (x_t + (v * dt)?)?;
         }
         let out = x_t.to_dtype(DType::F32)?.to_device(&Device::Cpu)?;
         device.synchronize()?;
         Ok((out, StepTimes { images_ms, prefix_ms, denoise_ms: t1.elapsed().as_secs_f64() * 1e3 }))
+    }
+}
+
+impl Pi05 {
+    /// CUDA Graph replay of the denoising step on/off (default on for CUDA; `BRAIN_NO_GRAPH=1` turns it off).
+    pub fn set_cuda_graph(&self, on: bool) {
+        self.use_graph.set(on && self.device.is_cuda());
+    }
+
+    /// The flow-matching velocity for one denoising step: time MLP, 18 expert layers over the cached prefix, final
+    /// adaptive norm, output projection.
+    #[allow(clippy::too_many_arguments)]
+    fn velocity(
+        &self,
+        x_t: &Tensor,
+        temb: &Tensor,
+        cache: &[(Tensor, Tensor)],
+        cos: &Tensor,
+        sin: &Tensor,
+        mask: &Tensor,
+        scale: f64,
+    ) -> Result<Tensor> {
+        let cond = self.time_mlp_out.forward(&self.time_mlp_in.forward(temb)?.silu()?)?.silu()?;
+        let mut h = self.action_in_proj.forward(x_t)?;
+        for (layer, (k_prefix, v_prefix)) in self.layers.iter().zip(cache) {
+            h = expert_step(&layer.expert, &h, &cond, k_prefix, v_prefix, (cos, sin), mask, scale)?;
+        }
+        let (h, _) = self.expert_norm.forward(&h, &cond)?;
+        self.action_out_proj.forward(&h)
+    }
+
+    /// `velocity` through a CUDA Graph: the ~1,000 small kernel launches of one step become one graph launch (the
+    /// step was CPU-launch bound: 2.19 of 2.52 ms enqueueing, `examples/launch_bound.rs`). Captured on first use;
+    /// later calls copy their inputs into the graph's fixed buffers (`new_prefix`: also this chunk's prefix K/V,
+    /// positions and mask) and replay. Same kernels, same inputs: bit-identical (`cuda_graph_is_bit_identical`).
+    #[allow(clippy::too_many_arguments)]
+    fn velocity_graph(
+        &self,
+        x_t: &Tensor,
+        temb: &Tensor,
+        cache: &[(Tensor, Tensor)],
+        cos: &Tensor,
+        sin: &Tensor,
+        mask: &Tensor,
+        scale: f64,
+        new_prefix: bool,
+    ) -> Result<Tensor> {
+        #[cfg(not(feature = "cuda-graphs"))]
+        {
+            let _ = new_prefix;
+            self.velocity(x_t, temb, cache, cos, sin, mask, scale)
+        }
+        #[cfg(feature = "cuda-graphs")]
+        {
+            use candle_core::cuda_backend::cudarc::driver::{result::set_block_pool, sys};
+            let Device::Cuda(dev) = &self.device else { return self.velocity(x_t, temb, cache, cos, sin, mask, scale) };
+            let mut slot = self.graph.borrow_mut();
+            let fits = slot.as_ref().is_some_and(|g| g.cache.first().map(|c| c.0.dims()) == cache.first().map(|c| c.0.dims()));
+            if !fits {
+                // Graph buffers: own, contiguous storage (refilled in place with slice_set on later calls).
+                let own = |t: &Tensor| t.contiguous()?.copy();
+                let g_cache: Vec<(Tensor, Tensor)> = cache.iter().map(|(k, v)| Ok((own(k)?, own(v)?))).collect::<Result<_>>()?;
+                let (x_in, temb_in, g_cos, g_sin, g_mask) = (own(x_t)?, own(temb)?, own(cos)?, own(sin)?, own(mask)?);
+                let stream = dev.cuda_stream();
+                // candle uploads small shape/stride arrays from host memory; captured as-is they would point at freed
+                // host buffers. With this guard candle keeps device copies of them, filled by one warm-up run, and the
+                // capture reuses those (candle errors instead of capturing a host copy).
+                let _htod = dev.enable_cuda_graph_htod_cache();
+                self.velocity(&x_in, &temb_in, &g_cache, &g_cos, &g_sin, &g_mask, scale)?;
+                self.device.synchronize()?;
+                // Single stream: cudarc's cross-stream event tracking would record waits on pre-capture events.
+                // SAFETY: brain-rt uses one stream per device.
+                unsafe { stream.context().disable_event_tracking() };
+                // Everything allocated during capture goes to pool 1 and stays the graph's (see jetson-sync-alloc.sh).
+                set_block_pool(1);
+                stream.begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_RELAXED).map_err(|e| candle_core::Error::Msg(format!("{e:?}")))?;
+                let out = self.velocity(&x_in, &temb_in, &g_cache, &g_cos, &g_sin, &g_mask, scale);
+                set_block_pool(0);
+                let graph = stream
+                    .end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)
+                    .map_err(|e| candle_core::Error::Msg(format!("{e:?}")))?
+                    .ok_or_else(|| candle_core::Error::Msg("empty CUDA graph".into()))?;
+                *slot = Some(DenoiseGraph { graph, x_in, temb_in, cache: g_cache, cos: g_cos, sin: g_sin, mask: g_mask, out: out? });
+            } else {
+                let g = slot.as_ref().unwrap();
+                g.x_in.slice_set(&x_t.contiguous()?, 0, 0)?;
+                g.temb_in.slice_set(&temb.contiguous()?, 0, 0)?;
+                if new_prefix {
+                    for ((gk, gv), (k, v)) in g.cache.iter().zip(cache) {
+                        gk.slice_set(&k.contiguous()?, 0, 0)?;
+                        gv.slice_set(&v.contiguous()?, 0, 0)?;
+                    }
+                    g.cos.slice_set(&cos.contiguous()?, 0, 0)?;
+                    g.sin.slice_set(&sin.contiguous()?, 0, 0)?;
+                    g.mask.slice_set(&mask.contiguous()?, 0, 0)?;
+                }
+            }
+            let g = slot.as_ref().unwrap();
+            g.graph.launch().map_err(|e| candle_core::Error::Msg(format!("{e:?}")))?;
+            // `out` is overwritten by the next launch; hand back a copy.
+            let out = g.out.copy()?;
+            if std::env::var_os("BRAIN_GRAPH_CHECK").is_some() {
+                let eager = self.velocity(x_t, temb, cache, cos, sin, mask, scale)?;
+                let stat = |t: &Tensor| -> Result<f32> { t.to_dtype(DType::F32)?.abs()?.flatten_all()?.max(0)?.to_scalar() };
+                eprintln!(
+                    "graph check: |graph| {} |eager| {} |diff| {}",
+                    stat(&out)?,
+                    stat(&eager)?,
+                    stat(&(out.to_dtype(DType::F32)? - eager.to_dtype(DType::F32)?)?)?
+                );
+            }
+            Ok(out)
+        }
     }
 }
 
