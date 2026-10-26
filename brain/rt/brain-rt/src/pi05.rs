@@ -72,6 +72,11 @@ struct DenoiseGraph {
     out: Tensor,
 }
 
+/// `BRAIN_SKIP_LAYERS`: VLM layers whose attention and MLP are skipped (comma list; ablation study), empty if unset.
+fn skip_layers() -> Vec<usize> {
+    std::env::var("BRAIN_SKIP_LAYERS").map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect()).unwrap_or_default()
+}
+
 /// `BRAIN_VLM_DEQUANT_ONCE` (number of leading VLM layers to keep dequantized), 0 if unset.
 fn vlm_dequant_once_layers() -> usize {
     std::env::var("BRAIN_VLM_DEQUANT_ONCE").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
@@ -115,7 +120,8 @@ impl Pi05 {
         let ex = vb.pp(ROOT).pp("gemma_expert").pp("model");
         let (e, a) = (cfg.expert.width, cfg.max_action_dim);
         Ok(Self {
-            cfg: *cfg,
+            // BRAIN_DENOISE_STEPS=n: fewer (or more) flow-matching steps than pi0.5's 10 (ablation study; lossy).
+            cfg: Pi05Config { steps: std::env::var("BRAIN_DENOISE_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(cfg.steps), ..*cfg },
             device: device.clone(),
             dtype,
             use_graph: std::cell::Cell::new(cfg!(feature = "cuda-graphs") && device.is_cuda() && std::env::var_os("BRAIN_NO_GRAPH").is_none()),
@@ -265,8 +271,12 @@ impl Pi05 {
         let mut cache: Vec<(Tensor, Tensor)> = Vec::with_capacity(self.layers.len());
         let mut memory = keep_memory.then(|| PrefixMemory { layers: Vec::new(), pad: prefix_pad.clone() });
         let last = self.layers.len() - 1;
+        let skip = skip_layers();
         for (i, layer) in self.layers.iter().enumerate() {
-            if i == last && std::env::var_os("BRAIN_FULL_LAST_LAYER").is_none() {
+            // Ablation study (BRAIN_SKIP_LAYERS=3,7): a skipped layer still gives the action expert its keys/values
+            // (it reads every layer's), but its attention and MLP are not run: the hidden state passes through it.
+            // Lossy; for measuring which layers matter (GOAL-0.1S.md).
+            if (i == last && std::env::var_os("BRAIN_FULL_LAST_LAYER").is_none()) || skip.contains(&i) {
                 // The action expert reads only this layer's keys and values; its attention output and MLP feed
                 // nothing (pi0.5 never uses the VLM's final hidden state), so they are not computed. Exact.
                 let (k, v) = layer.vlm.project_kv(&x)?;
@@ -274,7 +284,10 @@ impl Pi05 {
                     m.layers.push((k.clone(), v.clone()));
                 }
                 cache.push((Rope::apply(&k, &cos, &sin)?, v));
-                break;
+                if i == last {
+                    break;
+                }
+                continue;
             }
             let p = layer.vlm.project(&x, None)?;
             if let Some(m) = memory.as_mut() {
