@@ -13,6 +13,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "onnx>=1.23.2",
     "pillow>=12.3.0",
     "protobuf>=7.36.2",
     "pyarrow>=26.0.0",

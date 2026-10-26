@@ -50,6 +50,9 @@ pub fn run(vb: candle_nn::VarBuilder, device: &Device, dtype: DType, prefix: usi
     let img = rnd(&[1, 3, 224, 224])?;
     let (median_ms, min_ms) = time(device, 2, iters, || siglip.embed(&img))?;
     out.push(Timing { part: "siglip_1_image", median_ms, min_ms });
+    let imgs = rnd(&[3, 3, 224, 224])?;
+    let (median_ms, min_ms) = time(device, 2, iters, || siglip.embed(&imgs))?;
+    out.push(Timing { part: "siglip_3_images", median_ms, min_ms });
 
     let vlm = GemmaDecoderLayer::new(&cfg.vlm, vb.pp(VLM_LAYER))?;
     let x = rnd(&[1, prefix, cfg.vlm.width])?;
@@ -71,6 +74,12 @@ pub fn run(vb: candle_nn::VarBuilder, device: &Device, dtype: DType, prefix: usi
         expert_step(&expert, &h, &cond, &k_prefix, &v_prefix, (&cos, &sin), &s_mask, scale)
     })?;
     out.push(Timing { part: "expert_layer_step", median_ms, min_ms });
+    // The production path (`Pi05::sample`): keys/values in a preallocated [prefix | 64-row tail] buffer.
+    let tail = chunk.div_ceil(64) * 64;
+    let (kf, vf) = (rnd(&[1, 1, prefix + tail, cfg.expert.head_dim])?, rnd(&[1, 1, prefix + tail, cfg.expert.head_dim])?);
+    let pad_mask = Tensor::cat(&[&s_mask, &Tensor::zeros((1, chunk, tail - chunk), DType::F32, device)?], 2)?;
+    let (median_ms, min_ms) = time(device, 2, iters, || expert_step(&expert, &h, &cond, &kf, &vf, (&cos, &sin), &pad_mask, scale))?;
+    out.push(Timing { part: "expert_layer_step_prealloc", median_ms, min_ms });
     Ok(out)
 }
 
