@@ -27,39 +27,38 @@ impl Drop for Engine {
     }
 }
 
-/// SigLIP + projector engines by camera count: images (N,3,224,224) in [-1,1] -> tokens (N,256,2048).
+/// SigLIP + projector as an engine per camera count: images (N,3,224,224) in [-1,1] -> tokens (N,256,2048). Only the
+/// engine for the camera count in use is loaded (each holds its own 806 MB of fp16 weights); it is loaded on the first
+/// chunk with that count and replaced if the count changes.
 pub struct TrtSiglip {
-    engines: Vec<(usize, Engine)>,
+    dir: std::path::PathBuf,
+    current: std::cell::RefCell<Option<(usize, Engine)>>,
 }
 
 impl TrtSiglip {
-    /// Loads every `siglip_<N>cam.fp16.plan` in `dir` (N = 1..=3); errors if there is none.
+    /// Engines in `dir` (`siglip_<N>cam.fp16.plan`); errors if there is none. Nothing is loaded yet.
     pub fn load(dir: &std::path::Path) -> Result<Self> {
-        let mut engines = Vec::new();
-        for n in 1..=3 {
-            let path = dir.join(format!("siglip_{n}cam.fp16.plan"));
-            if !path.exists() {
-                continue;
-            }
-            let c = CString::new(path.to_string_lossy().as_bytes()).map_err(|e| candle_core::Error::Msg(e.to_string()))?;
-            // SAFETY: c is a valid NUL-terminated path.
-            let e = unsafe { brain_trt_load(c.as_ptr()) };
-            if e.is_null() {
-                candle_core::bail!("tensorrt: could not load {}", path.display());
-            }
-            let e = Engine(e);
-            let mut dims = [0i64; 4];
-            // SAFETY: e is a live engine; dims has room for 4.
-            let rank = unsafe { brain_trt_dims(e.0, c"images".as_ptr(), dims.as_mut_ptr(), 4) };
-            if rank != 4 || dims != [n as i64, 3, 224, 224] {
-                candle_core::bail!("tensorrt: {} takes images {:?}, expected [{n}, 3, 224, 224]", path.display(), &dims[..rank.max(0) as usize]);
-            }
-            engines.push((n, e));
-        }
-        if engines.is_empty() {
+        if !(1..=3).any(|n| dir.join(format!("siglip_{n}cam.fp16.plan")).exists()) {
             candle_core::bail!("tensorrt: no siglip_<N>cam.fp16.plan in {}", dir.display());
         }
-        Ok(Self { engines })
+        Ok(Self { dir: dir.to_path_buf(), current: std::cell::RefCell::new(None) })
+    }
+
+    fn engine(n: usize, path: &std::path::Path) -> Result<Engine> {
+        let c = CString::new(path.to_string_lossy().as_bytes()).map_err(|e| candle_core::Error::Msg(e.to_string()))?;
+        // SAFETY: c is a valid NUL-terminated path.
+        let e = unsafe { brain_trt_load(c.as_ptr()) };
+        if e.is_null() {
+            candle_core::bail!("tensorrt: could not load {}", path.display());
+        }
+        let e = Engine(e);
+        let mut dims = [0i64; 4];
+        // SAFETY: e is a live engine; dims has room for 4.
+        let rank = unsafe { brain_trt_dims(e.0, c"images".as_ptr(), dims.as_mut_ptr(), 4) };
+        if rank != 4 || dims != [n as i64, 3, 224, 224] {
+            candle_core::bail!("tensorrt: {} takes images {:?}, expected [{n}, 3, 224, 224]", path.display(), &dims[..rank.max(0) as usize]);
+        }
+        Ok(e)
     }
 
     /// `Siglip::embed` through the engine for this many images; returns bf16 like the Rust path.
@@ -67,9 +66,16 @@ impl TrtSiglip {
         use candle_core::cuda_backend::cudarc::driver::DevicePtr;
         use candle_core::Storage;
         let n = images.dim(0)?;
-        let Some((_, e)) = self.engines.iter().find(|(k, _)| *k == n) else {
-            candle_core::bail!("tensorrt: no SigLIP engine for {n} cameras");
-        };
+        let mut current = self.current.borrow_mut();
+        if current.as_ref().map(|(k, _)| *k) != Some(n) {
+            *current = None; // free the old engine first: two at once may not fit
+            let path = self.dir.join(format!("siglip_{n}cam.fp16.plan"));
+            if !path.exists() {
+                candle_core::bail!("tensorrt: no SigLIP engine for {n} cameras ({})", path.display());
+            }
+            *current = Some((n, Self::engine(n, &path)?));
+        }
+        let e = &current.as_ref().expect("loaded above").1;
         let Device::Cuda(dev) = images.device() else { candle_core::bail!("tensorrt: images must be on CUDA") };
         let x = images.to_dtype(DType::F16)?.contiguous()?;
         let out = Tensor::zeros((n, crate::siglip::PATCHES, crate::siglip::OUT), DType::F16, images.device())?;

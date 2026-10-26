@@ -3,10 +3,12 @@
 // stream of its own: candle owns the memory and the stream, so ordering stays candle's single-stream ordering.
 #include <NvInfer.h>
 
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <cstdio>
-#include <fstream>
-#include <iterator>
-#include <vector>
 
 namespace {
 struct Logger : nvinfer1::ILogger {
@@ -24,16 +26,25 @@ struct Engine {
 
 extern "C" {
 
-// Deserializes the engine at `path`; null on failure (the reason goes to stderr).
+// Deserializes the engine at `path`; null on failure (the reason goes to stderr). The plan is memory-mapped, not
+// copied: an 830 MB heap buffer on top of the weights TensorRT uploads would be a load-time peak beside Gemma 4.
 void* brain_trt_load(const char* path) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) {
+    const int fd = open(path, O_RDONLY);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) != 0) {
         fprintf(stderr, "tensorrt: cannot open %s\n", path);
+        if (fd >= 0) close(fd);
         return nullptr;
     }
-    std::vector<char> plan((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    void* plan = mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (plan == MAP_FAILED) {
+        fprintf(stderr, "tensorrt: cannot map %s\n", path);
+        return nullptr;
+    }
     auto* runtime = nvinfer1::createInferRuntime(logger);
-    auto* engine = runtime ? runtime->deserializeCudaEngine(plan.data(), plan.size()) : nullptr;
+    auto* engine = runtime ? runtime->deserializeCudaEngine(plan, st.st_size) : nullptr;
+    munmap(plan, st.st_size);
     auto* context = engine ? engine->createExecutionContext() : nullptr;
     if (!context) {
         delete engine;

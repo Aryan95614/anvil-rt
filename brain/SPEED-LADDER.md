@@ -28,7 +28,7 @@ pi0.5 in full precision (f32); actions reach about 0.9.
 | 18 | Action expert: adaptive RMSNorm in one kernel (was ~8 small f32 kernels), gated residual fused | 0.899 s | 0.0046 / 0.049 (stock bf16 0.0042 / 0.052) | yes (f32 sum order only) |
 | 19 | Denoising keys/values in preallocated [prefix + 64] buffers: no per-step concat, attention length a multiple of 64 | **0.847 s** | 0.0046 / 0.047 | yes (masked padding, bf16 rounding only) |
 | 20 | Borrowed from TensorRT's profile (nsys): rotary embedding one block per row (no per-element 64-bit division), attention softmax from registers (one read instead of three), vectorized residual add | **0.826 s** | 0.0046 / 0.047 | **bit-identical** actions to step 19 |
-| 21 (opt-in) | Hybrid: SigLIP as a TensorRT 10.3 fp16 engine called from Rust on candle's stream (`--features trt`, `BRAIN_TRT_SIGLIP=<engine dir>`); rest unchanged | **0.749 s** (SigLIP 160 -> 78 ms) | 0.0053 / 0.045 (worst case better, mean worse) | no: +1.04 GB RAM (fp16 engine 806 MB + TensorRT runtime) leaves ~0 GB beside Gemma 4; one engine per checkpoint and camera count |
+| 21 (opt-in) | Hybrid: SigLIP as a TensorRT 10.3 fp16 engine called from Rust on candle's stream (`--features trt`, `BRAIN_TRT_SIGLIP=<engine dir>`); only the engine for the camera count in use is loaded, plan memory-mapped | **0.744 s** (SigLIP 160 -> 78 ms) | 0.0053 / 0.045 (worst case better, mean worse) | not yet: needs LIBERO. RAM +65 MB steady, +457 MB peak at load; beside Gemma 4 (memory-mapped) peak 6.79 / 7.61 GB, chunk 0.750 s (`jetson/trt/both_trt.sh`) |
 
 With two cameras (LIBERO, prefix 968 -> ~560 tokens) step 11 is 1.17 -> 0.93 s per chunk.
 

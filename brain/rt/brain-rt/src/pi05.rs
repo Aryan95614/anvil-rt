@@ -118,7 +118,12 @@ impl Pi05 {
             graph: std::cell::RefCell::new(None),
             #[cfg(feature = "trt")]
             trt_siglip: match std::env::var_os("BRAIN_TRT_SIGLIP").filter(|v| !v.is_empty()) {
-                Some(dir) => Some(crate::trt::TrtSiglip::load(std::path::Path::new(&dir))?),
+                Some(dir) => {
+                    log("before tensorrt");
+                    let t = crate::trt::TrtSiglip::load(std::path::Path::new(&dir))?;
+                    log("tensorrt siglip");
+                    Some(t)
+                }
                 None => None,
             },
             siglip: if cfg!(feature = "trt") && std::env::var_os("BRAIN_TRT_SIGLIP").is_some_and(|v| !v.is_empty()) {
