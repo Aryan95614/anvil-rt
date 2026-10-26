@@ -12,6 +12,7 @@ Every part uses LeRobot's own modules and math (`pi_gemma` decoder layers with a
   on an 8 GB board
 
 `python -m brain_ref.export_trt <out_dir> [--full]`
+`python -m brain_ref.export_trt <out_dir> --expert-stack`: all 18 expert layers for one step (`expert_stack.onnx`)
 `python -m brain_ref.export_trt <out_dir> --siglip-only --cameras N`: just `siglip_<N>cam.onnx`, for the engine Anvil-1
 calls at runtime (`brain-rt` feature `trt`); the checkpoint is `BRAIN_PI05_DIR` (base or the LIBERO fine-tune, whose
 vision weights differ, so each needs its own engine).
@@ -75,6 +76,20 @@ class ExpertStep(torch.nn.Module):
         return _gated_residual(res, layer.mlp(out), gate)
 
 
+class ExpertStack(torch.nn.Module):
+    """All 18 action-expert layers for one denoising step, each over its own cached prefix keys/values (stacked on
+    dim 0). For the memory-fit test of a full fp16 TensorRT pipeline (`--expert-stack`)."""
+
+    def __init__(self, layers):
+        super().__init__()
+        self.steps = torch.nn.ModuleList(ExpertStep(l) for l in layers)
+
+    def forward(self, h, cond, k_prefix, v_prefix, cos, sin, mask):
+        for i, step in enumerate(self.steps):
+            h = step(h, cond, k_prefix[i], v_prefix[i], cos, sin, mask)
+        return h
+
+
 class Siglip(torch.nn.Module):
     def __init__(self, tower, projector):
         super().__init__()
@@ -103,7 +118,7 @@ def checkpoint_root() -> str:
         return "model." if any(k.startswith("model." + VISION_PREFIX) for k in f.keys()) else ""
 
 
-def main(out: Path, full: bool, siglip_only: bool = False, cameras: int = CAMERAS) -> None:
+def main(out: Path, full: bool, siglip_only: bool = False, cameras: int = CAMERAS, expert_stack: bool = False) -> None:
     from lerobot.policies.pi_gemma import _get_pi_gemma_decoder_layer_base
     from transformers.models.auto import CONFIG_MAPPING
     from transformers.models.paligemma.modeling_paligemma import PaliGemmaMultiModalProjector
@@ -125,7 +140,8 @@ def main(out: Path, full: bool, siglip_only: bool = False, cameras: int = CAMERA
     load_prefixed(tower, root + VISION_PREFIX)
     load_prefixed(projector, root + PROJECTOR_PREFIX)
     name = f"siglip_{cameras}cam.onnx" if siglip_only else "siglip.onnx"
-    export(Siglip(tower, projector), (torch.rand(cameras, 3, 224, 224) * 2 - 1,), ["images"], out / name)
+    if not expert_stack:
+        export(Siglip(tower, projector), (torch.rand(cameras, 3, 224, 224) * 2 - 1,), ["images"], out / name)
     if siglip_only:
         return
 
@@ -134,7 +150,8 @@ def main(out: Path, full: bool, siglip_only: bool = False, cameras: int = CAMERA
     mask = torch.zeros(1, 1, PREFIX, PREFIX)
     vlm = layer_cls(vcfg, layer_idx=0).eval()
     load_prefixed(vlm, VLM_PREFIX + "layers.0.")
-    export(VlmLayer([vlm]), (torch.randn(1, PREFIX, 2048), cos, sin, mask), ["x", "cos", "sin", "mask"], out / "vlm_layer.onnx")
+    if not expert_stack:
+        export(VlmLayer([vlm]), (torch.randn(1, PREFIX, 2048), cos, sin, mask), ["x", "cos", "sin", "mask"], out / "vlm_layer.onnx")
 
     # One action-expert layer, one denoising step
     ecfg = expert_config()
@@ -143,9 +160,21 @@ def main(out: Path, full: bool, siglip_only: bool = False, cameras: int = CAMERA
     scos, ssin = rotary(ecfg, SUFFIX, offset=PREFIX)
     smask = torch.zeros(1, 1, SUFFIX, PREFIX + SUFFIX)
     smask[..., PREFIX:] = torch.where(torch.ones(SUFFIX, SUFFIX, dtype=torch.bool), 0.0, neg)
-    export(ExpertStep(expert), (torch.randn(1, SUFFIX, 1024), torch.randn(1, 1024), torch.randn(1, 1, PREFIX, 256),
-                                torch.randn(1, 1, PREFIX, 256), scos, ssin, smask),
-           ["h", "cond", "k_prefix", "v_prefix", "cos", "sin", "mask"], out / "expert_step.onnx")
+    if not expert_stack:
+        export(ExpertStep(expert), (torch.randn(1, SUFFIX, 1024), torch.randn(1, 1024), torch.randn(1, 1, PREFIX, 256),
+                                    torch.randn(1, 1, PREFIX, 256), scos, ssin, smask),
+               ["h", "cond", "k_prefix", "v_prefix", "cos", "sin", "mask"], out / "expert_step.onnx")
+
+    if expert_stack:
+        layers = []
+        for i in range(18):
+            layer = layer_cls(ecfg, layer_idx=i).eval()
+            load_prefixed(layer, EXPERT_PREFIX + f"layers.{i}.")
+            layers.append(layer)
+        export(ExpertStack(layers), (torch.randn(1, SUFFIX, 1024), torch.randn(1, 1024), torch.randn(18, 1, 1, PREFIX, 256),
+                                     torch.randn(18, 1, 1, PREFIX, 256), scos, ssin, smask),
+               ["h", "cond", "k_prefix", "v_prefix", "cos", "sin", "mask"], out / "expert_stack.onnx", external=True)
+        return
 
     if full:
         layers = []
@@ -160,4 +189,4 @@ def main(out: Path, full: bool, siglip_only: bool = False, cameras: int = CAMERA
 if __name__ == "__main__":
     args = sys.argv[1:]
     cams = int(args[args.index("--cameras") + 1]) if "--cameras" in args else CAMERAS
-    main(Path(args[0]), "--full" in args, "--siglip-only" in args, cams)
+    main(Path(args[0]), "--full" in args, "--siglip-only" in args, cams, "--expert-stack" in args)
