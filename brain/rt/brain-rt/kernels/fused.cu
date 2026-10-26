@@ -169,31 +169,40 @@ extern "C" __global__ void geglu8_bf16(const uint4* __restrict__ g, const uint4*
 using namespace nvcuda;
 #define SA_D 72
 #define SA_DP 80
+#define SA_LD 88   // smem row stride for Q/K/V (176 B: rows land on different banks)
 #define SA_KC 32
+#define SA_SLD 36  // f32 score row stride (16 rows of 32 would all sit on one bank)
+#define SA_PLD 40  // bf16 probability row stride
 extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__ k,
                                             const __nv_bfloat16* __restrict__ v, __nv_bfloat16* __restrict__ out,
                                             unsigned int T, unsigned int H, float scale) {
-    // Q (64 x 80), K and V chunks (32 x 80) bf16 = 20 KB, reused for the f32 output (4 x 16 x 80) at the end.
-    __shared__ __align__(32) unsigned char sbuf[64 * SA_DP * 2 + 2 * SA_KC * SA_DP * 2];
-    __nv_bfloat16 (*qs)[SA_DP] = reinterpret_cast<__nv_bfloat16 (*)[SA_DP]>(sbuf);
-    __nv_bfloat16 (*ks)[SA_DP] = reinterpret_cast<__nv_bfloat16 (*)[SA_DP]>(sbuf + 64 * SA_DP * 2);
-    __nv_bfloat16 (*vs)[SA_DP] = reinterpret_cast<__nv_bfloat16 (*)[SA_DP]>(sbuf + 64 * SA_DP * 2 + SA_KC * SA_DP * 2);
+    // Q (64 rows), K and V chunks (32 rows) at stride 88 bf16 = 22.5 KB, reused for the f32 output (4 x 16 x 80).
+    __shared__ __align__(32) unsigned char sbuf[(64 + 2 * SA_KC) * SA_LD * 2];
+    __nv_bfloat16 (*qs)[SA_LD] = reinterpret_cast<__nv_bfloat16 (*)[SA_LD]>(sbuf);
+    __nv_bfloat16 (*ks)[SA_LD] = reinterpret_cast<__nv_bfloat16 (*)[SA_LD]>(sbuf + 64 * SA_LD * 2);
+    __nv_bfloat16 (*vs)[SA_LD] = reinterpret_cast<__nv_bfloat16 (*)[SA_LD]>(sbuf + (64 + SA_KC) * SA_LD * 2);
     float (*os)[16][SA_DP] = reinterpret_cast<float (*)[16][SA_DP]>(sbuf);
-    __shared__ __align__(32) float ss[4][16][SA_KC];          // per-warp scores
-    __shared__ __align__(32) __nv_bfloat16 ps[4][16][SA_KC];  // per-warp probabilities
+    __shared__ __align__(32) float ss[4][16][SA_SLD];
+    __shared__ __align__(32) __nv_bfloat16 ps[4][16][SA_PLD];
     const unsigned int warp = threadIdx.x / 32, lane = threadIdx.x % 32;
     const unsigned int b = blockIdx.z, h = blockIdx.y, t0 = blockIdx.x * 64;
     const size_t row = (size_t)H * SA_D;
     const size_t base = (size_t)b * T * row + (size_t)h * SA_D;
-    const __nv_bfloat16 zero = __float2bfloat16(0.f);
-    for (unsigned int e = threadIdx.x; e < 64 * SA_DP; e += blockDim.x) {
-        const unsigned int r = e / SA_DP, d = e % SA_DP;
-        qs[r][d] = d < SA_D ? q[base + (t0 + r) * row + d] : zero;
-    }
+    const uint4 z4 = make_uint4(0, 0, 0, 0);
+    // A row of one head is 72 bf16 = 9 x 16 bytes (16-byte aligned: head offsets are multiples of 144 B); one more
+    // zero vector pads it to 80.
+    auto load_rows = [&](const __nv_bfloat16* src, __nv_bfloat16 (*dst)[SA_LD], unsigned int r0, unsigned int n) {
+        for (unsigned int e = threadIdx.x; e < n * 10; e += blockDim.x) {
+            const unsigned int r = e / 10, c = e % 10;
+            const uint4 x = c < 9 ? reinterpret_cast<const uint4*>(src + base + (r0 + r) * row)[c] : z4;
+            reinterpret_cast<uint4*>(dst[r])[c] = x;
+        }
+    };
+    load_rows(q, qs, t0, 64);
     __syncthreads();
     wmma::fragment<wmma::matrix_a, 16, 16, 16, __nv_bfloat16, wmma::row_major> qf[SA_DP / 16];
 #pragma unroll
-    for (int kk = 0; kk < SA_DP / 16; kk++) wmma::load_matrix_sync(qf[kk], &qs[warp * 16][kk * 16], SA_DP);
+    for (int kk = 0; kk < SA_DP / 16; kk++) wmma::load_matrix_sync(qf[kk], &qs[warp * 16][kk * 16], SA_LD);
 
     // Lane l looks after row l / 2 of the warp's 16, columns (l % 2) * 16 .. + 16 of each 32-key chunk.
     const unsigned int r = lane / 2, c0 = (lane % 2) * 16;
@@ -204,11 +213,8 @@ extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q,
 
     for (int pass = 0; pass < 2; pass++) {
         for (unsigned int j0 = 0; j0 < T; j0 += SA_KC) {
-            for (unsigned int e = threadIdx.x; e < SA_KC * SA_DP; e += blockDim.x) {
-                const unsigned int j = e / SA_DP, d = e % SA_DP;
-                ks[j][d] = d < SA_D ? k[base + (j0 + j) * row + d] : zero;
-                if (pass == 1) vs[j][d] = d < SA_D ? v[base + (j0 + j) * row + d] : zero;
-            }
+            load_rows(k, ks, j0, SA_KC);
+            if (pass == 1) load_rows(v, vs, j0, SA_KC);
             __syncthreads();
             // S (16 x 32) = Q_warp K_chunk^T
 #pragma unroll
@@ -218,10 +224,10 @@ extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q,
 #pragma unroll
                 for (int kk = 0; kk < SA_DP / 16; kk++) {
                     wmma::fragment<wmma::matrix_b, 16, 16, 16, __nv_bfloat16, wmma::col_major> kf;
-                    wmma::load_matrix_sync(kf, &ks[n * 16][kk * 16], SA_DP);
+                    wmma::load_matrix_sync(kf, &ks[n * 16][kk * 16], SA_LD);
                     wmma::mma_sync(sf, qf[kk], kf, sf);
                 }
-                wmma::store_matrix_sync(&ss[warp][0][n * 16], sf, SA_KC, wmma::mem_row_major);
+                wmma::store_matrix_sync(&ss[warp][0][n * 16], sf, SA_SLD, wmma::mem_row_major);
             }
             __syncwarp();
             if (pass == 0) {
@@ -241,11 +247,11 @@ extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q,
 #pragma unroll
                 for (int kk = 0; kk < SA_KC / 16; kk++) {
                     wmma::fragment<wmma::matrix_a, 16, 16, 16, __nv_bfloat16, wmma::row_major> pf;
-                    wmma::load_matrix_sync(pf, &ps[warp][0][kk * 16], SA_KC);
+                    wmma::load_matrix_sync(pf, &ps[warp][0][kk * 16], SA_PLD);
 #pragma unroll
                     for (int n = 0; n < SA_DP / 16; n++) {
                         wmma::fragment<wmma::matrix_b, 16, 16, 16, __nv_bfloat16, wmma::row_major> vf;
-                        wmma::load_matrix_sync(vf, &vs[kk * 16][n * 16], SA_DP);
+                        wmma::load_matrix_sync(vf, &vs[kk * 16][n * 16], SA_LD);
                         wmma::mma_sync(of[n], pf, vf, of[n]);
                     }
                 }
