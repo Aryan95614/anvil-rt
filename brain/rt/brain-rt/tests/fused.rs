@@ -119,3 +119,46 @@ fn attention_kernels_match_cpu() {
     println!("rope gpu vs cpu {d_rope:e}, softmax gpu vs cpu {d_sm:e}");
     assert!(d_rope <= 8e-3 && d_sm <= 8e-3);
 }
+
+fn rand_bf16(shape: (usize, usize), dev: &candle_core::Device) -> candle_core::Tensor {
+    candle_core::Tensor::randn(0f32, 2f32, shape, &candle_core::Device::Cpu).unwrap().to_dtype(candle_core::DType::BF16).unwrap().to_device(dev).unwrap()
+}
+
+fn to_vec(t: &candle_core::Tensor) -> Vec<f32> {
+    t.to_dtype(candle_core::DType::F32).unwrap().to_device(&candle_core::Device::Cpu).unwrap().flatten_all().unwrap().to_vec1().unwrap()
+}
+
+/// The GPU's bf16 add: exact f32 sum, rounded once to nearest even.
+fn add_rne(a: &candle_core::Tensor, b: &candle_core::Tensor) -> candle_core::Tensor {
+    a.to_dtype(candle_core::DType::F32).unwrap().broadcast_add(&b.to_dtype(candle_core::DType::F32).unwrap()).unwrap()
+        .to_dtype(candle_core::DType::BF16).unwrap()
+}
+
+#[test]
+fn bias_epilogues_round_like_the_gpu_cpu() {
+    let dev = candle_core::Device::Cpu;
+    let (y, b, r) = (rand_bf16((7, 1152), &dev), rand_bf16((1, 1152), &dev).squeeze(0).unwrap(), rand_bf16((7, 1152), &dev));
+
+    let plain = brain_rt::fused::bias_act_bf16(&y, &b, false).unwrap();
+    let res = brain_rt::fused::bias_residual_bf16(&y, &b, &r).unwrap();
+
+    assert_eq!(to_vec(&plain), to_vec(&add_rne(&y, &b)));
+    assert_eq!(to_vec(&res), to_vec(&add_rne(&r, &add_rne(&y, &b))));
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+fn bias_epilogue_kernels_are_bit_identical_to_candle_cuda() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    let (y, b, r) = (rand_bf16((768, 4304), &dev), rand_bf16((1, 4304), &dev).squeeze(0).unwrap(), rand_bf16((768, 4304), &dev));
+
+    let gelu = brain_rt::fused::bias_act_bf16(&y, &b, true).unwrap();
+    let plain = brain_rt::fused::bias_act_bf16(&y, &b, false).unwrap();
+    let res = brain_rt::fused::bias_residual_bf16(&y, &b, &r).unwrap();
+
+    assert_eq!(to_vec(&gelu), to_vec(&y.broadcast_add(&b).unwrap().gelu().unwrap()), "bias + gelu");
+    assert_eq!(to_vec(&plain), to_vec(&y.broadcast_add(&b).unwrap()), "bias");
+    assert_eq!(to_vec(&res), to_vec(&(&r + y.broadcast_add(&b).unwrap()).unwrap()), "bias + residual");
+    let cpu = |t: &candle_core::Tensor| t.to_device(&candle_core::Device::Cpu).unwrap();
+    assert_eq!(to_vec(&gelu), to_vec(&brain_rt::fused::bias_act_bf16(&cpu(&y), &cpu(&b), true).unwrap()), "CPU twin");
+}

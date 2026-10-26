@@ -137,8 +137,9 @@ fn dequantize_t(qt: &Tensor, st: &Tensor, dtype: DType) -> Result<Tensor> {
     q.broadcast_mul(&st.unsqueeze(1)?)?.reshape((in_dim, out_dim))?.to_dtype(dtype)
 }
 
-impl Module for QLinear {
-    fn forward(&self, x: &Tensor) -> Result<Tensor> {
+impl QLinear {
+    /// x @ Wᵀ (with the input rotation and the A8 study applied), and the bias still to add.
+    fn matmul(&self, x: &Tensor) -> Result<(Tensor, Option<&Tensor>)> {
         let (wt, bias) = match self {
             QLinear::Dense { wt, bias, .. } => (wt.to_dtype(x.dtype())?, bias),
             QLinear::W8 { q, scale, bias } => {
@@ -176,7 +177,48 @@ impl Module for QLinear {
         let mut out_dims = dims.clone();
         *out_dims.last_mut().unwrap() = out_dim;
         let y = x.reshape((rows, in_dim))?.matmul(&wt)?.reshape(out_dims)?;
+        Ok((y, bias.as_ref()))
+    }
+}
+
+/// What to do right after a linear layer's matmul, fused with its bias add (`fused::bias_act_bf16`,
+/// `fused::bias_residual_bf16`): bit-identical to the unfused bf16 ops.
+pub enum Epilogue<'a> {
+    Gelu,
+    Residual(&'a Tensor),
+}
+
+impl QLinear {
+    /// `epi(self.forward(x))`, with the bias add fused into the epilogue for bf16 (one pass instead of two or three).
+    pub fn forward_epilogue(&self, x: &Tensor, epi: Epilogue) -> Result<Tensor> {
+        let (y, bias) = self.matmul(x)?;
+        let fused = y.dtype() == DType::BF16 && bias.is_some_and(|b| b.dtype() == DType::BF16 && b.elem_count() % 2 == 0);
+        match (epi, bias) {
+            (Epilogue::Gelu, Some(b)) if fused => crate::fused::bias_act_bf16(&y.contiguous()?, b, true),
+            (Epilogue::Residual(r), Some(b)) if fused && r.dtype() == DType::BF16 => {
+                crate::fused::bias_residual_bf16(&y.contiguous()?, b, &r.contiguous()?)
+            }
+            (epi, b) => {
+                let y = match b {
+                    Some(b) => y.broadcast_add(&b.to_dtype(y.dtype())?)?,
+                    None => y,
+                };
+                match epi {
+                    Epilogue::Gelu => y.gelu(),
+                    Epilogue::Residual(r) => r + y,
+                }
+            }
+        }
+    }
+}
+
+impl Module for QLinear {
+    fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        let (y, bias) = self.matmul(x)?;
         match bias {
+            Some(b) if y.dtype() == DType::BF16 && b.dtype() == DType::BF16 && b.elem_count() % 2 == 0 => {
+                crate::fused::bias_act_bf16(&y.contiguous()?, b, false)
+            }
             Some(b) => y.broadcast_add(&b.to_dtype(y.dtype())?),
             None => Ok(y),
         }

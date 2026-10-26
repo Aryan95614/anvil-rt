@@ -3,7 +3,7 @@
 use candle_core::{Result, Tensor};
 use candle_nn::{conv2d, layer_norm, Conv2d, Conv2dConfig, LayerNorm, Module, VarBuilder};
 
-use crate::qlinear::QLinear;
+use crate::qlinear::{Epilogue, QLinear};
 
 fn linear(i: usize, o: usize, vb: VarBuilder, dequant_once: bool) -> Result<QLinear> {
     QLinear::load(i, o, true, vb, dequant_once)
@@ -55,9 +55,9 @@ impl EncoderLayer {
         let v = split(self.v_proj.forward(&h)?)?;
         let probs = candle_nn::ops::softmax_last_dim(&(q.matmul(&k.t()?)? * (hd as f64).powf(-0.5))?)?;
         let att = probs.matmul(&v)?.transpose(1, 2)?.reshape((b, t, HIDDEN))?;
-        let x = (x + self.out_proj.forward(&att)?)?;
+        let x = self.out_proj.forward_epilogue(&att, Epilogue::Residual(x))?;
         let h = self.layer_norm2.forward(&x)?;
-        x + self.fc2.forward(&self.fc1.forward(&h)?.gelu()?)?
+        self.fc2.forward_epilogue(&self.fc1.forward_epilogue(&h, Epilogue::Gelu)?, Epilogue::Residual(&x))
     }
 }
 

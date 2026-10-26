@@ -1,6 +1,7 @@
-//! Fused bf16 kernels (`kernels/fused.cu`) with CPU twins: RMSNorm and gelu_tanh(gate) * up. f32 math, one rounding.
+//! Fused bf16 kernels (`kernels/fused.cu`) with CPU twins: RMSNorm and gelu_tanh(gate) * up (f32 math, one rounding),
+//! and linear-layer epilogues (bias + gelu, bias + residual) that reproduce candle's bf16 arithmetic bit for bit.
 
-use candle_core::{CpuStorage, CustomOp2, Layout, Result, Shape, Tensor};
+use candle_core::{CpuStorage, CustomOp2, CustomOp3, Layout, Result, Shape, Tensor};
 use half::bf16;
 
 #[cfg(feature = "cuda")]
@@ -274,6 +275,139 @@ impl CustomOp2 for MaskedSoftmax {
         let cfg = LaunchConfig { grid_dim: ((b * h * t) as u32, 1, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
         // SAFETY: argument types and order match the kernel signature.
         unsafe { bl.launch(cfg) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
+    }
+}
+
+/// `y + bias` (bias broadcast over rows), then candle's tanh gelu if `gelu`: bit-identical to
+/// `y.broadcast_add(bias)?` / `.gelu()?` in bf16. y (.., cols) and bias (cols) bf16, contiguous, cols even.
+pub fn bias_act_bf16(y: &Tensor, bias: &Tensor, gelu: bool) -> Result<Tensor> {
+    y.apply_op2_no_bwd(bias, &BiasAct { gelu })
+}
+
+/// `res + (y + bias)`: bit-identical to `res + y.broadcast_add(bias)?` in bf16. All contiguous, same shape for y, res.
+pub fn bias_residual_bf16(y: &Tensor, bias: &Tensor, res: &Tensor) -> Result<Tensor> {
+    y.apply_op3_no_bwd(bias, res, &BiasResidual)
+}
+
+/// bf16 a + b as the GPU computes it (__hadd: exact sum rounded to nearest even).
+fn add_rne(a: bf16, b: bf16) -> bf16 {
+    bf16::from_f32(a.to_f32() + b.to_f32())
+}
+
+fn mul_rne(a: bf16, b: bf16) -> bf16 {
+    bf16::from_f32(a.to_f32() * b.to_f32())
+}
+
+/// candle's CUDA `gelu_fwd::<bf16>`: every intermediate rounded to bf16, tanh in f32.
+fn gelu_candle(x: bf16) -> bf16 {
+    let x_cube = mul_rne(mul_rne(x, x), x);
+    let alpha = add_rne(x, mul_rne(bf16::from_f64(0.044715), x_cube));
+    let k = bf16::from_f64(std::f64::consts::FRAC_2_SQRT_PI * std::f64::consts::FRAC_1_SQRT_2);
+    let t = bf16::from_f32(mul_rne(k, alpha).to_f32().tanh());
+    mul_rne(mul_rne(bf16::from_f64(0.5), x), add_rne(bf16::from_f64(1.0), t))
+}
+
+fn epilogue_dims(ly: &Layout, lb: &Layout) -> Result<(usize, usize)> {
+    let cols = lb.shape().elem_count();
+    if cols == 0 || cols % 2 != 0 || ly.dims().last() != Some(&cols) || !ly.is_contiguous() || !lb.is_contiguous() {
+        candle_core::bail!("bias epilogue: y {:?} vs bias {:?} (contiguous bf16, even cols)", ly.dims(), lb.dims());
+    }
+    Ok((ly.shape().elem_count(), cols))
+}
+
+struct BiasAct {
+    gelu: bool,
+}
+
+impl CustomOp2 for BiasAct {
+    fn name(&self) -> &'static str {
+        "brain-bias-act-bf16"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout) -> Result<(CpuStorage, Shape)> {
+        let (n, cols) = epilogue_dims(l1, l2)?;
+        let (y, b) = (bf16s(s1, l1, "bias y")?, bf16s(s2, l2, "bias")?);
+        let out = (0..n)
+            .map(|i| {
+                let t = add_rne(y[i], b[i % cols]);
+                if self.gelu { gelu_candle(t) } else { t }
+            })
+            .collect();
+        Ok((CpuStorage::BF16(out), l1.shape().clone()))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let (n, cols) = epilogue_dims(l1, l2)?;
+        let dev = &s1.device;
+        let y = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
+        let b = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
+        // SAFETY: every element is written by the kernel.
+        let out = unsafe { dev.alloc::<bf16>(n)? };
+        let func = dev.get_or_load_custom_func("bias_act_bf16", "brain_fused", PTX)?;
+        let (n64, c, g) = (n as u64, cols as u32, self.gelu as u32);
+        let mut bld = func.builder();
+        bld.arg(&y).arg(&b).arg(&out).arg(&n64).arg(&c).arg(&g);
+        // SAFETY: argument types and order match the kernel signature.
+        unsafe { bld.launch(LaunchConfig::for_num_elems((n / 2) as u32)) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
+    }
+}
+
+struct BiasResidual;
+
+impl CustomOp3 for BiasResidual {
+    fn name(&self) -> &'static str {
+        "brain-bias-residual-bf16"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout, s3: &CpuStorage, l3: &Layout) -> Result<(CpuStorage, Shape)> {
+        let (n, cols) = epilogue_dims(l1, l2)?;
+        if l3.dims() != l1.dims() {
+            candle_core::bail!("bias residual: y {:?} vs res {:?}", l1.dims(), l3.dims());
+        }
+        let (y, b, r) = (bf16s(s1, l1, "bias y")?, bf16s(s2, l2, "bias")?, bf16s(s3, l3, "residual")?);
+        let out = (0..n).map(|i| add_rne(r[i], add_rne(y[i], b[i % cols]))).collect();
+        Ok((CpuStorage::BF16(out), l1.shape().clone()))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+        s3: &candle_core::CudaStorage,
+        l3: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let (n, cols) = epilogue_dims(l1, l2)?;
+        if l3.dims() != l1.dims() || !l3.is_contiguous() {
+            candle_core::bail!("bias residual: y {:?} vs res {:?}", l1.dims(), l3.dims());
+        }
+        let dev = &s1.device;
+        let y = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
+        let b = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
+        let r = s3.as_cuda_slice::<bf16>()?.slice(l3.start_offset()..);
+        // SAFETY: every element is written by the kernel.
+        let out = unsafe { dev.alloc::<bf16>(n)? };
+        let func = dev.get_or_load_custom_func("bias_residual_bf16", "brain_fused", PTX)?;
+        let (n64, c) = (n as u64, cols as u32);
+        let mut bld = func.builder();
+        bld.arg(&y).arg(&b).arg(&r).arg(&out).arg(&n64).arg(&c);
+        // SAFETY: argument types and order match the kernel signature.
+        unsafe { bld.launch(LaunchConfig::for_num_elems((n / 2) as u32)) }.w()?;
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
     }
 }

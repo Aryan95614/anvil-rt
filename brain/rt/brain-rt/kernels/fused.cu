@@ -98,3 +98,41 @@ extern "C" __global__ void masked_softmax_bf16(const __nv_bfloat16* __restrict__
         out[row * S + s] = __float2bfloat16_rn(
             __expf(__bfloat162float(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value) - mx) * inv);
 }
+
+// Linear-layer epilogues, one pass instead of candle's generic broadcast kernels (which run at ~10 GB/s on the
+// Orin): out = act(y + bias[col]) and out = res + (y + bias[col]). The arithmetic is candle's own bf16 sequence (each
+// op rounded to bf16, gelu = candle's gelu_fwd<bf16>), so results are bit-identical to y.broadcast_add(b).gelu() and
+// res + y.broadcast_add(b). Two columns per thread (cols must be even).
+__device__ __forceinline__ __nv_bfloat16 gelu_candle_bf16(__nv_bfloat16 x) {
+    const __nv_bfloat16 x_sq = x * x;
+    const __nv_bfloat16 x_cube = x_sq * x;
+    const __nv_bfloat16 alpha = x + static_cast<__nv_bfloat16>(0.044715) * x_cube;
+    const __nv_bfloat16 t = __float2bfloat16(tanhf(__bfloat162float(static_cast<__nv_bfloat16>(M_2_SQRTPI * M_SQRT1_2) * alpha)));
+    return static_cast<__nv_bfloat16>(0.5) * x * (static_cast<__nv_bfloat16>(1.0) + t);
+}
+
+extern "C" __global__ void bias_act_bf16(const __nv_bfloat16* __restrict__ y, const __nv_bfloat16* __restrict__ bias,
+                                         __nv_bfloat16* __restrict__ out, unsigned long long n, unsigned int cols,
+                                         unsigned int gelu) {
+    const size_t n2 = n / 2;
+    for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n2; i += (size_t)blockDim.x * gridDim.x) {
+        const unsigned int c = (unsigned int)((i * 2) % cols);
+        __nv_bfloat16 a = y[2 * i] + bias[c], b = y[2 * i + 1] + bias[c + 1];
+        if (gelu) {
+            a = gelu_candle_bf16(a);
+            b = gelu_candle_bf16(b);
+        }
+        reinterpret_cast<__nv_bfloat162*>(out)[i] = __halves2bfloat162(a, b);
+    }
+}
+
+extern "C" __global__ void bias_residual_bf16(const __nv_bfloat16* __restrict__ y, const __nv_bfloat16* __restrict__ bias,
+                                              const __nv_bfloat16* __restrict__ res, __nv_bfloat16* __restrict__ out,
+                                              unsigned long long n, unsigned int cols) {
+    const size_t n2 = n / 2;
+    for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n2; i += (size_t)blockDim.x * gridDim.x) {
+        const unsigned int c = (unsigned int)((i * 2) % cols);
+        const __nv_bfloat16 a = res[2 * i] + (y[2 * i] + bias[c]), b = res[2 * i + 1] + (y[2 * i + 1] + bias[c + 1]);
+        reinterpret_cast<__nv_bfloat162*>(out)[i] = __halves2bfloat162(a, b);
+    }
+}
