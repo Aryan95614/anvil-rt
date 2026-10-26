@@ -48,10 +48,12 @@ no measurable difference either way. One task first hit a CUDA out-of-memory and
 
 **Against TensorRT 10.3, measured (Oct 25), per part at the same shapes:** TensorRT fp16 is faster on every part it
 can build: SigLIP (3 images) 75.8 vs 159 ms, one VLM layer 20.6 vs 32.2 ms, one expert layer-step 0.80 vs 1.31 ms.
-With default build settings its build of the whole 18-layer VLM was killed out of memory (7.1 GB); a build with a
-capped workspace, and whether a full fp16 TensorRT pipeline fits on the board, are not tested yet
-(`TENSORRT-AUDIT.md`), so "TensorRT cannot run the whole model here" is not a claim we can make yet. The gap to
-close is in Anvil's kernels; the fair like-for-like baseline is TensorRT with 8-bit weights. `results/trt_jetson_2026-10-25/`.
+A single engine for the whole 18-layer VLM cannot be built on the board (killed out of memory, even with a capped
+workspace), but per-layer engines can: **a full fp16 TensorRT pipeline fits on its own (~1 GB left) and runs a
+3-camera chunk in 542-567 ms**, vs Anvil-1's 826 ms (744 ms with TensorRT SigLIP). So TensorRT end to end is
+~1.4-1.5x faster here. Anvil-1's edge is memory: 8-bit weights leave room for Gemma 4 beside it, the fp16 pipeline
+does not. Not yet measured: TensorRT with 8-bit weights, and NVIDIA's own pi0.5 port (TensorRT-Edge-LLM).
+`TENSORRT-AUDIT.md`, `results/trt_fair_2026-10-25/`. `results/trt_jetson_2026-10-25/`.
 
 **Where the time goes (nsys, one 3-camera chunk at step 19):** the matmuls run at about the GPU's peak (cuBLAS
 `ampere_bf16_s16816gemm`, ~8.5 TFLOPS, 440 ms), like TensorRT's; the gap is around them: 8-bit weight dequantize 90 ms
