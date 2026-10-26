@@ -638,3 +638,53 @@ impl CustomOp3 for GatedResidual {
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
     }
 }
+
+/// x + y, same shape, contiguous bf16, element count a multiple of 8: one vectorized pass, bit-identical to candle's add.
+pub fn add_bf16(x: &Tensor, y: &Tensor) -> Result<Tensor> {
+    x.apply_op2_no_bwd(y, &Add8)
+}
+
+struct Add8;
+
+impl CustomOp2 for Add8 {
+    fn name(&self) -> &'static str {
+        "brain-add8-bf16"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout) -> Result<(CpuStorage, Shape)> {
+        if l1.dims() != l2.dims() {
+            candle_core::bail!("add: {:?} vs {:?}", l1.dims(), l2.dims());
+        }
+        let (x, y) = (bf16s(s1, l1, "add x")?, bf16s(s2, l2, "add y")?);
+        Ok((CpuStorage::BF16(x.iter().zip(y).map(|(a, b)| add_rne(*a, *b)).collect()), l1.shape().clone()))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let n = l1.shape().elem_count();
+        if l1.dims() != l2.dims() || n % 8 != 0 || !l1.is_contiguous() || !l2.is_contiguous()
+            || l1.start_offset() % 8 != 0 || l2.start_offset() % 8 != 0 {
+            candle_core::bail!("add8: {:?} vs {:?} (contiguous bf16, multiple of 8)", l1.dims(), l2.dims());
+        }
+        let dev = &s1.device;
+        let x = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
+        let y = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
+        // SAFETY: every element is written by the kernel.
+        let out = unsafe { dev.alloc::<bf16>(n)? };
+        let func = dev.get_or_load_custom_func("add8_bf16", "brain_fused", PTX)?;
+        let n8 = (n / 8) as u64;
+        let mut bl = func.builder();
+        bl.arg(&x).arg(&y).arg(&out).arg(&n8);
+        // SAFETY: argument types and order match the kernel signature (uint4 = 8 bf16).
+        unsafe { bl.launch(LaunchConfig::for_num_elems(n8 as u32)) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
+    }
+}

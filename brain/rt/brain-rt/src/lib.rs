@@ -11,5 +11,6 @@ pub mod qlinear;
 pub mod embedding;
 pub mod device;
 pub mod fused;
+pub mod prefetch;
 pub mod prompt;
 pub mod eval;

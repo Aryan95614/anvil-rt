@@ -50,13 +50,22 @@ impl GemmaMlp {
     }
 
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        let (gate, up) = (self.gate_proj.forward(x)?, self.up_proj.forward(x)?);
+        self.forward_with(x, None)
+    }
+
+    /// `forward` with pre-dequantized [gate, up, down] weights (see `prefetch`).
+    pub fn forward_with(&self, x: &Tensor, w: Option<[&Tensor; 3]>) -> Result<Tensor> {
+        let (g, u, d) = match w {
+            Some([g, u, d]) => (Some(g), Some(u), Some(d)),
+            None => (None, None, None),
+        };
+        let (gate, up) = (self.gate_proj.forward_with(x, g)?, self.up_proj.forward_with(x, u)?);
         let h = if gate.dtype() == candle_core::DType::BF16 {
             crate::fused::geglu_bf16(&gate, &up)? // one pass instead of gelu then multiply
         } else {
             (gate.gelu()? * up)?
         };
-        self.down_proj.forward(&h)
+        self.down_proj.forward_with(&h, d)
     }
 }
 
@@ -213,6 +222,9 @@ pub fn gated_residual(x: &Tensor, y: &Tensor, gate: Option<&Tensor>) -> Result<T
             crate::fused::gated_residual_bf16(&x.contiguous()?, &y.contiguous()?, &g.contiguous()?)
         }
         Some(g) => x + y.broadcast_mul(g)?,
+        None if x.dtype() == candle_core::DType::BF16 && x.dims() == y.dims() && x.elem_count() % 8 == 0 && x.device().is_cuda() => {
+            crate::fused::add_bf16(&x.contiguous()?, &y.contiguous()?)
+        }
         None => x + y,
     }
 }
@@ -260,15 +272,27 @@ impl GemmaDecoderLayer {
     }
 
     pub fn project(&self, x: &Tensor, cond: Option<&Tensor>) -> Result<Projected> {
+        self.project_with(x, cond, None)
+    }
+
+    /// `project` with pre-dequantized weights (see `prefetch`).
+    pub fn project_with(&self, x: &Tensor, cond: Option<&Tensor>, w: Option<&crate::prefetch::LayerWeights>) -> Result<Projected> {
         let (b, t, _) = x.dims3()?;
         let (h, gate) = self.input_layernorm.forward(x, cond)?;
         let split = |y: Tensor, n: usize| y.reshape((b, t, n, self.head_dim))?.transpose(1, 2);
         Ok(Projected {
-            q: split(self.q_proj.forward(&h)?, self.heads)?,
-            k: split(self.k_proj.forward(&h)?, self.kv_heads)?,
-            v: split(self.v_proj.forward(&h)?, self.kv_heads)?,
+            q: split(self.q_proj.forward_with(&h, w.map(|w| &w.0[0]))?, self.heads)?,
+            k: split(self.k_proj.forward_with(&h, w.map(|w| &w.0[1]))?, self.kv_heads)?,
+            v: split(self.v_proj.forward_with(&h, w.map(|w| &w.0[2]))?, self.kv_heads)?,
             gate,
         })
+    }
+
+    /// The seven 8-bit linears in `prefetch::LayerWeights` order (q, k, v, o, gate, up, down), if all are W8.
+    pub fn w8_linears(&self) -> Option<[(&Tensor, &Tensor); 7]> {
+        let l = [&self.q_proj, &self.k_proj, &self.v_proj, &self.o_proj, &self.mlp.gate_proj, &self.mlp.up_proj, &self.mlp.down_proj];
+        let parts: Vec<_> = l.iter().filter_map(|q| q.w8t_parts()).collect();
+        parts.try_into().ok()
     }
 
     /// Keys and values only (before RoPE): what later layers' readers need from a layer whose own output is unused.
@@ -281,9 +305,26 @@ impl GemmaDecoderLayer {
 
     /// Output projection, gated residual, post-attention norm, MLP, gated residual.
     pub fn finish(&self, x: &Tensor, att: &Tensor, gate: Option<&Tensor>, cond: Option<&Tensor>) -> Result<Tensor> {
-        let x = gated_residual(x, &self.o_proj.forward(att)?, gate)?;
+        self.finish_with(x, att, gate, cond, None)
+    }
+
+    /// `finish` with pre-dequantized weights (see `prefetch`).
+    pub fn finish_with(&self, x: &Tensor, att: &Tensor, gate: Option<&Tensor>, cond: Option<&Tensor>, w: Option<&crate::prefetch::LayerWeights>) -> Result<Tensor> {
+        let x = gated_residual(x, &self.o_proj.forward_with(att, w.map(|w| &w.0[3]))?, gate)?;
         let (h, gate) = self.post_attention_layernorm.forward(&x, cond)?;
-        gated_residual(&x, &self.mlp.forward(&h)?, gate.as_ref())
+        let mlp_w = w.map(|w| [&w.0[4], &w.0[5], &w.0[6]]);
+        gated_residual(&x, &self.mlp.forward_with(&h, mlp_w)?, gate.as_ref())
+    }
+
+    /// `project_kv` with pre-dequantized weights.
+    pub fn project_kv_with(&self, x: &Tensor, w: Option<&crate::prefetch::LayerWeights>) -> Result<(Tensor, Tensor)> {
+        let (b, t, _) = x.dims3()?;
+        let (h, _) = self.input_layernorm.forward(x, None)?;
+        let split = |y: Tensor, n: usize| y.reshape((b, t, n, self.head_dim))?.transpose(1, 2);
+        Ok((
+            split(self.k_proj.forward_with(&h, w.map(|w| &w.0[1]))?, self.kv_heads)?,
+            split(self.v_proj.forward_with(&h, w.map(|w| &w.0[2]))?, self.kv_heads)?,
+        ))
     }
 
     /// Self-attention over `x` alone: x (B,T,W), pos (B,T), mask (B,T,T) -> (B,T,W).

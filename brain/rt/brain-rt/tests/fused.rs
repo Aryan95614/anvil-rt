@@ -236,3 +236,14 @@ fn gated_residual_bit_identical_and_ada_rms_close() {
     let want = xf.broadcast_div(&rms).unwrap().broadcast_mul(&(sc + 1.0).unwrap()).unwrap().broadcast_add(&sh).unwrap();
     assert!(max_rel_diff(&ada, &want) < 8e-3, "{}", max_rel_diff(&ada, &want));
 }
+
+#[cfg(feature = "cuda")]
+#[test]
+fn add8_is_bit_identical_to_candle() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    let (x, y) = (rand_bf16((832, 2048), &dev), rand_bf16((832, 2048), &dev));
+
+    let fused = brain_rt::fused::add_bf16(&x, &y).unwrap();
+
+    assert_eq!(to_vec(&fused), to_vec(&(&x + &y).unwrap()));
+}

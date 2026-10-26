@@ -79,6 +79,9 @@ pub struct Pi05 {
     use_graph: std::cell::Cell<bool>,
     #[cfg(feature = "cuda-graphs")]
     graph: std::cell::RefCell<Option<DenoiseGraph>>,
+    /// Side-stream dequantize of the VLM layers: None until the first chunk, then Some(None) when it does not apply.
+    #[cfg(feature = "cuda")]
+    prefetch: std::cell::RefCell<Option<Option<crate::prefetch::Prefetch>>>,
     siglip: Siglip,
     embed_tokens: crate::embedding::EmbeddingRows,
     layers: Vec<JointLayer>,
@@ -113,6 +116,8 @@ impl Pi05 {
             use_graph: std::cell::Cell::new(cfg!(feature = "cuda-graphs") && device.is_cuda() && std::env::var_os("BRAIN_NO_GRAPH").is_none()),
             #[cfg(feature = "cuda-graphs")]
             graph: std::cell::RefCell::new(None),
+            #[cfg(feature = "cuda")]
+            prefetch: std::cell::RefCell::new(None),
             siglip: {
                 let s = Siglip::new(pg.pp("model.vision_tower.vision_model"), pg.pp("model.multi_modal_projector.linear"), cfg.vision_dequant_once)?;
                 log("siglip");
@@ -201,6 +206,20 @@ impl Pi05 {
     }
 
     fn sample(&self, obs: &Observation, noise: &Tensor, keep_memory: bool) -> Result<(Tensor, StepTimes, Option<PrefixMemory>)> {
+        // Side-stream dequantize of the VLM layers (`prefetch`): layer 0 starts now, under SigLIP.
+        #[cfg(feature = "cuda")]
+        let prefetch = {
+            let mut p = self.prefetch.borrow_mut();
+            if p.is_none() && self.dtype == DType::BF16 {
+                *p = Some(crate::prefetch::Prefetch::new(&self.device, &self.layers[0].vlm)?);
+            }
+            drop(p);
+            std::cell::Ref::filter_map(self.prefetch.borrow(), |p| p.as_ref().and_then(|p| p.as_ref())).ok()
+        };
+        #[cfg(feature = "cuda")]
+        if let Some(p) = prefetch.as_ref() {
+            p.issue(0, &self.layers[0].vlm)?;
+        }
         let device = &self.device;
         let t0 = std::time::Instant::now();
         let (mut x, prefix_pad) = self.embed_prefix(obs)?;
@@ -216,23 +235,36 @@ impl Pi05 {
         let mut memory = keep_memory.then(|| PrefixMemory { layers: Vec::new(), pad: prefix_pad.clone() });
         let last = self.layers.len() - 1;
         for (i, layer) in self.layers.iter().enumerate() {
+            #[cfg(feature = "cuda")]
+            let w = match prefetch.as_ref() {
+                Some(p) => {
+                    let w = p.acquire(i % 2)?;
+                    if i + 1 < self.layers.len() {
+                        p.issue((i + 1) % 2, &self.layers[i + 1].vlm)?;
+                    }
+                    Some(w)
+                }
+                None => None,
+            };
+            #[cfg(not(feature = "cuda"))]
+            let w: Option<&crate::prefetch::LayerWeights> = None;
             if i == last && std::env::var_os("BRAIN_FULL_LAST_LAYER").is_none() {
                 // The action expert reads only this layer's keys and values; its attention output and MLP feed
                 // nothing (pi0.5 never uses the VLM's final hidden state), so they are not computed. Exact.
-                let (k, v) = layer.vlm.project_kv(&x)?;
+                let (k, v) = layer.vlm.project_kv_with(&x, w)?;
                 if let Some(m) = memory.as_mut() {
                     m.layers.push((k.clone(), v.clone()));
                 }
                 cache.push((Rope::apply(&k, &cos, &sin)?, v));
                 break;
             }
-            let p = layer.vlm.project(&x, None)?;
+            let p = layer.vlm.project_with(&x, None, w)?;
             if let Some(m) = memory.as_mut() {
                 m.layers.push((p.k.clone(), p.v.clone()));
             }
             let k = Rope::apply(&p.k, &cos, &sin)?;
             let att = attend(&p.q, &k, &p.v, (&cos, &sin), &prefix_mask, scale)?;
-            x = layer.vlm.finish(&x, &att, p.gate.as_ref(), None)?;
+            x = layer.vlm.finish_with(&x, &att, p.gate.as_ref(), None, w)?;
             cache.push((k, p.v));
         }
 

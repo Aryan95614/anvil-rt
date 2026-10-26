@@ -316,3 +316,19 @@ extern "C" __global__ void gated_residual_bf16(const __nv_bfloat16* __restrict__
         reinterpret_cast<__nv_bfloat162*>(out)[i] = __halves2bfloat162(a, b);
     }
 }
+
+// x + y for same-shape contiguous bf16 tensors, 8 elements per thread through 16-byte loads (candle's add ran at
+// ~14 GB/s on the Orin). bf16 add = exact sum rounded to nearest, as candle's operator+, so bit-identical.
+extern "C" __global__ void add8_bf16(const uint4* __restrict__ x, const uint4* __restrict__ y, uint4* __restrict__ out,
+                                     unsigned long long n8) {
+    for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n8; i += (size_t)blockDim.x * gridDim.x) {
+        const uint4 a = x[i], b = y[i];
+        const __nv_bfloat162* a2 = reinterpret_cast<const __nv_bfloat162*>(&a);
+        const __nv_bfloat162* b2 = reinterpret_cast<const __nv_bfloat162*>(&b);
+        uint4 o;
+        __nv_bfloat162* o2 = reinterpret_cast<__nv_bfloat162*>(&o);
+#pragma unroll
+        for (int j = 0; j < 4; j++) o2[j] = __hadd2(a2[j], b2[j]);
+        out[i] = o;
+    }
+}
