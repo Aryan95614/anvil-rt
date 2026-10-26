@@ -212,7 +212,7 @@ impl Pi05 {
         let (cos, sin) = self.layers[0].vlm.rope.cos_sin(&prefix_pos)?;
         let scale = (self.cfg.vlm.head_dim as f64).powf(-0.5);
 
-        let mut cache = Vec::with_capacity(self.layers.len());
+        let mut cache: Vec<(Tensor, Tensor)> = Vec::with_capacity(self.layers.len());
         let mut memory = keep_memory.then(|| PrefixMemory { layers: Vec::new(), pad: prefix_pad.clone() });
         let last = self.layers.len() - 1;
         for (i, layer) in self.layers.iter().enumerate() {
@@ -243,10 +243,30 @@ impl Pi05 {
         let n_real = prefix_pad.sum_all()?.to_scalar::<f32>()?;
         let suffix_pos = (Tensor::arange(0f32, chunk as f32, device)? + n_real as f64)?.unsqueeze(0)?;
         let (s_cos, s_sin) = self.layers[0].vlm.rope.cos_sin(&suffix_pos)?;
-        let suffix_mask = Tensor::cat(
-            &[&prefix_pad.unsqueeze(1)?.broadcast_as((1, chunk, n_prefix))?, &Tensor::ones((1, chunk, chunk), DType::F32, device)?],
-            2,
-        )?;
+        // Keys/values of every layer live in one buffer per layer: the prefix, then a 64-row tail (the 50 action tokens
+        // + masked padding). Each denoising step writes only its 50 rows instead of re-concatenating the whole prefix,
+        // and the attention length becomes a multiple of 64 (n_prefix is a multiple of 32), which cuBLAS handles with
+        // its fast kernels (882 keys fell back to slow ones). BRAIN_KV_CONCAT=1 restores the per-step concatenation.
+        let tail = if std::env::var_os("BRAIN_KV_CONCAT").is_some() { chunk } else { chunk.div_ceil(64) * 64 };
+        if tail != chunk {
+            cache = cache
+                .into_iter()
+                .map(|(k, v)| {
+                    let full = |x: &Tensor| -> Result<Tensor> {
+                        let (b, h, _, d) = x.dims4()?;
+                        let buf = Tensor::zeros((b, h, n_prefix + tail, d), x.dtype(), x.device())?;
+                        buf.slice_set(&x.contiguous()?, 2, 0)?;
+                        Ok(buf)
+                    };
+                    Ok((full(&k)?, full(&v)?))
+                })
+                .collect::<Result<_>>()?;
+        }
+        let mut mask_parts = vec![prefix_pad.unsqueeze(1)?.broadcast_as((1, chunk, n_prefix))?, Tensor::ones((1, chunk, chunk), DType::F32, device)?];
+        if tail > chunk {
+            mask_parts.push(Tensor::zeros((1, chunk, tail - chunk), DType::F32, device)?);
+        }
+        let suffix_mask = Tensor::cat(&mask_parts, 2)?;
 
         let dt = -1.0 / self.cfg.steps as f64;
         let mut x_t = noise.to_device(device)?.to_dtype(self.dtype)?;
@@ -422,8 +442,17 @@ pub fn expert_step(
     scale: f64,
 ) -> Result<Tensor> {
     let p = expert.project(h, Some(cond))?;
-    let k = Tensor::cat(&[k_prefix, &Rope::apply(&p.k, cos, sin)?], 2)?;
-    let v = Tensor::cat(&[v_prefix, &p.v], 2)?;
+    let k_new = Rope::apply(&p.k, cos, sin)?;
+    let (s_all, t) = (mask.dim(2)?, h.dim(1)?);
+    let (k, v) = if k_prefix.dim(2)? == s_all {
+        // Preallocated [prefix | tail] buffers (see sample): write this step's rows in place, right after the prefix.
+        let n_prefix = s_all - t.div_ceil(64) * 64;
+        k_prefix.slice_set(&k_new.contiguous()?, 2, n_prefix)?;
+        v_prefix.slice_set(&p.v.contiguous()?, 2, n_prefix)?;
+        (k_prefix.clone(), v_prefix.clone())
+    } else {
+        (Tensor::cat(&[k_prefix, &k_new], 2)?, Tensor::cat(&[v_prefix, &p.v], 2)?)
+    };
     let att = attend(&p.q, &k, &v, (cos, sin), mask, scale)?;
     expert.finish(h, &att, p.gate.as_ref(), Some(cond))
 }

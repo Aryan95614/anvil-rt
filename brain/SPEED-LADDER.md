@@ -23,13 +23,16 @@ pi0.5 in full precision (f32); actions reach about 0.9.
 | 13 | 16-byte vectorized gelu x up and 8-bit dequantize | 1.077 s | bit-identical | yes |
 | 14 | SigLIP attention as one tensor-core kernel (flash-style; no head split/merge copies) | 1.052 s | 0.0046 / 0.045 on LIBERO frames (stock bf16: 0.0042 / 0.052) | yes (more accurate than step 11) |
 | 15 | That kernel without shared-memory bank conflicts, 16-byte loads | 1.013 s | bit-identical to step 14 | yes |
-| 16 | One-KV-head attention token-major (RoPE writes (T,H,D); no transpose back), prefix and denoising | **0.995 s** | bit-identical to step 15 | yes |
+| 16 | One-KV-head attention token-major (RoPE writes (T,H,D); no transpose back), prefix and denoising | 0.995 s | bit-identical to step 15 | yes |
+| 17 | Last VLM layer computes only keys/values (its output feeds nothing) | 0.965 s | bit-identical | yes |
+| 18 | Action expert: adaptive RMSNorm in one kernel (was ~8 small f32 kernels), gated residual fused | 0.899 s | 0.0046 / 0.049 (stock bf16 0.0042 / 0.052) | yes (f32 sum order only) |
+| 19 | Denoising keys/values in preallocated [prefix + 64] buffers: no per-step concat, attention length a multiple of 64 | **0.847 s** | 0.0046 / 0.047 | yes (masked padding, bf16 rounding only) |
 
 With two cameras (LIBERO, prefix 968 -> ~560 tokens) step 11 is 1.17 -> 0.93 s per chunk.
 
 **Against stock PyTorch, measured (Oct 25):** same board, same input, same session: stock LeRobot pi0.5 takes
 **66-103 s per chunk** (median 81 s; it only fits by swapping layers in from the SSD, and bigger GPU budgets
-either thrash or crash), Anvil-1 took **1.21 s** then: **55x faster than stock's best run, 67x its median**; at step 16 (**0.995 s**) that is **67x / 81x**, at error
+either thrash or crash), Anvil-1 took **1.21 s** then: **55x faster than stock's best run, 67x its median**; at step 19 (**0.847 s**) that is **78x / 96x**, at error
 0.0017 / 0.045 vs stock's own bf16 0.0011 / 0.011 against full precision. `results/stock_pytorch_jetson_2026-10-25/`.
 
 **Task success (LIBERO simulator, Oct 25):** LIBERO-fine-tuned pi0.5 (`lerobot/pi05_libero_finetuned`), stock LeRobot vs
