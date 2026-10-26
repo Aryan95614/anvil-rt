@@ -180,3 +180,33 @@ fn hadamard_rotation_is_exact_in_f32() {
 
     assert_close_rel(&y, &x.matmul(&w.t().unwrap()).unwrap(), 1e-5).unwrap();
 }
+
+#[test]
+fn w8_gemm_cpu_matches_dequant_matmul() {
+    let (q, scale) = random_w8(&Device::Cpu); // (96, 256): out 96, in 256
+    let (qt, st) = to_t(&q, &scale);
+    let x = candle_core::Tensor::randn(0f32, 1f32, (5, 256), &Device::Cpu).unwrap().to_dtype(DType::BF16).unwrap();
+
+    let y = brain_rt::qlinear::w8_gemm_bf16(&x, &qt, &st).unwrap();
+
+    let wt = brain_rt::qlinear::dequant_t_bf16(&qt, &st).unwrap().to_dtype(DType::F32).unwrap();
+    let want = x.to_dtype(DType::F32).unwrap().matmul(&wt).unwrap();
+    assert_close_rel(&y.to_dtype(DType::F32).unwrap(), &want, 1e-2).unwrap();
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+fn w8_gemm_kernel_matches_cpu() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    // 200 rows (not a multiple of 128), K 1024, N 384, group 128.
+    let q = (candle_core::Tensor::rand(0f32, 255.99, (384, 1024), &Device::Cpu).unwrap()).to_dtype(DType::U8).unwrap();
+    let s = candle_core::Tensor::rand(1e-3f32, 2e-2, (384, 8), &Device::Cpu).unwrap();
+    let (qt, st) = to_t(&q, &s);
+    let x = candle_core::Tensor::randn(0f32, 1f32, (200, 1024), &Device::Cpu).unwrap().to_dtype(DType::BF16).unwrap();
+    let g = |t: &candle_core::Tensor| t.to_device(&dev).unwrap();
+
+    let gpu = brain_rt::qlinear::w8_gemm_bf16(&g(&x), &g(&qt), &g(&st)).unwrap();
+    let cpu = brain_rt::qlinear::w8_gemm_bf16(&x, &qt, &st).unwrap();
+
+    assert_close_rel(&gpu.to_device(&Device::Cpu).unwrap().to_dtype(DType::F32).unwrap(), &cpu.to_dtype(DType::F32).unwrap(), 1e-2).unwrap();
+}

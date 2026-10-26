@@ -115,10 +115,30 @@ pub fn set_a8(on: bool) {
 
 /// Symmetric per-row int8 fake quantization of the last dimension, computed in f32, returned in `x`'s dtype.
 pub fn fake_quant_rows(x: &Tensor) -> Result<Tensor> {
-    let xf = x.to_dtype(DType::F32)?;
-    let s = (xf.abs()?.max_keepdim(candle_core::D::Minus1)? / 127.0)?;
-    let s = s.maximum(1e-12)?;
-    xf.broadcast_div(&s)?.round()?.clamp(-127f32, 127f32)?.broadcast_mul(&s)?.to_dtype(x.dtype())
+    fake_quant(x, 0)
+}
+
+/// Symmetric int8 fake quantization of the last dimension with one scale per `group` values of each row (0 = one
+/// per row). An int8 tensor-core kernel that already rescales every 128 inputs for the weights can take per-group
+/// activation scales at no extra cost.
+pub fn fake_quant(x: &Tensor, group: usize) -> Result<Tensor> {
+    let dims = x.dims().to_vec();
+    let n = *dims.last().unwrap();
+    let g = if group == 0 || n % group != 0 { n } else { group };
+    let xf = x.to_dtype(DType::F32)?.reshape((x.elem_count() / g, g))?;
+    let s = (xf.abs()?.max_keepdim(candle_core::D::Minus1)? / 127.0)?.maximum(1e-12)?;
+    xf.broadcast_div(&s)?.round()?.clamp(-127f32, 127f32)?.broadcast_mul(&s)?.reshape(dims)?.to_dtype(x.dtype())
+}
+
+/// A8 study knobs: BRAIN_A8_GROUP (activation scale group, 0 = per token) and BRAIN_A8_SKIP_IN (comma-separated input
+/// sizes whose layers keep bf16 activations, e.g. 16384 = the VLM down_proj).
+fn a8_settings() -> &'static (usize, Vec<usize>) {
+    static S: std::sync::OnceLock<(usize, Vec<usize>)> = std::sync::OnceLock::new();
+    S.get_or_init(|| {
+        let group = std::env::var("BRAIN_A8_GROUP").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        let skip = std::env::var("BRAIN_A8_SKIP_IN").map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect()).unwrap_or_default();
+        (group, skip)
+    })
 }
 
 /// `(q - 128) * scale`, scale (out, groups) applied to equal input slices; computed in f32, returned in `dtype`.
@@ -150,6 +170,14 @@ impl QLinear {
                 };
                 (wt, bias)
             }
+            QLinear::W8T { qt, st, bias, rot: None } if x.dtype() == DType::BF16 && x.device().is_cuda() && w8_gemm_fits(qt, st)? => {
+                // Fused: the int8 tile is dequantized in shared memory inside the matmul (kernels/w8_gemm.cu).
+                let (in_dim, out_dim) = qt.dims2()?;
+                let mut out_dims = x.dims().to_vec();
+                *out_dims.last_mut().unwrap() = out_dim;
+                let y = w8_gemm_bf16(&x.reshape((x.elem_count() / in_dim, in_dim))?.contiguous()?, qt, st)?;
+                return Ok((y.reshape(out_dims)?, bias.as_ref()));
+            }
             QLinear::W8T { qt, st, bias, .. } => {
                 let wt = if x.dtype() == DType::BF16 { dequant_t_bf16(qt, st)? } else { dequantize_t(qt, st, x.dtype())? };
                 (wt, bias)
@@ -165,8 +193,10 @@ impl QLinear {
             _ => x,
         };
         let a8;
-        let x = if w8 && A8.load(std::sync::atomic::Ordering::Relaxed) {
-            a8 = fake_quant_rows(x)?;
+        let (group, skip) = a8_settings();
+        let in_dim = *x.dims().last().unwrap();
+        let x = if w8 && A8.load(std::sync::atomic::Ordering::Relaxed) && !skip.contains(&in_dim) {
+            a8 = fake_quant(x, *group)?;
             &a8
         } else {
             x
@@ -344,6 +374,90 @@ impl CustomOp2 for W8TDequant {
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from((rows, cols))))
     }
 }
+
+/// Whether the fused W8 GEMM handles these weights (N % 128, K % 32, group % 32) and is not switched off
+/// (opt-in with BRAIN_W8_GEMM=1).
+fn w8_gemm_fits(qt: &Tensor, st: &Tensor) -> Result<bool> {
+    let (k, n) = qt.dims2()?;
+    let group = k / st.dim(0)?;
+    // Off by default: the first version is slower than dequantize + cuBLAS on the Orin (prefix 698 -> 886 ms).
+    let on = std::env::var("BRAIN_W8_GEMM").map(|v| v == "1").unwrap_or(false);
+    Ok(on && cfg!(feature = "cuda") && n % 128 == 0 && k % 32 == 0 && group % 32 == 0)
+}
+
+/// x (M, K) bf16 @ W (K, N) with W given as qt (K, N) u8 + st (K / group, N) f32: the fused kernel on CUDA; on the CPU
+/// the same math (dequantize in f32, multiply in f32, round once). f32 accumulation in both.
+pub fn w8_gemm_bf16(x: &Tensor, qt: &Tensor, st: &Tensor) -> Result<Tensor> {
+    x.apply_op3_no_bwd(qt, st, &W8Gemm)
+}
+
+struct W8Gemm;
+
+impl candle_core::CustomOp3 for W8Gemm {
+    fn name(&self) -> &'static str {
+        "w8-gemm-bf16"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout, s3: &CpuStorage, l3: &Layout) -> Result<(CpuStorage, Shape)> {
+        let (m, k) = l1.shape().dims2()?;
+        let (k2, n) = l2.shape().dims2()?;
+        let (CpuStorage::BF16(x), CpuStorage::U8(q), CpuStorage::F32(s)) = (s1, s2, s3) else { candle_core::bail!("w8 gemm: expects bf16, u8, f32") };
+        if k2 != k || !l1.is_contiguous() || !l2.is_contiguous() || !l3.is_contiguous() {
+            candle_core::bail!("w8 gemm: x {:?} qt {:?}", l1.dims(), l2.dims());
+        }
+        let (x, q, s) = (&x[l1.start_offset()..], &q[l2.start_offset()..], &s[l3.start_offset()..]);
+        let group = k / l3.shape().dims2()?.0;
+        let mut out = vec![half::bf16::ZERO; m * n];
+        for i in 0..m {
+            for j in 0..n {
+                let mut acc = 0f32;
+                for kk in 0..k {
+                    let w = half::bf16::from_f32((q[kk * n + j] as f32 - 128.0) * s[(kk / group) * n + j]).to_f32();
+                    acc += x[i * k + kk].to_f32() * w;
+                }
+                out[i * n + j] = half::bf16::from_f32(acc);
+            }
+        }
+        Ok((CpuStorage::BF16(out), Shape::from((m, n))))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+        s3: &candle_core::CudaStorage,
+        l3: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let (m, k) = l1.shape().dims2()?;
+        let (k2, n) = l2.shape().dims2()?;
+        let group = k / l3.shape().dims2()?.0;
+        if k2 != k || n % 128 != 0 || k % 32 != 0 || group % 32 != 0 || !l1.is_contiguous() || !l2.is_contiguous() || !l3.is_contiguous() {
+            candle_core::bail!("w8 gemm: x {:?} qt {:?} st {:?}", l1.dims(), l2.dims(), l3.dims());
+        }
+        let dev = &s1.device;
+        let x = s1.as_cuda_slice::<half::bf16>()?.slice(l1.start_offset()..);
+        let q = s2.as_cuda_slice::<u8>()?.slice(l2.start_offset()..);
+        let s = s3.as_cuda_slice::<f32>()?.slice(l3.start_offset()..);
+        // SAFETY: every element is written by the kernel.
+        let out = unsafe { dev.alloc::<half::bf16>(m * n)? };
+        let func = dev.get_or_load_custom_func("w8_gemm_bf16", "brain_w8_gemm", W8_GEMM_PTX)?;
+        let (mm, nn, kk, g) = (m as u32, n as u32, k as u32, group as u32);
+        let mut b = func.builder();
+        b.arg(&x).arg(&q).arg(&s).arg(&out).arg(&mm).arg(&nn).arg(&kk).arg(&g);
+        let cfg = LaunchConfig { grid_dim: (nn / 128, mm.div_ceil(128), 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
+        // SAFETY: argument types and order match the kernel signature.
+        unsafe { b.launch(cfg) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from((m, n))))
+    }
+}
+
+#[cfg(feature = "cuda")]
+const W8_GEMM_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/w8_gemm.ptx"));
 
 #[cfg(feature = "cuda")]
 const W8_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/w8_dequant.ptx"));
