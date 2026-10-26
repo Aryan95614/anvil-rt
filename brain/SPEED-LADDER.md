@@ -27,6 +27,7 @@ pi0.5 in full precision (f32); actions reach about 0.9.
 | 17 | Last VLM layer computes only keys/values (its output feeds nothing) | 0.965 s | bit-identical | yes |
 | 18 | Action expert: adaptive RMSNorm in one kernel (was ~8 small f32 kernels), gated residual fused | 0.899 s | 0.0046 / 0.049 (stock bf16 0.0042 / 0.052) | yes (f32 sum order only) |
 | 19 | Denoising keys/values in preallocated [prefix + 64] buffers: no per-step concat, attention length a multiple of 64 | **0.847 s** | 0.0046 / 0.047 | yes (masked padding, bf16 rounding only) |
+| 20 | Borrowed from TensorRT's profile (nsys): rotary embedding one block per row (no per-element 64-bit division), attention softmax from registers (one read instead of three), vectorized residual add | **0.826 s** | 0.0046 / 0.047 | **bit-identical** actions to step 19 |
 
 With two cameras (LIBERO, prefix 968 -> ~560 tokens) step 11 is 1.17 -> 0.93 s per chunk.
 
@@ -49,6 +50,15 @@ can build: SigLIP (3 images) 75.8 vs 159 ms, one VLM layer 20.6 vs 32.2 ms, one 
 But it cannot build the whole 18-layer VLM on the board (killed out of memory at 7.1 GB), and fp16 pi0.5 (~6.6 GB of
 weights) would not fit beside the OS anyway; Anvil-1 runs the whole model because its weights are 8-bit. The gap
 to close is in Anvil's kernels; the fair next baseline is TensorRT with 8-bit weights. `results/trt_jetson_2026-10-25/`.
+
+**Where the time goes (nsys, one 3-camera chunk at step 19):** the matmuls run at about the GPU's peak (cuBLAS
+`ampere_bf16_s16816gemm`, ~8.5 TFLOPS, 440 ms), like TensorRT's; the gap is around them: 8-bit weight dequantize 90 ms
+(at memory bandwidth), and glue kernels at 9-23 GB/s (bias + GELU 32 ms, LayerNorm 18, softmax 17, rotary 16). Step 20
+fixed the ones that could stay bit-identical. Tried and kept opt-in because they are not lossless: bias/GELU/residual
+inside the matmul (cuBLASLt epilogue, `BRAIN_LT=1`, -16 ms, error 0.0050 / 0.049) and a faster LayerNorm
+(`BRAIN_FAST_LAYERNORM=1`, about -13 ms, error 0.0052 / 0.057, past stock bf16's 0.052); both together 0.797 s at
+0.0059 / 0.060. Tried and dropped: dequantizing the next layer on a second stream (+11 ms, +376 MB: the matmuls
+already use the memory bandwidth).
 
 **The point:** after making it fit (step 2), every speedup is lossless. The mean error stays at 0.0016 from 7.04 s down
 to 1.48 s (4.8x), and each step is either bit-identical or differs only by bf16 rounding (checked against Rust CPU twins

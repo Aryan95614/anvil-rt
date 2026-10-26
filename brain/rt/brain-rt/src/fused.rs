@@ -222,6 +222,9 @@ impl candle_core::CustomOp3 for RopeOp {
         let cos = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
         let sin = s3.as_cuda_slice::<f32>()?.slice(l3.start_offset()..);
         let n = b * h * t * d;
+        if d > 1024 || d % 2 != 0 {
+            candle_core::bail!("rope: head dim {d}");
+        }
         // SAFETY: every element is written by the kernel.
         let out = unsafe { dev.alloc::<bf16>(n)? };
         let func = dev.get_or_load_custom_func("rope_bf16", "brain_fused", PTX)?;
@@ -231,7 +234,9 @@ impl candle_core::CustomOp3 for RopeOp {
         let tm = self.token_major as u32;
         bl.arg(&st[0]).arg(&st[1]).arg(&st[2]).arg(&st[3]).arg(&tm);
         // SAFETY: argument types and order match the kernel signature.
-        unsafe { bl.launch(LaunchConfig::for_num_elems(n as u32)) }.w()?;
+        // One block per output row, one thread per element of it (see the kernel).
+        let cfg = LaunchConfig { grid_dim: ((b * h * t) as u32, 1, 1), block_dim: (dd, 1, 1), shared_mem_bytes: 0 };
+        unsafe { bl.launch(cfg) }.w()?;
         let shape = if self.token_major { Shape::from((b, t, h, d)) } else { Shape::from((b, h, t, d)) };
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), shape))
     }
@@ -685,6 +690,71 @@ impl CustomOp2 for Add8 {
         bl.arg(&x).arg(&y).arg(&out).arg(&n8);
         // SAFETY: argument types and order match the kernel signature (uint4 = 8 bf16).
         unsafe { bl.launch(LaunchConfig::for_num_elems(n8 as u32)) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
+    }
+}
+
+/// LayerNorm over the last dim: `(x - mean) * rsqrt(var + eps) * w + b`, f32 math, variance around the mean, one
+/// rounding. x (.., cols) bf16 contiguous, w and b (cols) bf16, cols <= 2048 on CUDA.
+pub fn layer_norm_bf16(x: &Tensor, w: &Tensor, b: &Tensor, eps: f32) -> Result<Tensor> {
+    x.apply_op3_no_bwd(w, b, &LayerNormOp { eps })
+}
+
+struct LayerNormOp {
+    eps: f32,
+}
+
+impl CustomOp3 for LayerNormOp {
+    fn name(&self) -> &'static str {
+        "brain-layernorm-bf16"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout, s3: &CpuStorage, l3: &Layout) -> Result<(CpuStorage, Shape)> {
+        let (x, w, b) = (bf16s(s1, l1, "layernorm x")?, bf16s(s2, l2, "layernorm w")?, bf16s(s3, l3, "layernorm b")?);
+        let cols = w.len();
+        if cols == 0 || l1.dims().last() != Some(&cols) || b.len() != cols {
+            candle_core::bail!("layernorm: x {:?} vs w {:?}, b {:?}", l1.dims(), l2.dims(), l3.dims());
+        }
+        let mut out = Vec::with_capacity(x.len());
+        for row in x.chunks(cols) {
+            let mean = row.iter().map(|v| v.to_f32()).sum::<f32>() / cols as f32;
+            let var = row.iter().map(|v| (v.to_f32() - mean).powi(2)).sum::<f32>() / cols as f32;
+            let inv = 1.0 / (var + self.eps).sqrt();
+            out.extend(row.iter().zip(w).zip(b).map(|((v, w), b)| bf16::from_f32((v.to_f32() - mean) * inv * w.to_f32() + b.to_f32())));
+        }
+        Ok((CpuStorage::BF16(out), l1.shape().clone()))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+        s3: &candle_core::CudaStorage,
+        l3: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let cols = l2.shape().elem_count();
+        if l1.dims().last() != Some(&cols) || l3.shape().elem_count() != cols || cols > 2048 || !l1.is_contiguous() {
+            candle_core::bail!("layernorm: x {:?} vs w {:?}, b {:?}", l1.dims(), l2.dims(), l3.dims());
+        }
+        let n = l1.shape().elem_count();
+        let dev = &s1.device;
+        let x = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
+        let w = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
+        let b = s3.as_cuda_slice::<bf16>()?.slice(l3.start_offset()..);
+        // SAFETY: every element is written by the kernel.
+        let out = unsafe { dev.alloc::<bf16>(n)? };
+        let func = dev.get_or_load_custom_func("layer_norm_bf16", "brain_fused", PTX)?;
+        let c = cols as u32;
+        let mut bl = func.builder();
+        bl.arg(&x).arg(&w).arg(&b).arg(&out).arg(&c).arg(&self.eps);
+        let cfg = LaunchConfig { grid_dim: ((n / cols) as u32, 1, 1), block_dim: (128, 1, 1), shared_mem_bytes: 0 };
+        // SAFETY: argument types and order match the kernel signature.
+        unsafe { bl.launch(cfg) }.w()?;
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
     }
 }

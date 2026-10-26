@@ -59,30 +59,6 @@ impl QLinear {
         Ok(QLinear::W8 { q, scale, bias })
     }
 
-    /// The pre-transposed int8 weight and its scales, for dequantizing ahead of time (`prefetch`).
-    pub fn w8t_parts(&self) -> Option<(&Tensor, &Tensor)> {
-        match self {
-            QLinear::W8T { qt, st, rot: None, .. } => Some((qt, st)),
-            _ => None,
-        }
-    }
-
-    /// `forward` with W^T already dequantized into `wt` (by `prefetch`): the matmul and the bias, no dequantize.
-    pub fn forward_with(&self, x: &Tensor, wt: Option<&Tensor>) -> Result<Tensor> {
-        let (Some(wt), QLinear::W8T { bias, rot: None, .. }) = (wt, self) else { return self.forward(x) };
-        let in_dim = wt.dim(0)?;
-        let mut out_dims = x.dims().to_vec();
-        *out_dims.last_mut().unwrap() = wt.dim(1)?;
-        let y = x.reshape((x.elem_count() / in_dim, in_dim))?.matmul(wt)?.reshape(out_dims)?;
-        match bias {
-            Some(b) if y.dtype() == DType::BF16 && b.dtype() == DType::BF16 && b.elem_count() % 2 == 0 => {
-                crate::fused::bias_act_bf16(&y.contiguous()?, b, false)
-            }
-            Some(b) => y.broadcast_add(&b.to_dtype(y.dtype())?),
-            None => Ok(y),
-        }
-    }
-
     pub fn is_w8(&self) -> bool {
         matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. })
     }
@@ -245,6 +221,13 @@ pub enum Epilogue<'a> {
 impl QLinear {
     /// `epi(self.forward(x))`, with the bias add fused into the epilogue for bf16 (one pass instead of two or three).
     pub fn forward_epilogue(&self, x: &Tensor, epi: Epilogue) -> Result<Tensor> {
+        let lt_epi = match &epi {
+            Epilogue::Gelu => crate::lt::Epi::BiasGelu,
+            Epilogue::Residual(r) => crate::lt::Epi::BiasResidual(r),
+        };
+        if let Some(y) = self.lt_forward(x, lt_epi)? {
+            return Ok(y);
+        }
         let (y, bias) = self.matmul(x)?;
         let fused = y.dtype() == DType::BF16 && bias.is_some_and(|b| b.dtype() == DType::BF16 && b.elem_count() % 2 == 0);
         match (epi, bias) {
@@ -264,10 +247,28 @@ impl QLinear {
             }
         }
     }
+
+    /// The cuBLASLt path (`lt`) for 8-bit layers with a bias in bf16 on CUDA: bias, GELU and residual inside the
+    /// matmul. None when it does not apply (no bias, rotation, the A8 study, the fused W8 GEMM, or `BRAIN_LT` unset).
+    fn lt_forward(&self, x: &Tensor, epi: crate::lt::Epi) -> Result<Option<Tensor>> {
+        let QLinear::W8T { qt, st, bias: Some(b), rot: None } = self else { return Ok(None) };
+        let applies = x.dtype() == DType::BF16 && b.dtype() == DType::BF16 && x.device().is_cuda() && crate::lt::enabled();
+        if !applies || A8.load(std::sync::atomic::Ordering::Relaxed) || w8_gemm_fits(qt, st)? {
+            return Ok(None);
+        }
+        let (in_dim, out_dim) = qt.dims2()?;
+        let mut out_dims = x.dims().to_vec();
+        *out_dims.last_mut().unwrap() = out_dim;
+        let x = x.reshape((x.elem_count() / in_dim, in_dim))?.contiguous()?;
+        Ok(Some(crate::lt::linear_bf16(&x, &dequant_t_bf16(qt, st)?, b, epi)?.reshape(out_dims)?))
+    }
 }
 
 impl Module for QLinear {
     fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        if let Some(y) = self.lt_forward(x, crate::lt::Epi::Bias)? {
+            return Ok(y);
+        }
         let (y, bias) = self.matmul(x)?;
         match bias {
             Some(b) if y.dtype() == DType::BF16 && b.dtype() == DType::BF16 && b.elem_count() % 2 == 0 => {
@@ -478,33 +479,6 @@ impl candle_core::CustomOp3 for W8Gemm {
         unsafe { b.launch(cfg) }.w()?;
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from((m, n))))
     }
-}
-
-/// Dequantize qt/st into the existing bf16 tensor `dst` (same layout as `dequant_t_bf16`'s output) with the kernel
-/// launched on `stream` instead of the device's stream (`prefetch` runs it on a side stream).
-#[cfg(feature = "cuda")]
-pub fn dequant_t_bf16_into(qt: &Tensor, st: &Tensor, dst: &Tensor, stream: &std::sync::Arc<candle_core::cuda_backend::cudarc::driver::CudaStream>) -> Result<()> {
-    use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
-    use candle_core::cuda_backend::WrapErr;
-    use candle_core::Storage;
-    let ((sq, lq), (ss, ls), (sd, ld)) = (qt.storage_and_layout(), st.storage_and_layout(), dst.storage_and_layout());
-    let (rows, cols, group) = dims_t(lq, ls)?;
-    if ld.dims() != [rows, cols] || !ld.is_contiguous() || cols % 16 != 0 {
-        candle_core::bail!("dequant into: dst {:?} for weight {:?}", ld.dims(), lq.dims());
-    }
-    let (Storage::Cuda(cq), Storage::Cuda(cs), Storage::Cuda(cd)) = (&*sq, &*ss, &*sd) else { candle_core::bail!("dequant into: cuda tensors expected") };
-    let q = cq.as_cuda_slice::<u8>()?.slice(lq.start_offset()..);
-    let s = cs.as_cuda_slice::<f32>()?.slice(ls.start_offset()..);
-    let d = cd.as_cuda_slice::<half::bf16>()?.slice(ld.start_offset()..);
-    let func = cq.device.get_or_load_custom_func("w8t_dequant16_bf16", "brain_w8_dequant", W8_PTX)?;
-    let (r, c, g) = (rows as u32, cols as u32, group as u32);
-    let mut b = stream.launch_builder(&func);
-    b.arg(&q).arg(&s).arg(&d).arg(&r).arg(&c).arg(&g);
-    let cfg = LaunchConfig { grid_dim: ((c / 16).div_ceil(256), r, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
-    // SAFETY: argument types and order match the kernel signature; `dst` is only read on the main stream after the
-    // prefetcher's event (`prefetch::Prefetch::acquire`).
-    unsafe { b.launch(cfg) }.w()?;
-    Ok(())
 }
 
 #[cfg(feature = "cuda")]

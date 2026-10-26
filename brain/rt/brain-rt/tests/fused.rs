@@ -247,3 +247,57 @@ fn add8_is_bit_identical_to_candle() {
 
     assert_eq!(to_vec(&fused), to_vec(&(&x + &y).unwrap()));
 }
+
+/// cuBLASLt bias / bias+GELU / bias+residual epilogues vs the same math in f32 rounded once: within one bf16 step.
+#[cfg(feature = "cuda")]
+#[test]
+fn lt_epilogues_match_f32_reference() {
+    use brain_rt::lt::{linear_bf16, Epi};
+    let dev = brain_rt::device::cuda(0).unwrap();
+    let (x, wt) = (rand_bf16((768, 1152), &dev), (rand_bf16((1152, 4304), &dev) * 0.03).unwrap());
+    let (b, r) = (rand_bf16((1, 4304), &dev).squeeze(0).unwrap(), rand_bf16((768, 4304), &dev));
+    let f = |t: &Tensor| t.to_dtype(DType::F32).unwrap();
+    let y = f(&x).matmul(&f(&wt)).unwrap().broadcast_add(&f(&b)).unwrap();
+    let cases = [
+        (linear_bf16(&x, &wt, &b, Epi::Bias).unwrap(), y.clone()),
+        (linear_bf16(&x, &wt, &b, Epi::BiasGelu).unwrap(), y.gelu().unwrap()),
+        (linear_bf16(&x, &wt, &b, Epi::BiasResidual(&r)).unwrap(), (&y + f(&r)).unwrap()),
+    ];
+    for (i, (got, want)) in cases.iter().enumerate() {
+        let d = max_rel_diff(got, &want.to_dtype(DType::BF16).unwrap());
+        assert!(d <= 8e-3, "case {i}: {d}");
+    }
+}
+
+/// LayerNorm in f32 (variance around the mean), rounded once.
+fn layer_norm_ref(x: &Tensor, w: &Tensor, b: &Tensor) -> Tensor {
+    let x = x.to_dtype(DType::F32).unwrap();
+    let c = x.broadcast_sub(&x.mean_keepdim(2).unwrap()).unwrap();
+    let r = (c.sqr().unwrap().mean_keepdim(2).unwrap() + 1e-6).unwrap().sqrt().unwrap();
+    let f = |t: &Tensor| t.to_dtype(DType::F32).unwrap();
+    c.broadcast_div(&r).unwrap().broadcast_mul(&f(w)).unwrap().broadcast_add(&f(b)).unwrap().to_dtype(DType::BF16).unwrap()
+}
+
+fn layer_norm_inputs() -> (Tensor, Tensor, Tensor) {
+    let x = (Tensor::randn(0.5f32, 3f32, (3, 256, 1152), &Device::Cpu).unwrap()).to_dtype(DType::BF16).unwrap();
+    let w = (Tensor::randn(1f32, 0.2f32, 1152, &Device::Cpu).unwrap()).to_dtype(DType::BF16).unwrap();
+    let b = (Tensor::randn(0f32, 0.2f32, 1152, &Device::Cpu).unwrap()).to_dtype(DType::BF16).unwrap();
+    (x, w, b)
+}
+
+#[test]
+fn layer_norm_cpu_matches_reference() {
+    let (x, w, b) = layer_norm_inputs();
+    let d = max_rel_diff(&brain_rt::fused::layer_norm_bf16(&x, &w, &b, 1e-6).unwrap(), &layer_norm_ref(&x, &w, &b));
+    assert!(d <= 8e-3, "{d}");
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+fn layer_norm_gpu_matches_reference() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    let (x, w, b) = layer_norm_inputs();
+    let on = |t: &Tensor| t.to_device(&dev).unwrap();
+    let d = max_rel_diff(&brain_rt::fused::layer_norm_bf16(&on(&x), &on(&w), &on(&b), 1e-6).unwrap(), &layer_norm_ref(&x, &w, &b));
+    assert!(d <= 8e-3, "{d}");
+}

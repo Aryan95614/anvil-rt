@@ -45,20 +45,20 @@ extern "C" __global__ void rope_bf16(const __nv_bfloat16* __restrict__ x, const 
                                      long long st, long long sd, unsigned int token_major) {
     // token_major: write (B,T,H,D) instead of (B,H,T,D), the layout one-KV-head attention can use without a
     // transpose back (see gemma::attention_token_major).
-    const size_t n = (size_t)B * H * T * D;
-    const unsigned int half = D / 2;
-    for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n; i += (size_t)blockDim.x * gridDim.x) {
-        const unsigned int d = i % D;
-        const unsigned int t = token_major ? (i / ((size_t)D * H)) % T : (i / D) % T;
-        const unsigned int h = token_major ? (i / D) % H : (i / ((size_t)D * T)) % H;
-        const size_t b = i / ((size_t)D * T * H);
-        const long long base = b * sb + h * sh + t * st;
-        const float xi = __bfloat162float(x[base + d * sd]);
-        const float xr = d < half ? -__bfloat162float(x[base + (d + half) * sd]) : __bfloat162float(x[base + (d - half) * sd]);
-        const size_t cs = (b * T + t) * D + d;
-        out[i] = __float2bfloat16_rn(xi * cos[cs] + xr * sin[cs]);
-    }
+    // Launch: one block per output row (grid B*H*T), one thread per element of the row (block D): the row's
+    // (b, h, t) is worked out once per block instead of with 64-bit divisions for every element.
+    const unsigned int row = blockIdx.x, d = threadIdx.x, half = D / 2;
+    const unsigned int t = token_major ? (row / H) % T : row % T;
+    const unsigned int h = token_major ? row % H : (row / T) % H;
+    const unsigned int b = row / (H * T);
+    const long long base = b * sb + h * sh + t * st;
+    const float xi = __bfloat162float(x[base + d * sd]);
+    const float xr = d < half ? -__bfloat162float(x[base + (d + half) * sd]) : __bfloat162float(x[base + (d - half) * sd]);
+    const size_t cs = ((size_t)b * T + t) * D + d;
+    out[(size_t)row * D + d] = __float2bfloat16_rn(xi * cos[cs] + xr * sin[cs]);
 }
+
+#define SOFTMAX_REG 8  // logits kept in registers per thread: rows up to 8 x 256 = 2048 keys
 
 // Attention probabilities for one-KV-head attention with the H query heads stacked: raw is (B, H*T, S) = q @ k^T,
 // mask (B, T, S) with 1 = may attend. out = softmax(raw * scale + (mask ? 0 : mask_value)) per row, f32 math.
@@ -72,6 +72,51 @@ extern "C" __global__ void masked_softmax_bf16(const __nv_bfloat16* __restrict__
     const __nv_bfloat16* r = raw + row * S;
     const float* m = mask + (b * T + t) * S;
     __shared__ float red[32];
+    if (S <= SOFTMAX_REG * blockDim.x) {
+        // Fast path: each thread's logits stay in registers (one read of raw and mask instead of three). Same
+        // element-to-thread assignment and reduction order as below, so the result is bit-identical.
+        float v[SOFTMAX_REG];
+        float mx = -INFINITY;
+#pragma unroll
+        for (int j = 0; j < SOFTMAX_REG; j++) {
+            const unsigned int s = threadIdx.x + j * blockDim.x;
+            v[j] = s < S ? __bfloat162float(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value) : -INFINITY;
+            mx = fmaxf(mx, v[j]);
+        }
+        for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffff, mx, o));
+        if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = mx;
+        __syncthreads();
+        if (threadIdx.x < 32) {
+            float w = threadIdx.x < (blockDim.x >> 5) ? red[threadIdx.x] : -INFINITY;
+            for (int o = 16; o > 0; o >>= 1) w = fmaxf(w, __shfl_xor_sync(0xffffffff, w, o));
+            if (threadIdx.x == 0) red[0] = w;
+        }
+        __syncthreads();
+        mx = red[0];
+        __syncthreads();
+        float sum = 0.f;
+#pragma unroll
+        for (int j = 0; j < SOFTMAX_REG; j++) {
+            v[j] = threadIdx.x + j * blockDim.x < S ? __expf(v[j] - mx) : 0.f;
+            sum += v[j];
+        }
+        for (int o = 16; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffff, sum, o);
+        if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = sum;
+        __syncthreads();
+        if (threadIdx.x < 32) {
+            float w = threadIdx.x < (blockDim.x >> 5) ? red[threadIdx.x] : 0.f;
+            for (int o = 16; o > 0; o >>= 1) w += __shfl_xor_sync(0xffffffff, w, o);
+            if (threadIdx.x == 0) red[0] = w;
+        }
+        __syncthreads();
+        const float inv = 1.f / red[0];
+#pragma unroll
+        for (int j = 0; j < SOFTMAX_REG; j++) {
+            const unsigned int s = threadIdx.x + j * blockDim.x;
+            if (s < S) out[row * S + s] = __float2bfloat16_rn(v[j] * inv);
+        }
+        return;
+    }
     float mx = -INFINITY;
     for (unsigned int s = threadIdx.x; s < S; s += blockDim.x)
         mx = fmaxf(mx, __bfloat162float(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value));
@@ -330,5 +375,50 @@ extern "C" __global__ void add8_bf16(const uint4* __restrict__ x, const uint4* _
 #pragma unroll
         for (int j = 0; j < 4; j++) o2[j] = __hadd2(a2[j], b2[j]);
         out[i] = o;
+    }
+}
+
+// LayerNorm over the last dim (SigLIP): (x - mean) * rsqrt(var + eps) * w + b, f32 math, one rounding. One block of
+// 128 threads per row; each thread keeps its elements in registers, and the variance is taken around the mean (two
+// passes over registers) instead of candle's E[x^2] - E[x]^2, which loses precision. Rows up to 16 x 128 = 2048.
+#define LN_REG 16
+extern "C" __global__ void __launch_bounds__(128) layer_norm_bf16(const __nv_bfloat16* __restrict__ x,
+                                                                  const __nv_bfloat16* __restrict__ w,
+                                                                  const __nv_bfloat16* __restrict__ bias,
+                                                                  __nv_bfloat16* __restrict__ out, unsigned int cols,
+                                                                  float eps) {
+    __shared__ float red[4];
+    const __nv_bfloat16* r = x + (size_t)blockIdx.x * cols;
+    const unsigned int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+    float v[LN_REG];
+    float sum = 0.f;
+#pragma unroll
+    for (int j = 0; j < LN_REG; j++) {
+        const unsigned int c = tid + j * 128;
+        v[j] = c < cols ? __bfloat162float(r[c]) : 0.f;
+        sum += v[j];
+    }
+    for (int o = 16; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffff, sum, o);
+    if (lane == 0) red[warp] = sum;
+    __syncthreads();
+    const float mean = (red[0] + red[1] + red[2] + red[3]) / cols;
+    __syncthreads();
+    float sq = 0.f;
+#pragma unroll
+    for (int j = 0; j < LN_REG; j++) {
+        const unsigned int c = tid + j * 128;
+        const float dv = c < cols ? v[j] - mean : 0.f;
+        sq += dv * dv;
+    }
+    for (int o = 16; o > 0; o >>= 1) sq += __shfl_xor_sync(0xffffffff, sq, o);
+    if (lane == 0) red[warp] = sq;
+    __syncthreads();
+    const float inv = rsqrtf((red[0] + red[1] + red[2] + red[3]) / cols + eps);
+#pragma unroll
+    for (int j = 0; j < LN_REG; j++) {
+        const unsigned int c = tid + j * 128;
+        if (c < cols)
+            out[(size_t)blockIdx.x * cols + c] =
+                __float2bfloat16_rn((v[j] - mean) * inv * __bfloat162float(w[c]) + __bfloat162float(bias[c]));
     }
 }
