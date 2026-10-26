@@ -17,6 +17,7 @@ not proven; claim must be weakened until tested), **FIXED** (was wrong, correcte
 | 8 | Timing method | OK, stated | TensorRT: trtexec GPU compute time with graphs; Anvil parts: host-timed with a sync per iteration. In-process, our bench timed the TensorRT SigLIP engine at 76.8 ms vs trtexec's 75.8, so the methods agree within ~1 ms |
 | 9 | Memory budget is not equal | OK, stated | TensorRT ran fp16 weights (2 bytes), Anvil 8-bit (1 byte). The fair like-for-like is TensorRT with 8-bit weights: **not measured** |
 | 10 | Expert step attention length | minor | TensorRT 832+50 keys, Anvil 832+64 (padded buffer); slightly favours TensorRT |
+| 10b | **NVIDIA's own pi0.5 TensorRT port** | GAP (biggest) | TensorRT-Edge-LLM 0.11 ships pi0.5: separate visual / prefix / action (+ cond) engines, a paged one-KV-head cache with its XQA attention kernel, fp16 only, validated against openpi fp32. Jetson Orin is a listed target (JetPack 6.2+ for fp16). This is the real "TensorRT done properly" baseline; we have not run it. Installing it is a download: needs Aryan's go. [docs](https://nvidia.github.io/TensorRT-Edge-LLM/0.11.0/developer_guide/models/pi05.html) |
 | 11 | Run once, frozen | OK | logs, versions, scripts in the results folder; first failed pass (no `/usr/bin/time`) kept |
 
 ## The hybrid (TensorRT SigLIP inside Anvil, `src/trt.rs`)
