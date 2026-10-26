@@ -84,6 +84,14 @@ impl Rope {
     }
 
     /// Applies the rotation to `x` of shape (B, H, T, head_dim).
+    /// [`Rope::apply`] returning (B,T,H,D) contiguous, for [`attention_token_major`].
+    pub fn apply_token_major(x: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
+        if x.dtype() == candle_core::DType::BF16 {
+            return crate::fused::rope_bf16_token_major(x, cos, sin);
+        }
+        Self::apply(x, cos, sin)?.transpose(1, 2)?.contiguous()
+    }
+
     pub fn apply(x: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
         if x.dtype() == candle_core::DType::BF16 {
             return crate::fused::rope_bf16(x, cos, sin); // one pass, writes (B,H,T,D) contiguous
@@ -95,6 +103,16 @@ impl Rope {
         let (cos, sin) = (cos.to_dtype(x.dtype())?.unsqueeze(1)?, sin.to_dtype(x.dtype())?.unsqueeze(1)?);
         x.broadcast_mul(&cos)? + rotated.broadcast_mul(&sin)?
     }
+}
+
+/// One-KV-head attention with q token-major (B, T, H, D) contiguous (`Rope::apply_token_major`): the stacked rows are
+/// (token, head) pairs, so `probs @ v` is already (B, T, H*D) and no transpose back is needed. bf16 only; same math
+/// as [`attention`]'s one-KV-head path.
+pub fn attention_token_major(q: &Tensor, k: &Tensor, v: &Tensor, mask: &Tensor, scale: f64) -> Result<Tensor> {
+    let (b, t, h, d) = q.dims4()?;
+    let raw = q.reshape((b, t * h, d))?.matmul(&k.squeeze(1)?.t()?.contiguous()?)?;
+    let probs = crate::fused::masked_softmax_bf16_token_major(&raw, mask, scale, h)?;
+    probs.matmul(&v.squeeze(1)?.contiguous()?)?.reshape((b, t, h * d))
 }
 
 /// Eager attention as LeRobot runs it: q (B,H,T,D), k/v (B,KV,S,D) shared across heads, mask (B,T,S) with 1 = may

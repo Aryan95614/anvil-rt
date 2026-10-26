@@ -137,13 +137,23 @@ impl CustomOp2 for GeGlu {
 /// Rotary embedding fused with the head transpose: x (B,H,T,D) bf16, any strides; cos/sin (B,T,D) f32.
 /// Returns contiguous (B,H,T,D) bf16.
 pub fn rope_bf16(x: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
-    x.apply_op3_no_bwd(&cos.contiguous()?, &sin.contiguous()?, &RopeOp)
+    x.apply_op3_no_bwd(&cos.contiguous()?, &sin.contiguous()?, &RopeOp { token_major: false })
+}
+
+/// [`rope_bf16`] writing (B,T,H,D) contiguous instead of (B,H,T,D) (x is still the (B,H,T,D) view).
+pub fn rope_bf16_token_major(x: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
+    x.apply_op3_no_bwd(&cos.contiguous()?, &sin.contiguous()?, &RopeOp { token_major: true })
 }
 
 /// softmax(raw * scale + (mask ? 0 : MASK_VALUE)) per row, f32 math. raw (B, H*T, S) bf16 = q @ k^T with the H query
 /// heads stacked (one KV head); mask (B, T, S) f32 0/1.
 pub fn masked_softmax_bf16(raw: &Tensor, mask: &Tensor, scale: f64, heads: usize) -> Result<Tensor> {
-    raw.apply_op2_no_bwd(&mask.to_dtype(candle_core::DType::F32)?.contiguous()?, &MaskedSoftmax { scale: scale as f32, heads })
+    raw.apply_op2_no_bwd(&mask.to_dtype(candle_core::DType::F32)?.contiguous()?, &MaskedSoftmax { scale: scale as f32, heads, token_major: false })
+}
+
+/// [`masked_softmax_bf16`] for rows in token-major order (row = t * H + h).
+pub fn masked_softmax_bf16_token_major(raw: &Tensor, mask: &Tensor, scale: f64, heads: usize) -> Result<Tensor> {
+    raw.apply_op2_no_bwd(&mask.to_dtype(candle_core::DType::F32)?.contiguous()?, &MaskedSoftmax { scale: scale as f32, heads, token_major: true })
 }
 
 fn f32s<'a>(s: &'a CpuStorage, l: &Layout, what: &str) -> Result<&'a [f32]> {
@@ -153,7 +163,9 @@ fn f32s<'a>(s: &'a CpuStorage, l: &Layout, what: &str) -> Result<&'a [f32]> {
     }
 }
 
-struct RopeOp;
+struct RopeOp {
+    token_major: bool,
+}
 
 impl candle_core::CustomOp3 for RopeOp {
     fn name(&self) -> &'static str {
@@ -175,14 +187,20 @@ impl candle_core::CustomOp3 for RopeOp {
         let st = l1.stride();
         let half = d / 2;
         let mut out = Vec::with_capacity(b * h * t * d);
-        for (bi, hi, ti, di) in (0..b).flat_map(|bi| (0..h).flat_map(move |hi| (0..t).flat_map(move |ti| (0..d).map(move |di| (bi, hi, ti, di))))) {
+        let order: Vec<(usize, usize, usize, usize)> = if self.token_major {
+            (0..b).flat_map(|bi| (0..t).flat_map(move |ti| (0..h).flat_map(move |hi| (0..d).map(move |di| (bi, hi, ti, di))))).collect()
+        } else {
+            (0..b).flat_map(|bi| (0..h).flat_map(move |hi| (0..t).flat_map(move |ti| (0..d).map(move |di| (bi, hi, ti, di))))).collect()
+        };
+        for (bi, hi, ti, di) in order {
             let base = l1.start_offset() + bi * st[0] + hi * st[1] + ti * st[2];
             let xi = x[base + di * st[3]].to_f32();
             let xr = if di < half { -x[base + (di + half) * st[3]].to_f32() } else { x[base + (di - half) * st[3]].to_f32() };
             let cs = (bi * t + ti) * d + di;
             out.push(bf16::from_f32(xi * cos[cs] + xr * sin[cs]));
         }
-        Ok((CpuStorage::BF16(out), Shape::from((b, h, t, d))))
+        let shape = if self.token_major { Shape::from((b, t, h, d)) } else { Shape::from((b, h, t, d)) };
+        Ok((CpuStorage::BF16(out), shape))
     }
 
     #[cfg(feature = "cuda")]
@@ -210,16 +228,19 @@ impl candle_core::CustomOp3 for RopeOp {
         let (bb, hh, tt, dd) = (b as u32, h as u32, t as u32, d as u32);
         let mut bl = func.builder();
         bl.arg(&x).arg(&cos).arg(&sin).arg(&out).arg(&bb).arg(&hh).arg(&tt).arg(&dd);
-        bl.arg(&st[0]).arg(&st[1]).arg(&st[2]).arg(&st[3]);
+        let tm = self.token_major as u32;
+        bl.arg(&st[0]).arg(&st[1]).arg(&st[2]).arg(&st[3]).arg(&tm);
         // SAFETY: argument types and order match the kernel signature.
         unsafe { bl.launch(LaunchConfig::for_num_elems(n as u32)) }.w()?;
-        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from((b, h, t, d))))
+        let shape = if self.token_major { Shape::from((b, t, h, d)) } else { Shape::from((b, h, t, d)) };
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), shape))
     }
 }
 
 struct MaskedSoftmax {
     scale: f32,
     heads: usize,
+    token_major: bool,
 }
 
 impl MaskedSoftmax {
@@ -244,7 +265,8 @@ impl CustomOp2 for MaskedSoftmax {
         let mv = crate::gemma::MASK_VALUE as f32;
         let mut out = Vec::with_capacity(raw.len());
         for (row, r) in raw.chunks(s).enumerate() {
-            let (bi, ti) = (row / (h * t), (row % (h * t)) % t);
+            let ti = if self.token_major { (row % (h * t)) / h } else { (row % (h * t)) % t };
+            let bi = row / (h * t);
             let m = &mask[(bi * t + ti) * s..(bi * t + ti + 1) * s];
             let v: Vec<f32> = r.iter().zip(m).map(|(x, m)| x.to_f32() * self.scale + if *m > 0.5 { 0.0 } else { mv }).collect();
             let mx = v.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
@@ -273,7 +295,8 @@ impl CustomOp2 for MaskedSoftmax {
         let func = dev.get_or_load_custom_func("masked_softmax_bf16", "brain_fused", PTX)?;
         let (hh, tt, ss, scale, mv) = (h as u32, t as u32, s as u32, self.scale, crate::gemma::MASK_VALUE as f32);
         let mut bl = func.builder();
-        bl.arg(&raw).arg(&mask).arg(&out).arg(&hh).arg(&tt).arg(&ss).arg(&scale).arg(&mv);
+        let tm = self.token_major as u32;
+        bl.arg(&raw).arg(&mask).arg(&out).arg(&hh).arg(&tt).arg(&ss).arg(&scale).arg(&mv).arg(&tm);
         let cfg = LaunchConfig { grid_dim: ((b * h * t) as u32, 1, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
         // SAFETY: argument types and order match the kernel signature.
         unsafe { bl.launch(cfg) }.w()?;

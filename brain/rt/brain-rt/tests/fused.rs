@@ -193,3 +193,24 @@ fn siglip_attention_kernel_matches_cpu_twin() {
     // Same f32 math, different summation order: at most a bf16 rounding step apart.
     assert!(max_rel_diff(&gpu, &cpu) < 1e-2, "{}", max_rel_diff(&gpu, &cpu));
 }
+
+#[test]
+fn token_major_rope_and_softmax_are_reorderings() {
+    let dev = candle_core::Device::Cpu;
+    let (b, t, h, d, s) = (1, 6, 4, 8, 10);
+    let x = rand_bf16((b * t, h * d), &dev).reshape((b, t, h, d)).unwrap().transpose(1, 2).unwrap(); // (B,H,T,D) view
+    let cos = candle_core::Tensor::randn(0f32, 1f32, (b, t, d), &dev).unwrap();
+    let sin = candle_core::Tensor::randn(0f32, 1f32, (b, t, d), &dev).unwrap();
+
+    let hm = brain_rt::fused::rope_bf16(&x, &cos, &sin).unwrap();
+    let tm = brain_rt::fused::rope_bf16_token_major(&x, &cos, &sin).unwrap();
+    assert_eq!(to_vec(&tm), to_vec(&hm.transpose(1, 2).unwrap().contiguous().unwrap()));
+
+    let raw_hm = rand_bf16((h * t, s), &dev).reshape((b, h * t, s)).unwrap();
+    let raw_tm = raw_hm.reshape((b, h, t, s)).unwrap().transpose(1, 2).unwrap().contiguous().unwrap().reshape((b, t * h, s)).unwrap();
+    let mask = candle_core::Tensor::rand(0f32, 1f32, (b, t, s), &dev).unwrap().ge(0.3).unwrap().to_dtype(candle_core::DType::F32).unwrap();
+    let p_hm = brain_rt::fused::masked_softmax_bf16(&raw_hm, &mask, 0.3, h).unwrap();
+    let p_tm = brain_rt::fused::masked_softmax_bf16_token_major(&raw_tm, &mask, 0.3, h).unwrap();
+    let back = p_hm.reshape((b, h, t, s)).unwrap().transpose(1, 2).unwrap().contiguous().unwrap().reshape((b, t * h, s)).unwrap();
+    assert_eq!(to_vec(&p_tm), to_vec(&back));
+}

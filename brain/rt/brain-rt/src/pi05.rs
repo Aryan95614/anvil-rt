@@ -219,8 +219,8 @@ impl Pi05 {
             if let Some(m) = memory.as_mut() {
                 m.layers.push((p.k.clone(), p.v.clone()));
             }
-            let (q, k) = (Rope::apply(&p.q, &cos, &sin)?, Rope::apply(&p.k, &cos, &sin)?);
-            let att = attention(&q, &k, &p.v, &prefix_mask, scale)?;
+            let k = Rope::apply(&p.k, &cos, &sin)?;
+            let att = attend(&p.q, &k, &p.v, (&cos, &sin), &prefix_mask, scale)?;
             x = layer.vlm.finish(&x, &att, p.gate.as_ref(), None)?;
             cache.push((k, p.v));
         }
@@ -253,6 +253,15 @@ impl Pi05 {
         device.synchronize()?;
         Ok((out, StepTimes { images_ms, prefix_ms, denoise_ms: t1.elapsed().as_secs_f64() * 1e3 }, memory))
     }
+}
+
+/// RoPE on q then one-KV-head attention: in bf16 token-major (no transpose of the result back to (B, T, H*D);
+/// `BRAIN_HEAD_MAJOR=1` restores the head-major path), else the reference path.
+fn attend(q: &Tensor, k: &Tensor, v: &Tensor, (cos, sin): (&Tensor, &Tensor), mask: &Tensor, scale: f64) -> Result<Tensor> {
+    if q.dtype() == DType::BF16 && k.dim(1)? == 1 && std::env::var_os("BRAIN_HEAD_MAJOR").is_none() {
+        return crate::gemma::attention_token_major(&Rope::apply_token_major(q, cos, sin)?, k, v, mask, scale);
+    }
+    attention(&Rope::apply(q, cos, sin)?, k, v, mask, scale)
 }
 
 /// Anvil's prefix memory: per VLM layer (keys before RoPE, values), and the prefix pad mask (1, prefix).
@@ -402,9 +411,8 @@ pub fn expert_step(
     scale: f64,
 ) -> Result<Tensor> {
     let p = expert.project(h, Some(cond))?;
-    let q = Rope::apply(&p.q, cos, sin)?;
     let k = Tensor::cat(&[k_prefix, &Rope::apply(&p.k, cos, sin)?], 2)?;
     let v = Tensor::cat(&[v_prefix, &p.v], 2)?;
-    let att = attention(&q, &k, &v, mask, scale)?;
+    let att = attend(&p.q, &k, &v, (cos, sin), mask, scale)?;
     expert.finish(h, &att, p.gate.as_ref(), Some(cond))
 }

@@ -42,11 +42,15 @@ extern "C" __global__ void geglu_bf16(const __nv_bfloat16* __restrict__ g, const
 extern "C" __global__ void rope_bf16(const __nv_bfloat16* __restrict__ x, const float* __restrict__ cos,
                                      const float* __restrict__ sin, __nv_bfloat16* __restrict__ out, unsigned int B,
                                      unsigned int H, unsigned int T, unsigned int D, long long sb, long long sh,
-                                     long long st, long long sd) {
+                                     long long st, long long sd, unsigned int token_major) {
+    // token_major: write (B,T,H,D) instead of (B,H,T,D), the layout one-KV-head attention can use without a
+    // transpose back (see gemma::attention_token_major).
     const size_t n = (size_t)B * H * T * D;
     const unsigned int half = D / 2;
     for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n; i += (size_t)blockDim.x * gridDim.x) {
-        const unsigned int d = i % D, t = (i / D) % T, h = (i / ((size_t)D * T)) % H;
+        const unsigned int d = i % D;
+        const unsigned int t = token_major ? (i / ((size_t)D * H)) % T : (i / D) % T;
+        const unsigned int h = token_major ? (i / D) % H : (i / ((size_t)D * T)) % H;
         const size_t b = i / ((size_t)D * T * H);
         const long long base = b * sb + h * sh + t * st;
         const float xi = __bfloat162float(x[base + d * sd]);
@@ -60,10 +64,11 @@ extern "C" __global__ void rope_bf16(const __nv_bfloat16* __restrict__ x, const 
 // mask (B, T, S) with 1 = may attend. out = softmax(raw * scale + (mask ? 0 : mask_value)) per row, f32 math.
 extern "C" __global__ void masked_softmax_bf16(const __nv_bfloat16* __restrict__ raw, const float* __restrict__ mask,
                                                __nv_bfloat16* __restrict__ out, unsigned int H, unsigned int T,
-                                               unsigned int S, float scale, float mask_value) {
+                                               unsigned int S, float scale, float mask_value, unsigned int token_major) {
+    // Rows are (head, token) pairs: head-major (h * T + t) or token-major (t * H + h).
     const size_t row = blockIdx.x;
     const size_t b = row / ((size_t)H * T);
-    const unsigned int t = (row % ((size_t)H * T)) % T;
+    const unsigned int t = token_major ? (row % ((size_t)H * T)) / H : (row % ((size_t)H * T)) % T;
     const __nv_bfloat16* r = raw + row * S;
     const float* m = mask + (b * T + t) * S;
     __shared__ float red[32];
