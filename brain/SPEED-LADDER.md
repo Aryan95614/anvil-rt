@@ -6,8 +6,8 @@ pi0.5 in full precision (f32); actions reach about 0.9.
 
 | # | Step | Chunk time | Error vs stock (mean / max) | Lossless? |
 |---|---|---|---|---|
-| 0 | Stock PyTorch pi0.5 on the board | **does not fit** (7.2 GB even in bf16) | — | — |
-| — | Stock PyTorch, per-part estimate if it fitted (bf16) | 2.13 s | (bf16 alone: max 0.006 / 0.008) | — |
+| 0 | **Stock PyTorch pi0.5, measured end to end** (LeRobot, its bf16 mode, layers that do not fit offloaded to the SSD with accelerate) | **81 s** median (best 66 s, worst 103 s; 6 chunks, 2 sessions) | 0.0011 / 0.011 | — |
+| — | Stock PyTorch, per-part estimate if it fitted in memory (bf16) | 2.13 s | (bf16 alone: max 0.006 / 0.008) | — |
 | 1 | Our Rust + candle port, f32 (Mac CPU) | — | max 0.0000025 | yes: same model |
 | 2 | 8-bit weights so it fits (one scale per 128 weights) | 7.04 s | 0.0016 / 0.037 | **the one lossy step** |
 | 3 | Fused int8 -> bf16 dequantize kernel | 4.09 s | identical to step 2 (0.0 difference) | yes |
@@ -21,6 +21,11 @@ pi0.5 in full precision (f32); actions reach about 0.9.
 | 11 | Masked cameras and prompt padding dropped from the prefix (968 -> 800 tokens here) | **1.21 s** | f32: exact (4e-6); bf16: 0.0051 / 0.074 on LIBERO frames (step 9: 0.0044 / 0.045) | yes (bf16 rounding only) |
 
 With two cameras (LIBERO, prefix 968 -> ~560 tokens) step 11 is 1.17 -> 0.93 s per chunk.
+
+**Against stock PyTorch, measured (Oct 25):** same board, same input, same session: stock LeRobot pi0.5 takes
+**66-103 s per chunk** (median 81 s; it only fits by swapping layers in from the SSD, and bigger GPU budgets
+either thrash or crash), Anvil-1 takes **1.21 s**: **55x faster than stock's best run, 67x its median**, at error
+0.0017 / 0.045 vs stock's own bf16 0.0011 / 0.011 against full precision. `results/stock_pytorch_jetson_2026-10-25/`.
 
 **Task success (LIBERO simulator, Oct 25):** LIBERO-fine-tuned pi0.5 (`lerobot/pi05_libero_finetuned`), stock LeRobot vs
 ours (8-bit, Rust), same scenes and seeds, 100 episodes each: **85 / 100 vs 85 / 100**. LIBERO-Spatial 42 vs 45 / 50,
