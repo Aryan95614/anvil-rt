@@ -18,6 +18,8 @@ pub enum QLinear {
     Dense { wt: Tensor, bias: Option<Tensor>, w8: bool, rot: Option<Tensor> },
     W8 { q: Tensor, scale: Tensor, bias: Option<Tensor> },
     W8T { qt: Tensor, st: Tensor, bias: Option<Tensor>, rot: Option<Tensor> },
+    /// The same 8-bit weight in TensorRT-LLM's interleaved layout, with bf16 scales (`w8tl`, `BRAIN_W8TL=1`).
+    W8TL { w: Tensor, sc: Tensor },
 }
 
 impl QLinear {
@@ -36,6 +38,11 @@ impl QLinear {
             let rot = if rotated { Some(hadamard(rot_block(in_dim), vb.device())?) } else { None };
             if dequant_once {
                 return Ok(QLinear::Dense { wt: dequantize_t(&qt, &st, vb.dtype())?, bias, w8: true, rot });
+            }
+            if bias.is_none() && rot.is_none() && vb.dtype() == DType::BF16 && vb.device().is_cuda() && crate::w8tl::enabled() {
+                if let Some((w, sc)) = crate::w8tl::prepare(&qt, &st)? {
+                    return Ok(QLinear::W8TL { w, sc });
+                }
             }
             return Ok(QLinear::W8T { qt, st, bias, rot });
         }
@@ -60,7 +67,7 @@ impl QLinear {
     }
 
     pub fn is_w8(&self) -> bool {
-        matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. })
+        matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. } | QLinear::W8TL { .. })
     }
 }
 
@@ -161,6 +168,14 @@ impl QLinear {
     /// x @ Wᵀ (with the input rotation and the A8 study applied), and the bias still to add.
     fn matmul(&self, x: &Tensor) -> Result<(Tensor, Option<&Tensor>)> {
         let (wt, bias) = match self {
+            QLinear::W8TL { w, sc } => {
+                // The dequantize happens inside the matmul (kernels/w8tl.cu); no bias on these layers.
+                let (in_dim, out_dim) = w.dims2()?;
+                let mut out_dims = x.dims().to_vec();
+                *out_dims.last_mut().unwrap() = out_dim;
+                let y = crate::w8tl::matmul(&x.reshape((x.elem_count() / in_dim, in_dim))?, w, sc)?;
+                return Ok((y.reshape(out_dims)?, None));
+            }
             QLinear::Dense { wt, bias, .. } => (wt.to_dtype(x.dtype())?, bias),
             QLinear::W8 { q, scale, bias } => {
                 let wt = if x.dtype() == DType::BF16 {
@@ -183,7 +198,7 @@ impl QLinear {
                 (wt, bias)
             }
         };
-        let w8 = matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. } | QLinear::Dense { w8: true, .. });
+        let w8 = matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. } | QLinear::W8TL { .. } | QLinear::Dense { w8: true, .. });
         let rotated;
         let x = match self {
             QLinear::W8T { rot: Some(h), .. } | QLinear::Dense { rot: Some(h), .. } => {

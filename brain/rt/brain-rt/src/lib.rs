@@ -13,6 +13,7 @@ pub mod device;
 pub mod fused;
 pub mod lt;
 pub mod fi;
+pub mod w8tl;
 #[cfg(feature = "trt")]
 pub mod trt;
 pub mod prompt;

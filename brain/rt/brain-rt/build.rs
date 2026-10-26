@@ -45,6 +45,52 @@ fn main() {
         println!("cargo:rustc-link-lib=dylib=cudart");
         println!("cargo:rustc-link-lib=dylib=stdc++");
     }
+    // `--features w8tl`: TensorRT-LLM's int8 weight-only GEMM (kernels/w8tl.cu) and the TensorRT-LLM sources it needs.
+    if env::var_os("CARGO_FEATURE_W8TL").is_some() {
+        println!("cargo:rerun-if-env-changed=TRTLLM_DIR");
+        let t = env::var("TRTLLM_DIR").expect("TRTLLM_DIR (TensorRT-LLM v0.15.0 checkout)") + "/cpp";
+        let cut = env::var("CUTLASS_TRTLLM_DIR").expect("CUTLASS_TRTLLM_DIR (CUTLASS 19b4c5e)");
+        let gemm = out.join("w8tl_gemm.cu");
+        std::fs::write(&gemm, format!(
+            "#include \"{t}/tensorrt_llm/kernels/cutlass_kernels/fpA_intB_gemm/bf16_int8_gemm_fg_scaleonly.cu\"\n\
+             #include \"{t}/tensorrt_llm/kernels/cutlass_kernels/fpA_intB_gemm/launchers/fpA_intB_launcher_sm90.inl\"\n")).unwrap();
+        let srcs: Vec<PathBuf> = vec![
+            PathBuf::from("kernels/w8tl.cu"),
+            gemm,
+            format!("{t}/tensorrt_llm/kernels/cutlass_kernels/cutlass_preprocessors.cpp").into(),
+            format!("{t}/tensorrt_llm/kernels/cutlass_kernels/cutlass_heuristic.cpp").into(),
+            format!("{t}/tensorrt_llm/common/assert.cpp").into(),
+            format!("{t}/tensorrt_llm/common/logger.cpp").into(),
+            format!("{t}/tensorrt_llm/common/stringUtils.cpp").into(),
+            format!("{t}/tensorrt_llm/common/tllmException.cpp").into(),
+            format!("{t}/tensorrt_llm/common/envUtils.cpp").into(),
+            format!("{t}/tensorrt_llm/common/cudaDriverWrapper.cpp").into(),
+        ];
+        let mut objs = Vec::new();
+        for (i, src) in srcs.iter().enumerate() {
+            let obj = out.join(format!("w8tl_{i}.o"));
+            let st = Command::new(PathBuf::from(&cuda).join("bin/nvcc"))
+                .args(["-O2", "-std=c++17", &format!("-arch=sm_{arch}"), "-DENABLE_BF16", "--expt-relaxed-constexpr"])
+                .args(["--expt-extended-lambda", "-Xcompiler", "-fPIC", "-x", "cu", "-c"])
+                .arg(src)
+                .args([format!("-I{t}"), format!("-I{t}/include"), format!("-I{t}/tensorrt_llm/cutlass_extensions/include")])
+                .args([format!("-I{cut}/include"), format!("-I{cut}/tools/util/include")])
+                .arg("-o")
+                .arg(&obj)
+                .status()
+                .expect("run nvcc for w8tl");
+            assert!(st.success(), "nvcc failed on {}", src.display());
+            objs.push(obj);
+        }
+        let st = Command::new("ar").arg("rcs").arg(out.join("libbrain_w8tl.a")).args(&objs).status().expect("run ar");
+        assert!(st.success(), "ar failed");
+        println!("cargo:rustc-link-search=native={}", out.display());
+        println!("cargo:rustc-link-search=native={cuda}/lib64");
+        println!("cargo:rustc-link-lib=static=brain_w8tl");
+        println!("cargo:rustc-link-lib=dylib=cudart");
+        println!("cargo:rustc-link-lib=dylib=cuda");
+        println!("cargo:rustc-link-lib=dylib=stdc++");
+    }
     // `--features trt`: the C shim over the TensorRT runtime (trt/shim.cpp), linked against libnvinfer.
     if env::var_os("CARGO_FEATURE_TRT").is_some() {
         println!("cargo:rerun-if-changed=trt");
