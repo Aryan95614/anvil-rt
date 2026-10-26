@@ -27,21 +27,28 @@ impl Drop for Engine {
     }
 }
 
-/// SigLIP + projector as an engine per camera count: images (N,3,224,224) in [-1,1] -> tokens (N,256,2048). Only the
-/// engine for the camera count in use is loaded (each holds its own 806 MB of fp16 weights); it is loaded on the first
-/// chunk with that count and replaced if the count changes.
+/// SigLIP + projector as an engine per camera count: images (N,3,224,224) in [-1,1] -> tokens (N,256,2048). Only one
+/// engine is resident (each holds its own 806 MB of fp16 weights): the one for `BRAIN_TRT_SIGLIP_CAMERAS` (default 3),
+/// loaded with the model, before Anvil's own buffers, because one 828 MB GPU block may not be free later (LIBERO,
+/// Oct 25: loading it on the first chunk ran out of memory). A chunk with another camera count swaps engines.
 pub struct TrtSiglip {
     dir: std::path::PathBuf,
     current: std::cell::RefCell<Option<(usize, Engine)>>,
 }
 
 impl TrtSiglip {
-    /// Engines in `dir` (`siglip_<N>cam.fp16.plan`); errors if there is none. Nothing is loaded yet.
+    /// Loads the engine for `BRAIN_TRT_SIGLIP_CAMERAS` (default 3) from `dir` (`siglip_<N>cam.fp16.plan`).
     pub fn load(dir: &std::path::Path) -> Result<Self> {
-        if !(1..=3).any(|n| dir.join(format!("siglip_{n}cam.fp16.plan")).exists()) {
-            candle_core::bail!("tensorrt: no siglip_<N>cam.fp16.plan in {}", dir.display());
+        let n = match std::env::var("BRAIN_TRT_SIGLIP_CAMERAS") {
+            Ok(v) if !v.is_empty() => v.parse().map_err(|_| candle_core::Error::Msg(format!("BRAIN_TRT_SIGLIP_CAMERAS={v}")))?,
+            _ => 3,
+        };
+        let path = dir.join(format!("siglip_{n}cam.fp16.plan"));
+        if !path.exists() {
+            candle_core::bail!("tensorrt: no {}", path.display());
         }
-        Ok(Self { dir: dir.to_path_buf(), current: std::cell::RefCell::new(None) })
+        let e = Self::engine(n, &path)?;
+        Ok(Self { dir: dir.to_path_buf(), current: std::cell::RefCell::new(Some((n, e))) })
     }
 
     fn engine(n: usize, path: &std::path::Path) -> Result<Engine> {
