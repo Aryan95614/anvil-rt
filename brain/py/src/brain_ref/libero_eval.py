@@ -75,6 +75,11 @@ class BrainRt:
             shutil.copy(path, os.path.join(keep, f"obs_{self.kept:04d}.safetensors"))
         if "k_00" in out:  # BRAIN_DUMP_MEMORY: keep a compact summary of Anvil's prefix memory (issue #33)
             self.last_memory = pool_memory(out)
+            if os.environ.get("BRAIN_DUMP_KV"):  # and the full cache for C2C v2: (layers, k/v, real prefix, 256) fp16
+                pad = out["prefix_pad"].reshape(-1) > 0.5
+                n = sum(k.startswith("k_") for k in out)
+                self.last_kv = torch.stack([torch.stack([out[f"{kv}_{i:02}"].float().reshape(-1, out[f"{kv}_{i:02}"].shape[-1])[pad]
+                                                         for kv in ("k", "v")]) for i in range(n)]).half().numpy()
         return out["actions"]
 
 
