@@ -218,7 +218,7 @@ impl Pi05 {
         };
         #[cfg(feature = "cuda")]
         if let Some(p) = prefetch.as_ref() {
-            p.issue(0, &self.layers[0].vlm)?;
+            p.issue(0, &self.layers[0].vlm, false)?;
         }
         let device = &self.device;
         let t0 = std::time::Instant::now();
@@ -234,13 +234,14 @@ impl Pi05 {
         let mut cache: Vec<(Tensor, Tensor)> = Vec::with_capacity(self.layers.len());
         let mut memory = keep_memory.then(|| PrefixMemory { layers: Vec::new(), pad: prefix_pad.clone() });
         let last = self.layers.len() - 1;
+        let kv_only_last = std::env::var_os("BRAIN_FULL_LAST_LAYER").is_none();
         for (i, layer) in self.layers.iter().enumerate() {
             #[cfg(feature = "cuda")]
             let w = match prefetch.as_ref() {
                 Some(p) => {
                     let w = p.acquire(i % 2)?;
                     if i + 1 < self.layers.len() {
-                        p.issue((i + 1) % 2, &self.layers[i + 1].vlm)?;
+                        p.issue((i + 1) % 2, &self.layers[i + 1].vlm, i + 1 == last && kv_only_last)?;
                     }
                     Some(w)
                 }
@@ -248,7 +249,7 @@ impl Pi05 {
             };
             #[cfg(not(feature = "cuda"))]
             let w: Option<&crate::prefetch::LayerWeights> = None;
-            if i == last && std::env::var_os("BRAIN_FULL_LAST_LAYER").is_none() {
+            if i == last && kv_only_last {
                 // The action expert reads only this layer's keys and values; its attention output and MLP feed
                 // nothing (pi0.5 never uses the VLM's final hidden state), so they are not computed. Exact.
                 let (k, v) = layer.vlm.project_kv_with(&x, w)?;

@@ -4,7 +4,7 @@
 //! sets of bf16 W^T (one layer each, ~220 MB per set) alternate between layers. Order, per layer i: the side stream
 //! waits for the main stream's work queued so far (which ends with layer i-1, the last user of slot (i+1) % 2), writes
 //! layer i+1 into that slot and records an event; the main stream waits on that event before layer i+1. Same kernel
-//! and arithmetic as the per-call dequantize, so results are bit-identical. `BRAIN_NO_PREFETCH=1` turns it off.
+//! and arithmetic as the per-call dequantize, so results are bit-identical. Opt-in: `BRAIN_PREFETCH=1`.
 
 use candle_core::Tensor;
 #[cfg(feature = "cuda")]
@@ -27,7 +27,7 @@ impl Prefetch {
     pub fn new(device: &candle_core::Device, layer: &crate::gemma::GemmaDecoderLayer) -> Result<Option<Self>> {
         use candle_core::cuda_backend::WrapErr;
         let (candle_core::Device::Cuda(dev), Some(parts)) = (device, layer.w8_linears()) else { return Ok(None) };
-        if std::env::var_os("BRAIN_NO_PREFETCH").is_some() {
+        if !std::env::var("BRAIN_PREFETCH").is_ok_and(|v| !v.is_empty() && v != "0") {
             return Ok(None);
         }
         let set = || -> Result<LayerWeights> {
@@ -39,12 +39,15 @@ impl Prefetch {
         Ok(Some(Self { main, side, sets: [set()?, set()?], ready: std::cell::RefCell::new([None, None]) }))
     }
 
-    /// Queue `layer`'s dequantize into `slot` on the side stream.
-    pub fn issue(&self, slot: usize, layer: &crate::gemma::GemmaDecoderLayer) -> Result<()> {
+    /// Queue `layer`'s dequantize into `slot` on the side stream; with `kv_only`, just k and v (the last layer).
+    pub fn issue(&self, slot: usize, layer: &crate::gemma::GemmaDecoderLayer, kv_only: bool) -> Result<()> {
         use candle_core::cuda_backend::WrapErr;
         let parts = layer.w8_linears().ok_or_else(|| candle_core::Error::Msg("prefetch: layer is not W8".into()))?;
         self.side.join(&self.main).w()?;
-        for ((qt, st), dst) in parts.iter().zip(&self.sets[slot].0) {
+        for (j, ((qt, st), dst)) in parts.iter().zip(&self.sets[slot].0).enumerate() {
+            if kv_only && !(1..=2).contains(&j) {
+                continue;
+            }
             crate::qlinear::dequant_t_bf16_into(qt, st, dst, &self.side)?;
         }
         self.ready.borrow_mut()[slot] = Some(self.side.record_event(None).w()?);
