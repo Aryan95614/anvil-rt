@@ -136,3 +136,24 @@ extern "C" __global__ void bias_residual_bf16(const __nv_bfloat16* __restrict__ 
         reinterpret_cast<__nv_bfloat162*>(out)[i] = __halves2bfloat162(a, b);
     }
 }
+
+// geglu_bf16 with 16-byte loads and stores: 8 elements per thread (n must be a multiple of 8). Same math per element
+// (f32, one rounding), so bit-identical to geglu_bf16; the scalar version moved 2 bytes per load (~26 GB/s).
+extern "C" __global__ void geglu8_bf16(const uint4* __restrict__ g, const uint4* __restrict__ u, uint4* __restrict__ out,
+                                       unsigned long long n8) {
+    for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n8; i += (size_t)blockDim.x * gridDim.x) {
+        const uint4 gv = g[i], uv = u[i];
+        const __nv_bfloat162* g2 = reinterpret_cast<const __nv_bfloat162*>(&gv);
+        const __nv_bfloat162* u2 = reinterpret_cast<const __nv_bfloat162*>(&uv);
+        uint4 ov;
+        __nv_bfloat162* o2 = reinterpret_cast<__nv_bfloat162*>(&ov);
+#pragma unroll
+        for (int j = 0; j < 4; j++) {
+            const float2 x = __bfloat1622float2(g2[j]), up = __bfloat1622float2(u2[j]);
+            const float a = 0.5f * x.x * (1.f + tanhf(0.7978845608028654f * (x.x + 0.044715f * x.x * x.x * x.x)));
+            const float b = 0.5f * x.y * (1.f + tanhf(0.7978845608028654f * (x.y + 0.044715f * x.y * x.y * x.y)));
+            o2[j] = __floats2bfloat162_rn(a * up.x, b * up.y);
+        }
+        out[i] = ov;
+    }
+}

@@ -122,12 +122,14 @@ impl CustomOp2 for GeGlu {
         let u = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
         // SAFETY: every element is written by the kernel.
         let out = unsafe { dev.alloc::<bf16>(n)? };
-        let func = dev.get_or_load_custom_func("geglu_bf16", "brain_fused", PTX)?;
-        let n64 = n as u64;
+        // 16-byte vector path when the sizes and offsets allow it (always, for Gemma's MLP); same math either way.
+        let vec8 = n % 8 == 0 && l1.start_offset() % 8 == 0 && l2.start_offset() % 8 == 0;
+        let func = dev.get_or_load_custom_func(if vec8 { "geglu8_bf16" } else { "geglu_bf16" }, "brain_fused", PTX)?;
+        let n64 = if vec8 { (n / 8) as u64 } else { n as u64 };
         let mut b = func.builder();
         b.arg(&g).arg(&u).arg(&out).arg(&n64);
-        // SAFETY: argument types and order match the kernel signature.
-        unsafe { b.launch(LaunchConfig::for_num_elems(n as u32)) }.w()?;
+        // SAFETY: argument types and order match the kernel signature (uint4 = 8 bf16 for geglu8_bf16).
+        unsafe { b.launch(LaunchConfig::for_num_elems(n64 as u32)) }.w()?;
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
     }
 }

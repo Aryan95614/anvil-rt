@@ -331,12 +331,15 @@ impl CustomOp2 for W8TDequant {
         let s = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
         // SAFETY: every element is written by the kernel before anyone reads it.
         let out = unsafe { dev.alloc::<half::bf16>(rows * cols)? };
-        let func = dev.get_or_load_custom_func("w8t_dequant_bf16", "brain_w8_dequant", W8_PTX)?;
+        // 16 weights per thread when cols allow (every pi0.5 layer), else 8.
+        let w16 = cols % 16 == 0 && l1.start_offset() % 16 == 0 && l2.start_offset() % 4 == 0;
+        let func = dev.get_or_load_custom_func(if w16 { "w8t_dequant16_bf16" } else { "w8t_dequant_bf16" }, "brain_w8_dequant", W8_PTX)?;
         let (r, c, g) = (rows as u32, cols as u32, group as u32);
+        let per = if w16 { 16 } else { 8 };
         let mut b = func.builder();
         b.arg(&q).arg(&s).arg(&out).arg(&r).arg(&c).arg(&g);
         // SAFETY: argument types and order match the kernel signature.
-        let cfg = LaunchConfig { grid_dim: ((c / 8).div_ceil(256), r, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
+        let cfg = LaunchConfig { grid_dim: ((c / per).div_ceil(256), r, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
         unsafe { b.launch(cfg) }.w()?;
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from((rows, cols))))
     }

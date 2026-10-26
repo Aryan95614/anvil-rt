@@ -67,3 +67,28 @@ extern "C" __global__ void w8t_dequant_bf16(const uint8_t* __restrict__ qt, cons
     o[3] = __floats2bfloat162_rn((x[6] - 128.f) * s1.z, (x[7] - 128.f) * s1.w);
     reinterpret_cast<uint4*>(out)[v] = *reinterpret_cast<const uint4*>(o);
 }
+
+// w8t_dequant_bf16 with 16 weights per thread: one 16-byte load, four float4 scale loads, two 16-byte stores (cols
+// must be a multiple of 16). Same arithmetic, so bit-identical. Launch: grid (ceil(cols / 16 / 256), rows), 256.
+extern "C" __global__ void w8t_dequant16_bf16(const uint8_t* __restrict__ qt, const float* __restrict__ st,
+                                              __nv_bfloat16* __restrict__ out, unsigned int rows, unsigned int cols,
+                                              unsigned int group) {
+    const unsigned int r = blockIdx.y, c16 = blockIdx.x * blockDim.x + threadIdx.x;
+    if (r >= rows || c16 * 16 >= cols) return;
+    const size_t v = (size_t)r * (cols / 16) + c16;
+    const float4* s = reinterpret_cast<const float4*>(st + (size_t)(r / group) * cols + c16 * 16);
+    const uint4 b = reinterpret_cast<const uint4*>(qt)[v];
+    const unsigned int w[4] = {b.x, b.y, b.z, b.w};
+    uint4 o[2];
+    __nv_bfloat162* o2 = reinterpret_cast<__nv_bfloat162*>(o);
+#pragma unroll
+    for (int k = 0; k < 4; k++) {
+        const float4 sk = s[k];
+        const unsigned int x = w[k];
+        o2[2 * k] = __floats2bfloat162_rn(((float)(x & 0xff) - 128.f) * sk.x, ((float)((x >> 8) & 0xff) - 128.f) * sk.y);
+        o2[2 * k + 1] = __floats2bfloat162_rn(((float)((x >> 16) & 0xff) - 128.f) * sk.z, ((float)(x >> 24) - 128.f) * sk.w);
+    }
+    uint4* dst = reinterpret_cast<uint4*>(out) + v * 2;
+    dst[0] = o[0];
+    dst[1] = o[1];
+}
