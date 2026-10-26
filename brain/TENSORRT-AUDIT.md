@@ -30,7 +30,7 @@ not proven; claim must be weakened until tested), **FIXED** (was wrong, correcte
 | 15 | Accuracy vs stock | OK, mixed | 0.0053 / 0.045 vs ours 0.0046 / 0.047, stock bar 0.0042 / 0.052 |
 | 16 | Memory | FIXED | first measurement (+1.26 GB) loaded both camera-count engines (two copies of the weights). Now one engine, plan memory-mapped: +65 MB steady, +457 MB peak; beside Gemma 4 peak 6.79 / 7.61 GB |
 | 17 | Loading | FIXED | loading on the first chunk ran out of GPU memory under LIBERO (one 828 MB block not free); now loaded with the model |
-| 18 | LIBERO task success | running | 100 episodes, same seeds as stock; result decides default-on |
+| 18 | LIBERO task success | **OK (tested)** | 100 episodes, same seeds: **91 / 100** vs stock 85 (spatial 44 vs 42, LIBERO-10 47 vs 43; McNemar p 0.73 / 0.34): no loss. 3 LIBERO-10 tasks ran out of GPU memory beside the simulator (twice each) and passed when rerun on an idle board: the memory margin under the simulator is thin. `results/libero_jetson_trt_2026-10-25/` |
 
 Also measured: all 18 expert layers as one engine, one denoising step: **15.1 ms** (10 steps ~151 ms vs Anvil's
 171 ms denoise).
