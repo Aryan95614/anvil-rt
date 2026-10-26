@@ -24,3 +24,5 @@ libc = "0.2"
 cuda = ["candle-core/cuda", "candle-nn/cuda"]
 # CUDA Graph replay of the denoising step. Needs the cudarc patched by jetson-sync-alloc.sh (set_block_pool).
 cuda-graphs = ["cuda"]
+# SigLIP as a TensorRT engine (src/trt.rs): needs TensorRT 10 (libnvinfer) and engines from brain_ref.export_trt.
+trt = ["cuda"]

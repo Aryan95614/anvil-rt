@@ -53,6 +53,18 @@ pub fn run(vb: candle_nn::VarBuilder, device: &Device, dtype: DType, prefix: usi
     let imgs = rnd(&[3, 3, 224, 224])?;
     let (median_ms, min_ms) = time(device, 2, iters, || siglip.embed(&imgs))?;
     out.push(Timing { part: "siglip_3_images", median_ms, min_ms });
+    // The TensorRT engine for the same 3 images (`trt`, BRAIN_TRT_SIGLIP=<engine dir>), and how far its tokens are
+    // from ours (relative L2, to stderr). Images in [-1, 1] like real camera input.
+    #[cfg(feature = "trt")]
+    if let Some(dir) = std::env::var_os("BRAIN_TRT_SIGLIP").filter(|v| !v.is_empty()) {
+        let trt = crate::trt::TrtSiglip::load(std::path::Path::new(&dir))?;
+        let imgs = ((Tensor::rand(0f32, 1f32, (3, 3, 224, 224), device)? * 2.0)? - 1.0)?.to_dtype(dtype)?;
+        let (a, b) = (siglip.embed(&imgs)?.to_dtype(DType::F32)?, trt.embed(&imgs)?.to_dtype(DType::F32)?);
+        let rel = ((&a - &b)?.sqr()?.sum_all()?.sqrt()?.to_scalar::<f32>()? / a.sqr()?.sum_all()?.sqrt()?.to_scalar::<f32>()?) as f64;
+        eprintln!("{{\"trt_vs_ours_siglip_rel_l2\": {rel:.5}}}");
+        let (median_ms, min_ms) = time(device, 2, iters, || trt.embed(&imgs))?;
+        out.push(Timing { part: "siglip_3_images_trt", median_ms, min_ms });
+    }
 
     let vlm = GemmaDecoderLayer::new(&cfg.vlm, vb.pp(VLM_LAYER))?;
     let x = rnd(&[1, prefix, cfg.vlm.width])?;

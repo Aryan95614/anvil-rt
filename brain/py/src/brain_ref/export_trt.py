@@ -12,6 +12,9 @@ Every part uses LeRobot's own modules and math (`pi_gemma` decoder layers with a
   on an 8 GB board
 
 `python -m brain_ref.export_trt <out_dir> [--full]`
+`python -m brain_ref.export_trt <out_dir> --siglip-only --cameras N`: just `siglip_<N>cam.onnx`, for the engine Anvil-1
+calls at runtime (`brain-rt` feature `trt`); the checkpoint is `BRAIN_PI05_DIR` (base or the LIBERO fine-tune, whose
+vision weights differ, so each needs its own engine).
 """
 
 import sys
@@ -90,7 +93,17 @@ def export(module, args, names, path: Path, external: bool = False) -> None:
     print("wrote", path, flush=True)
 
 
-def main(out: Path, full: bool) -> None:
+def checkpoint_root() -> str:
+    """Key prefix of the checkpoint: pi05_base has none, the LIBERO fine-tune nests everything under `model.`."""
+    from safetensors import safe_open
+
+    from brain_ref.export_inventory import checkpoint_dir
+
+    with safe_open(str(checkpoint_dir() / "model.safetensors"), framework="pt") as f:
+        return "model." if any(k.startswith("model." + VISION_PREFIX) for k in f.keys()) else ""
+
+
+def main(out: Path, full: bool, siglip_only: bool = False, cameras: int = CAMERAS) -> None:
     from lerobot.policies.pi_gemma import _get_pi_gemma_decoder_layer_base
     from transformers.models.auto import CONFIG_MAPPING
     from transformers.models.paligemma.modeling_paligemma import PaliGemmaMultiModalProjector
@@ -108,9 +121,13 @@ def main(out: Path, full: bool) -> None:
     pcfg.vision_config.projection_dim, pcfg.vision_config.projector_hidden_act = 2048, "gelu_fast"
     pcfg.vision_config._attn_implementation = "eager"
     tower, projector = SiglipVisionModel(pcfg.vision_config).eval(), PaliGemmaMultiModalProjector(pcfg).eval()
-    load_prefixed(tower, VISION_PREFIX)
-    load_prefixed(projector, PROJECTOR_PREFIX)
-    export(Siglip(tower, projector), (torch.rand(CAMERAS, 3, 224, 224) * 2 - 1,), ["images"], out / "siglip.onnx")
+    root = checkpoint_root()
+    load_prefixed(tower, root + VISION_PREFIX)
+    load_prefixed(projector, root + PROJECTOR_PREFIX)
+    name = f"siglip_{cameras}cam.onnx" if siglip_only else "siglip.onnx"
+    export(Siglip(tower, projector), (torch.rand(cameras, 3, 224, 224) * 2 - 1,), ["images"], out / name)
+    if siglip_only:
+        return
 
     # One PaliGemma layer over the prefix (bidirectional: every prefix token is real after Anvil's trim)
     cos, sin = rotary(vcfg, PREFIX)
@@ -141,4 +158,6 @@ def main(out: Path, full: bool) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), "--full" in sys.argv)
+    args = sys.argv[1:]
+    cams = int(args[args.index("--cameras") + 1]) if "--cameras" in args else CAMERAS
+    main(Path(args[0]), "--full" in args, "--siglip-only" in args, cams)

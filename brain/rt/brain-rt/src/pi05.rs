@@ -79,7 +79,10 @@ pub struct Pi05 {
     use_graph: std::cell::Cell<bool>,
     #[cfg(feature = "cuda-graphs")]
     graph: std::cell::RefCell<Option<DenoiseGraph>>,
-    siglip: Siglip,
+    /// Ours, or None when the TensorRT engines (`trt`) do SigLIP.
+    siglip: Option<Siglip>,
+    #[cfg(feature = "trt")]
+    trt_siglip: Option<crate::trt::TrtSiglip>,
     embed_tokens: crate::embedding::EmbeddingRows,
     layers: Vec<JointLayer>,
     expert_norm: AdaRmsNorm,
@@ -113,10 +116,17 @@ impl Pi05 {
             use_graph: std::cell::Cell::new(cfg!(feature = "cuda-graphs") && device.is_cuda() && std::env::var_os("BRAIN_NO_GRAPH").is_none()),
             #[cfg(feature = "cuda-graphs")]
             graph: std::cell::RefCell::new(None),
-            siglip: {
+            #[cfg(feature = "trt")]
+            trt_siglip: match std::env::var_os("BRAIN_TRT_SIGLIP").filter(|v| !v.is_empty()) {
+                Some(dir) => Some(crate::trt::TrtSiglip::load(std::path::Path::new(&dir))?),
+                None => None,
+            },
+            siglip: if cfg!(feature = "trt") && std::env::var_os("BRAIN_TRT_SIGLIP").is_some_and(|v| !v.is_empty()) {
+                None
+            } else {
                 let s = Siglip::new(pg.pp("model.vision_tower.vision_model"), pg.pp("model.multi_modal_projector.linear"), cfg.vision_dequant_once)?;
                 log("siglip");
-                s
+                Some(s)
             },
             // Tied embedding: stored once as lm_head (see test_reference_model_matches_inventory).
             embed_tokens: crate::embedding::EmbeddingRows::open(&weights.file, &format!("{ROOT}.paligemma.lm_head.weight"))?,
@@ -135,6 +145,18 @@ impl Pi05 {
         })
     }
 
+    /// SigLIP over the real cameras: our kernels, or the TensorRT engine (`trt`, `BRAIN_TRT_SIGLIP`).
+    fn embed_images(&self, images: &Tensor) -> Result<Tensor> {
+        #[cfg(feature = "trt")]
+        if let Some(t) = &self.trt_siglip {
+            return t.embed(images);
+        }
+        match &self.siglip {
+            Some(s) => s.embed(images),
+            None => candle_core::bail!("no SigLIP loaded"),
+        }
+    }
+
     /// Image tokens, then language tokens scaled by sqrt(width) (Gemma's scaled word embedding). Returns the prefix
     /// embeddings (1,P,W) and its pad mask (1,P) as 0/1.
     fn embed_prefix(&self, obs: &Observation) -> Result<(Tensor, Tensor)> {
@@ -145,7 +167,7 @@ impl Pi05 {
         let tokens = if real.is_empty() {
             None
         } else {
-            Some(self.siglip.embed(&Tensor::cat(&real, 0)?.to_device(dev)?.to_dtype(dt)?)?)
+            Some(self.embed_images(&Tensor::cat(&real, 0)?.to_device(dev)?.to_dtype(dt)?)?)
         };
         let mut embs = Vec::new();
         let mut pads = Vec::new();

@@ -12,5 +12,7 @@ pub mod embedding;
 pub mod device;
 pub mod fused;
 pub mod lt;
+#[cfg(feature = "trt")]
+pub mod trt;
 pub mod prompt;
 pub mod eval;
