@@ -401,12 +401,12 @@ impl CustomOp2 for W8TDequant {
 }
 
 /// Whether the fused W8 GEMM handles these weights (N % 128, K % 32, group % 32) and is not switched off
-/// (opt-in with BRAIN_W8_GEMM=1).
+/// (opt-in with BRAIN_W8_GEMM=1, or =2 for version 2).
 fn w8_gemm_fits(qt: &Tensor, st: &Tensor) -> Result<bool> {
     let (k, n) = qt.dims2()?;
     let group = k / st.dim(0)?;
     // Off by default: the first version is slower than dequantize + cuBLAS on the Orin (prefix 698 -> 886 ms).
-    let on = std::env::var("BRAIN_W8_GEMM").map(|v| v == "1").unwrap_or(false);
+    let on = std::env::var("BRAIN_W8_GEMM").is_ok_and(|v| ["1", "2", "3"].contains(&v.as_str()));
     Ok(on && cfg!(feature = "cuda") && n % 128 == 0 && k % 32 == 0 && group % 32 == 0)
 }
 
@@ -470,7 +470,13 @@ impl candle_core::CustomOp3 for W8Gemm {
         let s = s3.as_cuda_slice::<f32>()?.slice(l3.start_offset()..);
         // SAFETY: every element is written by the kernel.
         let out = unsafe { dev.alloc::<half::bf16>(m * n)? };
-        let func = dev.get_or_load_custom_func("w8_gemm_bf16", "brain_w8_gemm", W8_GEMM_PTX)?;
+        // BRAIN_W8_GEMM=2 / 3: versions 2 and 3 (weights to mma fragments in registers, 3-stage loads; w8_gemm.cu)
+        let name = match std::env::var("BRAIN_W8_GEMM").as_deref() {
+            Ok("2") => "w8_gemm2_bf16",
+            Ok("3") => "w8_gemm3_bf16",
+            _ => "w8_gemm_bf16",
+        };
+        let func = dev.get_or_load_custom_func(name, "brain_w8_gemm", W8_GEMM_PTX)?;
         let (mm, nn, kk, g) = (m as u32, n as u32, k as u32, group as u32);
         let mut b = func.builder();
         b.arg(&x).arg(&q).arg(&s).arg(&out).arg(&mm).arg(&nn).arg(&kk).arg(&g);

@@ -142,3 +142,190 @@ extern "C" __global__ void __launch_bounds__(256) w8_gemm_bf16(const __nv_bfloat
                 *reinterpret_cast<__nv_bfloat162*>(&out[(size_t)(row + 8) * N + col]) = __floats2bfloat162_rn(acc[i][j][2], acc[i][j][3]);
         }
 }
+
+// Version 2 (opt-in, BRAIN_W8_GEMM=2): what TensorRT-LLM's weight-only kernels do. The int8 tile is turned into the
+// mma B fragments directly in registers (no bf16 tile in shared memory, two fewer __syncthreads per k step), and the
+// loads run 3 stages ahead instead of 2. Same rounding of each weight as the dequantize kernel ((q - 128) * scale in
+// f32, round to nearest bf16), f32 accumulation; only the summation order differs from cuBLAS.
+// Requires N % 128 == 0, K % 32 == 0, group % 32 == 0 (one scale row per k step); any M. Launch as version 1.
+#define W2_STAGES 3
+#define QS_LD (BN + 16)  // int8 row stride: fragment byte loads from rows 2t apart fall in banks 8t (no conflicts)
+
+extern "C" __global__ void __launch_bounds__(256) w8_gemm2_bf16(const __nv_bfloat16* __restrict__ x,
+                                                                const uint8_t* __restrict__ qt,
+                                                                const float* __restrict__ st,
+                                                                __nv_bfloat16* __restrict__ out, unsigned int M,
+                                                                unsigned int N, unsigned int K, unsigned int group) {
+    __shared__ __align__(16) __nv_bfloat16 as[W2_STAGES][BM][A_LD];
+    __shared__ __align__(16) uint8_t qs[W2_STAGES][BK][QS_LD];
+
+    const unsigned int tid = threadIdx.x, warp = tid / 32, lane = tid % 32;
+    const unsigned int wm = warp / 4, wn = warp % 4;
+    const unsigned int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;
+    const unsigned int g = lane / 4, t = lane % 4;  // mma fragment coordinates
+
+    auto load_stage = [&](int stage, unsigned int k0) {
+#pragma unroll
+        for (int i = 0; i < 2; i++) {
+            const unsigned int c = tid + i * 256, r = c / 4, cc = c % 4;
+            const bool valid = m0 + r < M;
+            cp_async16(&as[stage][r][cc * 8], x + (size_t)(valid ? m0 + r : 0) * K + k0 + cc * 8, valid);
+        }
+        const unsigned int r = tid / 8, cc = tid % 8;
+        cp_async16(&qs[stage][r][cc * 16], qt + (size_t)(k0 + r) * N + n0 + cc * 16, true);
+        cp_async_commit();
+    };
+
+    float acc[4][4][4];
+#pragma unroll
+    for (int i = 0; i < 4; i++)
+#pragma unroll
+        for (int j = 0; j < 4; j++)
+#pragma unroll
+            for (int e = 0; e < 4; e++) acc[i][j][e] = 0.f;
+
+    const unsigned int steps = K / BK;
+#pragma unroll
+    for (int s = 0; s < W2_STAGES - 1; s++) {
+        if (s < (int)steps) load_stage(s, s * BK);
+        else cp_async_commit();
+    }
+    for (unsigned int s = 0; s < steps; s++) {
+        asm volatile("cp.async.wait_group %0;\n" ::"n"(W2_STAGES - 2));
+        __syncthreads();  // stage s has landed for every thread; stage (s - 1) % STAGES is free to overwrite
+        const unsigned int nxt = s + W2_STAGES - 1;
+        if (nxt < steps) load_stage(nxt % W2_STAGES, nxt * BK);
+        else cp_async_commit();
+        const int cur = s % W2_STAGES;
+        const float* sc = st + (size_t)((s * BK) / group) * N + n0 + wn * 32 + g;
+        float scl[4];
+#pragma unroll
+        for (int j = 0; j < 4; j++) scl[j] = __ldg(sc + j * 8);
+#pragma unroll
+        for (int kk = 0; kk < BK; kk += 16) {
+            unsigned a[4][4], b[4][2];
+#pragma unroll
+            for (int i = 0; i < 4; i++)
+                ldmatrix_x4(a[i], &as[cur][wm * 64 + i * 16 + (lane % 16)][kk + (lane / 16) * 8]);
+#pragma unroll
+            for (int j = 0; j < 4; j++) {
+                // B fragment (m16n8k16, col): b0 = W[k = 2t, 2t+1][n = g], b1 = W[k = 2t+8, 2t+9][n = g]
+                const uint8_t* q = &qs[cur][kk + 2 * t][wn * 32 + j * 8 + g];
+                const __nv_bfloat162 lo = __floats2bfloat162_rn(((float)q[0] - 128.f) * scl[j], ((float)q[QS_LD] - 128.f) * scl[j]);
+                const __nv_bfloat162 hi = __floats2bfloat162_rn(((float)q[8 * QS_LD] - 128.f) * scl[j], ((float)q[9 * QS_LD] - 128.f) * scl[j]);
+                b[j][0] = *reinterpret_cast<const unsigned*>(&lo);
+                b[j][1] = *reinterpret_cast<const unsigned*>(&hi);
+            }
+#pragma unroll
+            for (int i = 0; i < 4; i++)
+#pragma unroll
+                for (int j = 0; j < 4; j++) mma_bf16(acc[i][j], a[i], b[j]);
+        }
+    }
+
+    const unsigned int gr = lane / 4, gc = (lane % 4) * 2;
+#pragma unroll
+    for (int i = 0; i < 4; i++)
+#pragma unroll
+        for (int j = 0; j < 4; j++) {
+            const unsigned int row = m0 + wm * 64 + i * 16 + gr, col = n0 + wn * 32 + j * 8 + gc;
+            if (row < M)
+                *reinterpret_cast<__nv_bfloat162*>(&out[(size_t)row * N + col]) = __floats2bfloat162_rn(acc[i][j][0], acc[i][j][1]);
+            if (row + 8 < M)
+                *reinterpret_cast<__nv_bfloat162*>(&out[(size_t)(row + 8) * N + col]) = __floats2bfloat162_rn(acc[i][j][2], acc[i][j][3]);
+        }
+}
+
+// Version 3 (opt-in, BRAIN_W8_GEMM=3): version 2 with the 8 warps side by side along N (each warp 128 x 16) instead
+// of 2 x 4, so every weight is dequantized by exactly one thread per block (version 2 did each one twice, which made
+// it ALU-bound and slower than dequantize + cuBLAS). Below: version 2's description.
+// What TensorRT-LLM's weight-only kernels do. The int8 tile is turned into the
+// mma B fragments directly in registers (no bf16 tile in shared memory, two fewer __syncthreads per k step), and the
+// loads run 3 stages ahead instead of 2. Same rounding of each weight as the dequantize kernel ((q - 128) * scale in
+// f32, round to nearest bf16), f32 accumulation; only the summation order differs from cuBLAS.
+// Requires N % 128 == 0, K % 32 == 0, group % 32 == 0 (one scale row per k step); any M. Launch as version 1.
+
+extern "C" __global__ void __launch_bounds__(256) w8_gemm3_bf16(const __nv_bfloat16* __restrict__ x,
+                                                                const uint8_t* __restrict__ qt,
+                                                                const float* __restrict__ st,
+                                                                __nv_bfloat16* __restrict__ out, unsigned int M,
+                                                                unsigned int N, unsigned int K, unsigned int group) {
+    __shared__ __align__(16) __nv_bfloat16 as[W2_STAGES][BM][A_LD];
+    __shared__ __align__(16) uint8_t qs[W2_STAGES][BK][QS_LD];
+
+    const unsigned int tid = threadIdx.x, warp = tid / 32, lane = tid % 32;
+    const unsigned int wn = warp;  // warp tile: all 128 rows, columns wn * 16 .. + 16
+    const unsigned int m0 = blockIdx.y * BM, n0 = blockIdx.x * BN;
+    const unsigned int g = lane / 4, t = lane % 4;  // mma fragment coordinates
+
+    auto load_stage = [&](int stage, unsigned int k0) {
+#pragma unroll
+        for (int i = 0; i < 2; i++) {
+            const unsigned int c = tid + i * 256, r = c / 4, cc = c % 4;
+            const bool valid = m0 + r < M;
+            cp_async16(&as[stage][r][cc * 8], x + (size_t)(valid ? m0 + r : 0) * K + k0 + cc * 8, valid);
+        }
+        const unsigned int r = tid / 8, cc = tid % 8;
+        cp_async16(&qs[stage][r][cc * 16], qt + (size_t)(k0 + r) * N + n0 + cc * 16, true);
+        cp_async_commit();
+    };
+
+    float acc[8][2][4];
+#pragma unroll
+    for (int i = 0; i < 8; i++)
+#pragma unroll
+        for (int j = 0; j < 2; j++)
+#pragma unroll
+            for (int e = 0; e < 4; e++) acc[i][j][e] = 0.f;
+
+    const unsigned int steps = K / BK;
+#pragma unroll
+    for (int s = 0; s < W2_STAGES - 1; s++) {
+        if (s < (int)steps) load_stage(s, s * BK);
+        else cp_async_commit();
+    }
+    for (unsigned int s = 0; s < steps; s++) {
+        asm volatile("cp.async.wait_group %0;\n" ::"n"(W2_STAGES - 2));
+        __syncthreads();  // stage s has landed for every thread; stage (s - 1) % STAGES is free to overwrite
+        const unsigned int nxt = s + W2_STAGES - 1;
+        if (nxt < steps) load_stage(nxt % W2_STAGES, nxt * BK);
+        else cp_async_commit();
+        const int cur = s % W2_STAGES;
+        const float* sc = st + (size_t)((s * BK) / group) * N + n0 + wn * 16 + g;
+        float scl[2];
+#pragma unroll
+        for (int j = 0; j < 2; j++) scl[j] = __ldg(sc + j * 8);
+#pragma unroll
+        for (int kk = 0; kk < BK; kk += 16) {
+            unsigned a[8][4], b[2][2];
+#pragma unroll
+            for (int i = 0; i < 8; i++)
+                ldmatrix_x4(a[i], &as[cur][i * 16 + (lane % 16)][kk + (lane / 16) * 8]);
+#pragma unroll
+            for (int j = 0; j < 2; j++) {
+                // B fragment (m16n8k16, col): b0 = W[k = 2t, 2t+1][n = g], b1 = W[k = 2t+8, 2t+9][n = g]
+                const uint8_t* q = &qs[cur][kk + 2 * t][wn * 16 + j * 8 + g];
+                const __nv_bfloat162 lo = __floats2bfloat162_rn(((float)q[0] - 128.f) * scl[j], ((float)q[QS_LD] - 128.f) * scl[j]);
+                const __nv_bfloat162 hi = __floats2bfloat162_rn(((float)q[8 * QS_LD] - 128.f) * scl[j], ((float)q[9 * QS_LD] - 128.f) * scl[j]);
+                b[j][0] = *reinterpret_cast<const unsigned*>(&lo);
+                b[j][1] = *reinterpret_cast<const unsigned*>(&hi);
+            }
+#pragma unroll
+            for (int i = 0; i < 8; i++)
+#pragma unroll
+                for (int j = 0; j < 2; j++) mma_bf16(acc[i][j], a[i], b[j]);
+        }
+    }
+
+    const unsigned int gr = lane / 4, gc = (lane % 4) * 2;
+#pragma unroll
+    for (int i = 0; i < 8; i++)
+#pragma unroll
+        for (int j = 0; j < 2; j++) {
+            const unsigned int row = m0 + i * 16 + gr, col = n0 + wn * 16 + j * 8 + gc;
+            if (row < M)
+                *reinterpret_cast<__nv_bfloat162*>(&out[(size_t)row * N + col]) = __floats2bfloat162_rn(acc[i][j][0], acc[i][j][1]);
+            if (row + 8 < M)
+                *reinterpret_cast<__nv_bfloat162*>(&out[(size_t)(row + 8) * N + col]) = __floats2bfloat162_rn(acc[i][j][2], acc[i][j][3]);
+        }
+}

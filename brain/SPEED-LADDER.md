@@ -62,7 +62,11 @@ does not. Not yet measured: TensorRT with 8-bit weights, and NVIDIA's own pi0.5 
 fixed the ones that could stay bit-identical. Tried and kept opt-in because they are not lossless: bias/GELU/residual
 inside the matmul (cuBLASLt epilogue, `BRAIN_LT=1`, -16 ms, error 0.0050 / 0.049) and a faster LayerNorm
 (`BRAIN_FAST_LAYERNORM=1`, about -13 ms, error 0.0052 / 0.057, past stock bf16's 0.052); both together 0.797 s at
-0.0059 / 0.060. Tried, no effect: fat LTO + one codegen unit + `-C target-cpu=native` (826.5 vs 826.6 ms, actions identical; the
+0.0059 / 0.060. Tried, slower (kept opt-in for later): fused 8-bit matmul that turns int8 weights into mma fragments in registers
+(TensorRT-LLM's weight-only idea; `BRAIN_W8_GEMM=2` 0.928 s, `=3` with no duplicated dequantize 0.870 s, vs 0.826 s);
+correct (tests pass) but limited by shared-memory reads of the input tile and the per-element conversion. Matching
+cuBLAS needs TensorRT-LLM's interleaved weight layout and fast int8->bf16 conversion: a real kernel project.
+Tried, no effect: fat LTO + one codegen unit + `-C target-cpu=native` (826.5 vs 826.6 ms, actions identical; the
 GPU is the bottleneck, not the CPU code). Tried and dropped: dequantizing the next layer on a second stream (+11 ms, +376 MB: the matmuls
 already use the memory bandwidth).
 
