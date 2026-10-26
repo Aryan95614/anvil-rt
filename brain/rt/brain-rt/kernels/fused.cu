@@ -157,3 +157,106 @@ extern "C" __global__ void geglu8_bf16(const uint4* __restrict__ g, const uint4*
         out[i] = ov;
     }
 }
+
+// SigLIP self-attention (no mask), fused, on the tensor cores: q, k, v are the projections' own (B, T, H*72) layout and
+// out is written in the same layout, so the head split/merge copies, the scale pass and the separate softmax are gone.
+// Block = 4 warps = 64 queries of one (image, head); each warp owns 16 query rows. D = 72 is zero-padded to 80 (five
+// 16-wide WMMA k-steps). Keys stream through shared memory 32 at a time, twice: pass 1 finds each row's max and
+// softmax denominator, pass 2 accumulates P V with P = exp(s - max) in bf16 (as flash attention does), the output
+// stays in WMMA accumulators, and is divided by the denominator once at the end. Scores and sums in f32.
+// Requires T % 64 == 0 (SigLIP: 256). Launch: grid (T / 64, H, B), block 128.
+#include <mma.h>
+using namespace nvcuda;
+#define SA_D 72
+#define SA_DP 80
+#define SA_KC 32
+extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__ k,
+                                            const __nv_bfloat16* __restrict__ v, __nv_bfloat16* __restrict__ out,
+                                            unsigned int T, unsigned int H, float scale) {
+    // Q (64 x 80), K and V chunks (32 x 80) bf16 = 20 KB, reused for the f32 output (4 x 16 x 80) at the end.
+    __shared__ __align__(32) unsigned char sbuf[64 * SA_DP * 2 + 2 * SA_KC * SA_DP * 2];
+    __nv_bfloat16 (*qs)[SA_DP] = reinterpret_cast<__nv_bfloat16 (*)[SA_DP]>(sbuf);
+    __nv_bfloat16 (*ks)[SA_DP] = reinterpret_cast<__nv_bfloat16 (*)[SA_DP]>(sbuf + 64 * SA_DP * 2);
+    __nv_bfloat16 (*vs)[SA_DP] = reinterpret_cast<__nv_bfloat16 (*)[SA_DP]>(sbuf + 64 * SA_DP * 2 + SA_KC * SA_DP * 2);
+    float (*os)[16][SA_DP] = reinterpret_cast<float (*)[16][SA_DP]>(sbuf);
+    __shared__ __align__(32) float ss[4][16][SA_KC];          // per-warp scores
+    __shared__ __align__(32) __nv_bfloat16 ps[4][16][SA_KC];  // per-warp probabilities
+    const unsigned int warp = threadIdx.x / 32, lane = threadIdx.x % 32;
+    const unsigned int b = blockIdx.z, h = blockIdx.y, t0 = blockIdx.x * 64;
+    const size_t row = (size_t)H * SA_D;
+    const size_t base = (size_t)b * T * row + (size_t)h * SA_D;
+    const __nv_bfloat16 zero = __float2bfloat16(0.f);
+    for (unsigned int e = threadIdx.x; e < 64 * SA_DP; e += blockDim.x) {
+        const unsigned int r = e / SA_DP, d = e % SA_DP;
+        qs[r][d] = d < SA_D ? q[base + (t0 + r) * row + d] : zero;
+    }
+    __syncthreads();
+    wmma::fragment<wmma::matrix_a, 16, 16, 16, __nv_bfloat16, wmma::row_major> qf[SA_DP / 16];
+#pragma unroll
+    for (int kk = 0; kk < SA_DP / 16; kk++) wmma::load_matrix_sync(qf[kk], &qs[warp * 16][kk * 16], SA_DP);
+
+    // Lane l looks after row l / 2 of the warp's 16, columns (l % 2) * 16 .. + 16 of each 32-key chunk.
+    const unsigned int r = lane / 2, c0 = (lane % 2) * 16;
+    float m = -INFINITY, l = 0.f;
+    wmma::fragment<wmma::accumulator, 16, 16, 16, float> of[SA_DP / 16];
+#pragma unroll
+    for (int n = 0; n < SA_DP / 16; n++) wmma::fill_fragment(of[n], 0.f);
+
+    for (int pass = 0; pass < 2; pass++) {
+        for (unsigned int j0 = 0; j0 < T; j0 += SA_KC) {
+            for (unsigned int e = threadIdx.x; e < SA_KC * SA_DP; e += blockDim.x) {
+                const unsigned int j = e / SA_DP, d = e % SA_DP;
+                ks[j][d] = d < SA_D ? k[base + (j0 + j) * row + d] : zero;
+                if (pass == 1) vs[j][d] = d < SA_D ? v[base + (j0 + j) * row + d] : zero;
+            }
+            __syncthreads();
+            // S (16 x 32) = Q_warp K_chunk^T
+#pragma unroll
+            for (int n = 0; n < SA_KC / 16; n++) {
+                wmma::fragment<wmma::accumulator, 16, 16, 16, float> sf;
+                wmma::fill_fragment(sf, 0.f);
+#pragma unroll
+                for (int kk = 0; kk < SA_DP / 16; kk++) {
+                    wmma::fragment<wmma::matrix_b, 16, 16, 16, __nv_bfloat16, wmma::col_major> kf;
+                    wmma::load_matrix_sync(kf, &ks[n * 16][kk * 16], SA_DP);
+                    wmma::mma_sync(sf, qf[kk], kf, sf);
+                }
+                wmma::store_matrix_sync(&ss[warp][0][n * 16], sf, SA_KC, wmma::mem_row_major);
+            }
+            __syncwarp();
+            if (pass == 0) {
+                float cm = -INFINITY;
+                for (int c = 0; c < 16; c++) cm = fmaxf(cm, ss[warp][r][c0 + c] * scale);
+                cm = fmaxf(cm, __shfl_xor_sync(0xffffffff, cm, 1));
+                const float mn = fmaxf(m, cm);
+                float cs = 0.f;
+                for (int c = 0; c < 16; c++) cs += __expf(ss[warp][r][c0 + c] * scale - mn);
+                cs += __shfl_xor_sync(0xffffffff, cs, 1);
+                l = l * __expf(m - mn) + cs;
+                m = mn;
+            } else {
+                for (int c = 0; c < 16; c++) ps[warp][r][c0 + c] = __float2bfloat16(__expf(ss[warp][r][c0 + c] * scale - m));
+                __syncwarp();
+                // O (16 x 80) += P (16 x 32) V_chunk (32 x 80)
+#pragma unroll
+                for (int kk = 0; kk < SA_KC / 16; kk++) {
+                    wmma::fragment<wmma::matrix_a, 16, 16, 16, __nv_bfloat16, wmma::row_major> pf;
+                    wmma::load_matrix_sync(pf, &ps[warp][0][kk * 16], SA_KC);
+#pragma unroll
+                    for (int n = 0; n < SA_DP / 16; n++) {
+                        wmma::fragment<wmma::matrix_b, 16, 16, 16, __nv_bfloat16, wmma::row_major> vf;
+                        wmma::load_matrix_sync(vf, &vs[kk * 16][n * 16], SA_DP);
+                        wmma::mma_sync(of[n], pf, vf, of[n]);
+                    }
+                }
+            }
+            __syncthreads();
+        }
+    }
+#pragma unroll
+    for (int n = 0; n < SA_DP / 16; n++) wmma::store_matrix_sync(&os[warp][0][n * 16], of[n], SA_DP, wmma::mem_row_major);
+    __syncwarp();
+    const float inv = 1.f / l;
+    for (int c = c0 / 16 * 40; c < c0 / 16 * 40 + 40; c++)
+        if (c < SA_D) out[base + (t0 + warp * 16 + r) * row + c] = __float2bfloat16_rn(os[warp][r][c] * inv);
+}

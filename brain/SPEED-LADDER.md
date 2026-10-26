@@ -18,13 +18,16 @@ pi0.5 in full precision (f32); actions reach about 0.9.
 | 8 | Action expert kept unquantized (no extra memory) | 1.52 s | 0.0016 / 0.045 | improves accuracy |
 | 9 | CUDA Graph replay of the denoising step | 1.48 s | bit-identical to step 8 | yes |
 | 10 | 8-bit weights stored pre-transposed: dequantize is a streaming pass, no transpose | 1.29 s | bit-identical to step 9 | yes |
-| 11 | Masked cameras and prompt padding dropped from the prefix (968 -> 800 tokens here) | **1.21 s** | f32: exact (4e-6); bf16: 0.0051 / 0.074 on LIBERO frames (step 9: 0.0044 / 0.045) | yes (bf16 rounding only) |
+| 11 | Masked cameras and prompt padding dropped from the prefix (968 -> 800 tokens here) | 1.21 s | f32: exact (4e-6); bf16: 0.0051 / 0.074 on LIBERO frames (step 9: 0.0044 / 0.045) | yes (bf16 rounding only) |
+| 12 | Fused bias / bias+gelu / bias+residual epilogues (candle's generic add ran at ~10 GB/s) | 1.10 s | bit-identical to step 11 | yes |
+| 13 | 16-byte vectorized gelu x up and 8-bit dequantize | 1.077 s | bit-identical | yes |
+| 14 | SigLIP attention as one tensor-core kernel (flash-style; no head split/merge copies) | **1.052 s** | 0.0046 / 0.045 on LIBERO frames (stock bf16: 0.0042 / 0.052) | yes (more accurate than step 11) |
 
 With two cameras (LIBERO, prefix 968 -> ~560 tokens) step 11 is 1.17 -> 0.93 s per chunk.
 
 **Against stock PyTorch, measured (Oct 25):** same board, same input, same session: stock LeRobot pi0.5 takes
 **66-103 s per chunk** (median 81 s; it only fits by swapping layers in from the SSD, and bigger GPU budgets
-either thrash or crash), Anvil-1 takes **1.21 s**: **55x faster than stock's best run, 67x its median**, at error
+either thrash or crash), Anvil-1 took **1.21 s** (now 1.05 s, step 14): **55x faster than stock's best run, 67x its median** (63x / 77x at 1.05 s), at error
 0.0017 / 0.045 vs stock's own bf16 0.0011 / 0.011 against full precision. `results/stock_pytorch_jetson_2026-10-25/`.
 
 **Task success (LIBERO simulator, Oct 25):** LIBERO-fine-tuned pi0.5 (`lerobot/pi05_libero_finetuned`), stock LeRobot vs

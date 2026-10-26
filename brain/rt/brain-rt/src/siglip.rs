@@ -49,12 +49,18 @@ impl EncoderLayer {
         let (b, t, _) = x.dims3()?;
         let hd = HIDDEN / HEADS;
         let h = self.layer_norm1.forward(x)?;
-        let split = |y: Tensor| y.reshape((b, t, HEADS, hd))?.transpose(1, 2)?.contiguous();
-        let q = split(self.q_proj.forward(&h)?)?;
-        let k = split(self.k_proj.forward(&h)?)?;
-        let v = split(self.v_proj.forward(&h)?)?;
-        let probs = candle_nn::ops::softmax_last_dim(&(q.matmul(&k.t()?)? * (hd as f64).powf(-0.5))?)?;
-        let att = probs.matmul(&v)?.transpose(1, 2)?.reshape((b, t, HIDDEN))?;
+        let att = if h.dtype() == candle_core::DType::BF16 && std::env::var_os("BRAIN_UNFUSED_SIGLIP_ATTN").is_none() {
+            // Fused kernel on the projections' own layout: no head split/merge copies (`fused::siglip_attention_bf16`).
+            let (q, k, v) = (self.q_proj.forward(&h)?, self.k_proj.forward(&h)?, self.v_proj.forward(&h)?);
+            crate::fused::siglip_attention_bf16(&q, &k, &v, HEADS, (hd as f32).powf(-0.5))?
+        } else {
+            let split = |y: Tensor| y.reshape((b, t, HEADS, hd))?.transpose(1, 2)?.contiguous();
+            let q = split(self.q_proj.forward(&h)?)?;
+            let k = split(self.k_proj.forward(&h)?)?;
+            let v = split(self.v_proj.forward(&h)?)?;
+            let probs = candle_nn::ops::softmax_last_dim(&(q.matmul(&k.t()?)? * (hd as f64).powf(-0.5))?)?;
+            probs.matmul(&v)?.transpose(1, 2)?.reshape((b, t, HIDDEN))?
+        };
         let x = self.out_proj.forward_epilogue(&att, Epilogue::Residual(x))?;
         let h = self.layer_norm2.forward(&x)?;
         self.fc2.forward_epilogue(&self.fc1.forward_epilogue(&h, Epilogue::Gelu)?, Epilogue::Residual(&x))

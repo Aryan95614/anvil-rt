@@ -162,3 +162,34 @@ fn bias_epilogue_kernels_are_bit_identical_to_candle_cuda() {
     let cpu = |t: &candle_core::Tensor| t.to_device(&candle_core::Device::Cpu).unwrap();
     assert_eq!(to_vec(&gelu), to_vec(&brain_rt::fused::bias_act_bf16(&cpu(&y), &cpu(&b), true).unwrap()), "CPU twin");
 }
+
+#[test]
+fn siglip_attention_cpu_twin_matches_reference() {
+    let dev = candle_core::Device::Cpu;
+    let (b, t, h) = (2, 20, 3);
+    let mk = || rand_bf16((b * t, h * 72), &dev).reshape((b, t, h * 72)).unwrap();
+    let (q, k, v) = (mk(), mk(), mk());
+
+    let out = brain_rt::fused::siglip_attention_bf16(&q, &k, &v, h, 72f32.powf(-0.5)).unwrap();
+
+    let f = |x: &candle_core::Tensor| x.to_dtype(candle_core::DType::F32).unwrap().reshape((b, t, h, 72)).unwrap().transpose(1, 2).unwrap().contiguous().unwrap();
+    let probs = candle_nn::ops::softmax_last_dim(&(f(&q).matmul(&f(&k).t().unwrap()).unwrap() * 72f64.powf(-0.5)).unwrap()).unwrap();
+    let want = probs.matmul(&f(&v)).unwrap().transpose(1, 2).unwrap().reshape((b, t, h * 72)).unwrap();
+    assert!(max_rel_diff(&out, &want) < 1e-2, "{}", max_rel_diff(&out, &want));
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+fn siglip_attention_kernel_matches_cpu_twin() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    let (b, t, h) = (3, 256, 16);
+    let mk = || rand_bf16((b * t, h * 72), &candle_core::Device::Cpu).reshape((b, t, h * 72)).unwrap();
+    let (q, k, v) = (mk(), mk(), mk());
+    let g = |x: &candle_core::Tensor| x.to_device(&dev).unwrap();
+
+    let gpu = brain_rt::fused::siglip_attention_bf16(&g(&q), &g(&k), &g(&v), h, 72f32.powf(-0.5)).unwrap();
+    let cpu = brain_rt::fused::siglip_attention_bf16(&q, &k, &v, h, 72f32.powf(-0.5)).unwrap();
+
+    // Same f32 math, different summation order: at most a bf16 rounding step apart.
+    assert!(max_rel_diff(&gpu, &cpu) < 1e-2, "{}", max_rel_diff(&gpu, &cpu));
+}

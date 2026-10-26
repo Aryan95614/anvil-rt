@@ -413,3 +413,88 @@ impl CustomOp3 for BiasResidual {
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
     }
 }
+
+/// SigLIP attention, fused (`siglip_attn_bf16`): q, k, v (B, T, H*72) bf16 contiguous, the projections' own layout;
+/// returns softmax(q k^T * scale) v in the same layout. Tensor cores with f32 accumulation; the probabilities are
+/// rounded to bf16 before multiplying V (as in flash attention, and as the unfused bf16 path also does).
+pub fn siglip_attention_bf16(q: &Tensor, k: &Tensor, v: &Tensor, heads: usize, scale: f32) -> Result<Tensor> {
+    q.apply_op3_no_bwd(k, v, &SiglipAttn { heads, scale })
+}
+
+struct SiglipAttn {
+    heads: usize,
+    scale: f32,
+}
+
+const SA_D: usize = 72;
+
+impl SiglipAttn {
+    fn dims(&self, l: [&Layout; 3]) -> Result<(usize, usize)> {
+        let (b, t, w) = l[0].shape().dims3()?;
+        if w != self.heads * SA_D || l.iter().any(|x| x.dims() != l[0].dims() || !x.is_contiguous()) {
+            candle_core::bail!("siglip attention: q {:?} k {:?} v {:?}, {} heads of {SA_D}", l[0].dims(), l[1].dims(), l[2].dims(), self.heads);
+        }
+        Ok((b, t))
+    }
+}
+
+impl CustomOp3 for SiglipAttn {
+    fn name(&self) -> &'static str {
+        "brain-siglip-attention-bf16"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout, s3: &CpuStorage, l3: &Layout) -> Result<(CpuStorage, Shape)> {
+        let (b, t) = self.dims([l1, l2, l3])?;
+        let (q, k, v) = (bf16s(s1, l1, "q")?, bf16s(s2, l2, "k")?, bf16s(s3, l3, "v")?);
+        let row = self.heads * SA_D;
+        let mut out = vec![bf16::ZERO; q.len()];
+        for bi in 0..b {
+            for h in 0..self.heads {
+                let at = |x: &[bf16], i: usize, d: usize| x[bi * t * row + i * row + h * SA_D + d].to_f32();
+                for i in 0..t {
+                    let s: Vec<f32> = (0..t).map(|j| (0..SA_D).map(|d| at(q, i, d) * self.scale * at(k, j, d)).sum()).collect();
+                    let m = s.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                    let p: Vec<f32> = s.iter().map(|x| (x - m).exp()).collect();
+                    let l: f32 = p.iter().sum();
+                    for d in 0..SA_D {
+                        let o: f32 = (0..t).map(|j| p[j] * at(v, j, d)).sum();
+                        out[bi * t * row + i * row + h * SA_D + d] = bf16::from_f32(o / l);
+                    }
+                }
+            }
+        }
+        Ok((CpuStorage::BF16(out), l1.shape().clone()))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+        s3: &candle_core::CudaStorage,
+        l3: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let (b, t) = self.dims([l1, l2, l3])?;
+        let dev = &s1.device;
+        let q = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
+        let k = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
+        let v = s3.as_cuda_slice::<bf16>()?.slice(l3.start_offset()..);
+        // SAFETY: every element is written by the kernel.
+        let out = unsafe { dev.alloc::<bf16>(l1.shape().elem_count())? };
+        let func = dev.get_or_load_custom_func("siglip_attn_bf16", "brain_fused", PTX)?;
+        let (tt, hh, sc) = (t as u32, self.heads as u32, self.scale);
+        let mut bld = func.builder();
+        bld.arg(&q).arg(&k).arg(&v).arg(&out).arg(&tt).arg(&hh).arg(&sc);
+        if t % 64 != 0 {
+            candle_core::bail!("siglip attention: {t} tokens, the kernel needs a multiple of 64");
+        }
+        let cfg = LaunchConfig { grid_dim: (tt / 64, hh, b as u32), block_dim: (128, 1, 1), shared_mem_bytes: 0 };
+        // SAFETY: argument types and order match the kernel signature.
+        unsafe { bld.launch(cfg) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
+    }
+}
