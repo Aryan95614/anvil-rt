@@ -67,6 +67,12 @@ class BrainRt:
         if (line := self.proc.stdout.readline().strip()) != "ok":
             raise RuntimeError(f"brain-rt: {line}")
         out = load_file(path + ".out.safetensors")
+        if keep := os.environ.get("BRAIN_KEEP_OBS"):  # keep every chunk's observation (token-reuse study, GOAL-0.1S.md)
+            import shutil
+
+            self.kept = getattr(self, "kept", 0) + 1
+            os.makedirs(keep, exist_ok=True)
+            shutil.copy(path, os.path.join(keep, f"obs_{self.kept:04d}.safetensors"))
         if "k_00" in out:  # BRAIN_DUMP_MEMORY: keep a compact summary of Anvil's prefix memory (issue #33)
             self.last_memory = pool_memory(out)
         return out["actions"]
