@@ -214,7 +214,18 @@ impl Pi05 {
 
         let mut cache = Vec::with_capacity(self.layers.len());
         let mut memory = keep_memory.then(|| PrefixMemory { layers: Vec::new(), pad: prefix_pad.clone() });
-        for layer in &self.layers {
+        let last = self.layers.len() - 1;
+        for (i, layer) in self.layers.iter().enumerate() {
+            if i == last && std::env::var_os("BRAIN_FULL_LAST_LAYER").is_none() {
+                // The action expert reads only this layer's keys and values; its attention output and MLP feed
+                // nothing (pi0.5 never uses the VLM's final hidden state), so they are not computed. Exact.
+                let (k, v) = layer.vlm.project_kv(&x)?;
+                if let Some(m) = memory.as_mut() {
+                    m.layers.push((k.clone(), v.clone()));
+                }
+                cache.push((Rope::apply(&k, &cos, &sin)?, v));
+                break;
+            }
             let p = layer.vlm.project(&x, None)?;
             if let Some(m) = memory.as_mut() {
                 m.layers.push((p.k.clone(), p.v.clone()));

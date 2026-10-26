@@ -262,6 +262,14 @@ impl GemmaDecoderLayer {
         })
     }
 
+    /// Keys and values only (before RoPE): what later layers' readers need from a layer whose own output is unused.
+    pub fn project_kv(&self, x: &Tensor) -> Result<(Tensor, Tensor)> {
+        let (b, t, _) = x.dims3()?;
+        let (h, _) = self.input_layernorm.forward(x, None)?;
+        let split = |y: Tensor, n: usize| y.reshape((b, t, n, self.head_dim))?.transpose(1, 2);
+        Ok((split(self.k_proj.forward(&h)?, self.kv_heads)?, split(self.v_proj.forward(&h)?, self.kv_heads)?))
+    }
+
     /// Output projection, gated residual, post-attention norm, MLP, gated residual.
     pub fn finish(&self, x: &Tensor, att: &Tensor, gate: Option<&Tensor>, cond: Option<&Tensor>) -> Result<Tensor> {
         let x = gated_residual(x, &self.o_proj.forward(att)?, gate)?;
