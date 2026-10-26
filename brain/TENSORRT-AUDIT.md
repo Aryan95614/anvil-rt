@@ -1,0 +1,41 @@
+# Did we do TensorRT properly? (audit, 2026-10-25 night)
+
+Aryan asked for an honest check of every TensorRT claim. Status per item: **OK** (done right), **GAP** (not done or
+not proven; claim must be weakened until tested), **FIXED** (was wrong, corrected).
+
+## The per-part baseline (`results/trt_jetson_2026-10-25/`)
+
+| # | Item | Status | Notes |
+|---|---|---|---|
+| 1 | Same board, same shapes (3 cameras, 832-token prefix, 50 actions), stock LeRobot math and real pi05_base weights | OK | `brain_ref.export_trt` uses LeRobot's own layers |
+| 2 | TensorRT at its best runtime settings: fp16, CUDA Graphs, no host copies, 2 s warm-up, 200 iterations | OK | trtexec `--useCudaGraph --noDataTransfers` |
+| 3 | TensorRT outputs checked against PyTorch fp32 | OK | rel. L2 0.002-0.007 (fp16) |
+| 4 | Builder effort | GAP | default `builderOptimizationLevel` (3); level 5 never tried, so TensorRT may be faster still |
+| 5 | "TensorRT cannot build the whole 18-layer VLM on the board" | GAP | build was killed out of memory with the **default** workspace; capping the workspace (`--memPoolSize=workspace:1024`) later fixed the same out-of-memory error for SigLIP. Not tried for the stack. Claim not proven |
+| 6 | "fp16 pi0.5 (~6.6 GB) would not fit beside the OS" | GAP | the 6.6 GB includes the 1.05 GB token embedding, which no engine needs (Anvil reads its rows from the file). Without it: VLM 3.96 + SigLIP 0.82 + expert ~0.6 = ~5.4 GB, and the board has ~6 GB free. A full-fp16 TensorRT pipeline may fit on its own (not beside Gemma 4). Must be measured |
+| 7 | bf16 TensorRT SigLIP | GAP | build ran out of memory with default workspace; not retried with a cap |
+| 8 | Timing method | OK, stated | TensorRT: trtexec GPU compute time with graphs; Anvil parts: host-timed with a sync per iteration. In-process, our bench timed the TensorRT SigLIP engine at 76.8 ms vs trtexec's 75.8, so the methods agree within ~1 ms |
+| 9 | Memory budget is not equal | OK, stated | TensorRT ran fp16 weights (2 bytes), Anvil 8-bit (1 byte). The fair like-for-like is TensorRT with 8-bit weights: **not measured** |
+| 10 | Expert step attention length | minor | TensorRT 832+50 keys, Anvil 832+64 (padded buffer); slightly favours TensorRT |
+| 11 | Run once, frozen | OK | logs, versions, scripts in the results folder; first failed pass (no `/usr/bin/time`) kept |
+
+## The hybrid (TensorRT SigLIP inside Anvil, `src/trt.rs`)
+
+| # | Item | Status | Notes |
+|---|---|---|---|
+| 12 | Same CUDA context and stream as candle | OK | cudarc retains the primary context; engine enqueued on candle's stream, so the single-stream memory reuse stays safe |
+| 13 | One engine per checkpoint | OK | LIBERO fine-tune changed all SigLIP weights; base and LIBERO engines built separately |
+| 14 | Engine output vs ours | OK | rel. L2 0.010 vs Anvil's 8-bit SigLIP (TensorRT vs fp32 was 0.002, so most of that is our 8-bit weights) |
+| 15 | Accuracy vs stock | OK, mixed | 0.0053 / 0.045 vs ours 0.0046 / 0.047, stock bar 0.0042 / 0.052 |
+| 16 | Memory | FIXED | first measurement (+1.26 GB) loaded both camera-count engines (two copies of the weights). Now one engine, plan memory-mapped: +65 MB steady, +457 MB peak; beside Gemma 4 peak 6.79 / 7.61 GB |
+| 17 | Loading | FIXED | loading on the first chunk ran out of GPU memory under LIBERO (one 828 MB block not free); now loaded with the model |
+| 18 | LIBERO task success | running | 100 episodes, same seeds as stock; result decides default-on |
+
+## To run tonight (after LIBERO frees the board)
+
+- 5 and 6: build the 18-layer VLM with a capped workspace; if it still fails, build per-layer engines and measure
+  whether a full fp16 TensorRT pipeline (SigLIP + 18 layers + expert) fits and how fast a chunk is.
+- 4: rebuild the per-part engines at `builderOptimizationLevel=5`, re-time.
+- 9: if time allows, an 8-bit-weight TensorRT engine.
+
+Every result goes into `results/` and replaces the GAP lines above, whichever way it falls.
