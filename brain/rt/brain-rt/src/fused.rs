@@ -521,3 +521,120 @@ impl CustomOp3 for SiglipAttn {
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
     }
 }
+
+/// Adaptive RMSNorm (action expert), one pass: x (B, T, W) bf16, m = dense(cond) (B, 3W) bf16 = [scale, shift,
+/// gate] -> x / sqrt(mean(x^2) + eps) * (1 + scale) + shift, f32 math, one rounding.
+pub fn ada_rms_norm_bf16(x: &Tensor, m: &Tensor, eps: f32) -> Result<Tensor> {
+    x.apply_op2_no_bwd(m, &AdaRms { eps })
+}
+
+/// x + y * gate with gate (B, 1, W) broadcast over rows; bit-identical to candle's bf16 ops.
+pub fn gated_residual_bf16(x: &Tensor, y: &Tensor, gate: &Tensor) -> Result<Tensor> {
+    x.apply_op3_no_bwd(y, gate, &GatedResidual)
+}
+
+struct AdaRms {
+    eps: f32,
+}
+
+impl CustomOp2 for AdaRms {
+    fn name(&self) -> &'static str {
+        "brain-ada-rms-norm-bf16"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout) -> Result<(CpuStorage, Shape)> {
+        let (b, t, w) = l1.shape().dims3()?;
+        let (x, m) = (bf16s(s1, l1, "ada x")?, bf16s(s2, l2, "ada m")?);
+        if l2.shape().elem_count() != b * 3 * w {
+            candle_core::bail!("ada rms: x {:?} vs m {:?}", l1.dims(), l2.dims());
+        }
+        let mut out = Vec::with_capacity(x.len());
+        for (r, row) in x.chunks(w).enumerate() {
+            let mb = &m[(r / t) * 3 * w..];
+            let ss: f32 = row.iter().map(|v| v.to_f32() * v.to_f32()).sum();
+            let rms = (ss / w as f32 + self.eps).sqrt();
+            out.extend((0..w).map(|c| bf16::from_f32(row[c].to_f32() / rms * (mb[c].to_f32() + 1.0) + mb[w + c].to_f32())));
+        }
+        Ok((CpuStorage::BF16(out), l1.shape().clone()))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let (b, t, w) = l1.shape().dims3()?;
+        if !l1.is_contiguous() || !l2.is_contiguous() || l2.shape().elem_count() != b * 3 * w {
+            candle_core::bail!("ada rms: x {:?} vs m {:?} (contiguous bf16)", l1.dims(), l2.dims());
+        }
+        let dev = &s1.device;
+        let x = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
+        let m = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
+        // SAFETY: every element is written by the kernel.
+        let out = unsafe { dev.alloc::<bf16>(b * t * w)? };
+        let func = dev.get_or_load_custom_func("ada_rms_norm_bf16", "brain_fused", PTX)?;
+        let (ww, tt, eps) = (w as u32, t as u32, self.eps);
+        let mut bl = func.builder();
+        bl.arg(&x).arg(&m).arg(&out).arg(&ww).arg(&tt).arg(&eps);
+        let cfg = LaunchConfig { grid_dim: ((b * t) as u32, 1, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
+        // SAFETY: argument types and order match the kernel signature.
+        unsafe { bl.launch(cfg) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
+    }
+}
+
+struct GatedResidual;
+
+impl CustomOp3 for GatedResidual {
+    fn name(&self) -> &'static str {
+        "brain-gated-residual-bf16"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout, s3: &CpuStorage, l3: &Layout) -> Result<(CpuStorage, Shape)> {
+        let (b, t, w) = l1.shape().dims3()?;
+        let (x, y, g) = (bf16s(s1, l1, "x")?, bf16s(s2, l2, "y")?, bf16s(s3, l3, "gate")?);
+        if l2.dims() != l1.dims() || l3.shape().elem_count() != b * w || w % 2 != 0 {
+            candle_core::bail!("gated residual: x {:?} y {:?} gate {:?}", l1.dims(), l2.dims(), l3.dims());
+        }
+        let out = (0..x.len()).map(|e| add_rne(x[e], mul_rne(y[e], g[(e / w / t) * w + e % w]))).collect();
+        Ok((CpuStorage::BF16(out), l1.shape().clone()))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+        s3: &candle_core::CudaStorage,
+        l3: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let (b, t, w) = l1.shape().dims3()?;
+        if l2.dims() != l1.dims() || l3.shape().elem_count() != b * w || w % 2 != 0
+            || !l1.is_contiguous() || !l2.is_contiguous() || !l3.is_contiguous() {
+            candle_core::bail!("gated residual: x {:?} y {:?} gate {:?}", l1.dims(), l2.dims(), l3.dims());
+        }
+        let n = b * t * w;
+        let dev = &s1.device;
+        let x = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
+        let y = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
+        let g = s3.as_cuda_slice::<bf16>()?.slice(l3.start_offset()..);
+        // SAFETY: every element is written by the kernel.
+        let out = unsafe { dev.alloc::<bf16>(n)? };
+        let func = dev.get_or_load_custom_func("gated_residual_bf16", "brain_fused", PTX)?;
+        let (n64, ww, tt) = (n as u64, w as u32, t as u32);
+        let mut bl = func.builder();
+        bl.arg(&x).arg(&y).arg(&g).arg(&out).arg(&n64).arg(&ww).arg(&tt);
+        // SAFETY: argument types and order match the kernel signature.
+        unsafe { bl.launch(LaunchConfig::for_num_elems((n / 2) as u32)) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))
+    }
+}

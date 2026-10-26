@@ -214,3 +214,25 @@ fn token_major_rope_and_softmax_are_reorderings() {
     let back = p_hm.reshape((b, h, t, s)).unwrap().transpose(1, 2).unwrap().contiguous().unwrap().reshape((b, t * h, s)).unwrap();
     assert_eq!(to_vec(&p_tm), to_vec(&back));
 }
+
+#[cfg(feature = "cuda")]
+#[test]
+fn gated_residual_bit_identical_and_ada_rms_close() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    let (b, t, w) = (1, 50, 1024);
+    let x = rand_bf16((b * t, w), &dev).reshape((b, t, w)).unwrap();
+    let y = rand_bf16((b * t, w), &dev).reshape((b, t, w)).unwrap();
+    let g = rand_bf16((b, w), &dev).reshape((b, 1, w)).unwrap();
+
+    let fused = brain_rt::fused::gated_residual_bf16(&x, &y, &g).unwrap();
+    assert_eq!(to_vec(&fused), to_vec(&(&x + y.broadcast_mul(&g).unwrap()).unwrap()));
+
+    let m = rand_bf16((b, 3 * w), &dev);
+    let ada = brain_rt::fused::ada_rms_norm_bf16(&x, &m, 1e-6).unwrap();
+    let xf = x.to_dtype(DType::F32).unwrap();
+    let rms = (xf.sqr().unwrap().mean_keepdim(2).unwrap() + 1e-6).unwrap().sqrt().unwrap();
+    let mf = m.to_dtype(DType::F32).unwrap().unsqueeze(1).unwrap();
+    let (sc, sh) = (mf.narrow(2, 0, w).unwrap(), mf.narrow(2, w, w).unwrap());
+    let want = xf.broadcast_div(&rms).unwrap().broadcast_mul(&(sc + 1.0).unwrap()).unwrap().broadcast_add(&sh).unwrap();
+    assert!(max_rel_diff(&ada, &want) < 8e-3, "{}", max_rel_diff(&ada, &want));
+}

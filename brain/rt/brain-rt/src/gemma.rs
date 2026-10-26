@@ -163,6 +163,12 @@ impl AdaRmsNorm {
 
     /// x (B,T,W), cond (B,cond_dim) -> (normed, gate (B,1,W)).
     pub fn forward(&self, x: &Tensor, cond: &Tensor) -> Result<(Tensor, Tensor)> {
+        if x.dtype() == candle_core::DType::BF16 && std::env::var_os("BRAIN_UNFUSED_ADARMS").is_none() {
+            // One fused pass (`fused::ada_rms_norm_bf16`) instead of ~8 small f32 kernels; same f32 math.
+            let m = self.dense.forward(cond)?.contiguous()?;
+            let gate = m.narrow(D::Minus1, 2 * self.dim, self.dim)?.unsqueeze(1)?.contiguous()?;
+            return Ok((crate::fused::ada_rms_norm_bf16(&x.contiguous()?, &m, self.eps as f32)?, gate));
+        }
         // Variance and modulation in f32, like LeRobot `PiGemmaRMSNorm`; output back in x's dtype.
         let dtype = x.dtype();
         let x = x.to_dtype(candle_core::DType::F32)?;
@@ -203,6 +209,9 @@ impl Norm {
 /// `x + y * gate`, or `x + y` without a gate (LeRobot `_gated_residual`).
 pub fn gated_residual(x: &Tensor, y: &Tensor, gate: Option<&Tensor>) -> Result<Tensor> {
     match gate {
+        Some(g) if x.dtype() == candle_core::DType::BF16 && g.dtype() == candle_core::DType::BF16 && x.rank() == 3 => {
+            crate::fused::gated_residual_bf16(&x.contiguous()?, &y.contiguous()?, &g.contiguous()?)
+        }
         Some(g) => x + y.broadcast_mul(g)?,
         None => x + y,
     }

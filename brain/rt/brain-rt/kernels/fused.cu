@@ -271,3 +271,48 @@ extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q,
     for (int c = c0 / 16 * 40; c < c0 / 16 * 40 + 40; c++)
         if (c < SA_D) out[base + (t0 + warp * 16 + r) * row + c] = __float2bfloat16_rn(os[warp][r][c] * inv);
 }
+
+// Action expert's adaptive RMSNorm in one pass (LeRobot PiGemmaRMSNorm): m = dense(cond) is (B, 3W) bf16 = [scale,
+// shift, gate]; out = x / sqrt(mean(x^2) + eps) * (1 + scale) + shift, f32 math, one rounding; x (B*T, W) bf16,
+// rows of batch b = row / T. The candle version ran ~8 small f32 kernels per norm (36 norms per denoising step).
+extern "C" __global__ void ada_rms_norm_bf16(const __nv_bfloat16* __restrict__ x, const __nv_bfloat16* __restrict__ m,
+                                             __nv_bfloat16* __restrict__ out, unsigned int W, unsigned int T,
+                                             float eps) {
+    const size_t row = blockIdx.x;
+    const __nv_bfloat16* xr = x + row * W;
+    const __nv_bfloat16* mb = m + (row / T) * 3 * (size_t)W;
+    __shared__ float red[32];
+    float ss = 0.f;
+    for (unsigned int c = threadIdx.x; c < W; c += blockDim.x) {
+        const float v = __bfloat162float(xr[c]);
+        ss += v * v;
+    }
+    for (int o = 16; o > 0; o >>= 1) ss += __shfl_xor_sync(0xffffffff, ss, o);
+    if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = ss;
+    __syncthreads();
+    if (threadIdx.x < 32) {
+        float v = threadIdx.x < (blockDim.x >> 5) ? red[threadIdx.x] : 0.f;
+        for (int o = 16; o > 0; o >>= 1) v += __shfl_xor_sync(0xffffffff, v, o);
+        if (threadIdx.x == 0) red[0] = v;
+    }
+    __syncthreads();
+    const float rms = sqrtf(red[0] / W + eps);
+    for (unsigned int c = threadIdx.x; c < W; c += blockDim.x) {
+        const float scale = __bfloat162float(mb[c]), shift = __bfloat162float(mb[W + c]);
+        out[row * W + c] = __float2bfloat16_rn(__bfloat162float(xr[c]) / rms * (scale + 1.f) + shift);
+    }
+}
+
+// x + y * gate (gate (B, W) broadcast over the T rows of each batch): candle's bf16 sequence (multiply rounded, then
+// add rounded), so bit-identical to x + y.broadcast_mul(gate). Two columns per thread.
+extern "C" __global__ void gated_residual_bf16(const __nv_bfloat16* __restrict__ x, const __nv_bfloat16* __restrict__ y,
+                                               const __nv_bfloat16* __restrict__ g, __nv_bfloat16* __restrict__ out,
+                                               unsigned long long n, unsigned int W, unsigned int T) {
+    for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n / 2; i += (size_t)blockDim.x * gridDim.x) {
+        const size_t e = 2 * i, row = e / W;
+        const unsigned int c = e % W;
+        const __nv_bfloat16* gb = g + (row / T) * W;
+        const __nv_bfloat16 a = x[e] + y[e] * gb[c], b = x[e + 1] + y[e + 1] * gb[c + 1];
+        reinterpret_cast<__nv_bfloat162*>(out)[i] = __halves2bfloat162(a, b);
+    }
+}
