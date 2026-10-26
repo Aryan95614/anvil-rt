@@ -59,7 +59,8 @@ close is in Anvil's kernels; the fair like-for-like baseline is TensorRT with 8-
 fixed the ones that could stay bit-identical. Tried and kept opt-in because they are not lossless: bias/GELU/residual
 inside the matmul (cuBLASLt epilogue, `BRAIN_LT=1`, -16 ms, error 0.0050 / 0.049) and a faster LayerNorm
 (`BRAIN_FAST_LAYERNORM=1`, about -13 ms, error 0.0052 / 0.057, past stock bf16's 0.052); both together 0.797 s at
-0.0059 / 0.060. Tried and dropped: dequantizing the next layer on a second stream (+11 ms, +376 MB: the matmuls
+0.0059 / 0.060. Tried, no effect: fat LTO + one codegen unit + `-C target-cpu=native` (826.5 vs 826.6 ms, actions identical; the
+GPU is the bottleneck, not the CPU code). Tried and dropped: dequantizing the next layer on a second stream (+11 ms, +376 MB: the matmuls
 already use the memory bandwidth).
 
 **The point:** after making it fit (step 2), every speedup is lossless. The mean error stays at 0.0016 from 7.04 s down
