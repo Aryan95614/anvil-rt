@@ -39,7 +39,16 @@ either thrash or crash), Anvil-1 took **1.21 s** then: **55x faster than stock's
 ours (8-bit, Rust), same scenes and seeds, 100 episodes each: **85 / 100 vs 85 / 100**. LIBERO-Spatial 42 vs 45 / 50,
 LIBERO-10 43 vs 40 / 50; every disagreement is a single episode either way (exact McNemar p = 0.25 per suite). No
 measurable loss in task success. (Ours ran on CPU in f32 there, so this tests the 8-bit step; the GPU kernels differ
-from it only by bf16 rounding.)
+from it only by bf16 rounding.) **On the Jetson GPU build** (step 19: W8, bf16, all custom kernels, CUDA graphs), same
+100 episodes: **88 / 100** vs stock's 85. LIBERO-Spatial 46 vs 42, LIBERO-10 42 vs 43; McNemar p = 0.29 and 1.0, so
+no measurable difference either way. One task first hit a CUDA out-of-memory and was re-run (log kept).
+`results/libero_jetson_2026-10-25/`.
+
+**Against TensorRT 10.3, measured (Oct 25), per part at the same shapes:** TensorRT fp16 is faster on every part it
+can build: SigLIP (3 images) 75.8 vs 159 ms, one VLM layer 20.6 vs 32.2 ms, one expert layer-step 0.80 vs 1.31 ms.
+But it cannot build the whole 18-layer VLM on the board (killed out of memory at 7.1 GB), and fp16 pi0.5 (~6.6 GB of
+weights) would not fit beside the OS anyway; Anvil-1 runs the whole model because its weights are 8-bit. The gap
+to close is in Anvil's kernels; the fair next baseline is TensorRT with 8-bit weights. `results/trt_jetson_2026-10-25/`.
 
 **The point:** after making it fit (step 2), every speedup is lossless. The mean error stays at 0.0016 from 7.04 s down
 to 1.48 s (4.8x), and each step is either bit-identical or differs only by bf16 rounding (checked against Rust CPU twins
