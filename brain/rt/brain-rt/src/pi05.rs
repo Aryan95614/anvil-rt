@@ -72,6 +72,11 @@ struct DenoiseGraph {
     out: Tensor,
 }
 
+/// `BRAIN_VLM_DEQUANT_ONCE` (number of leading VLM layers to keep dequantized), 0 if unset.
+fn vlm_dequant_once_layers() -> usize {
+    std::env::var("BRAIN_VLM_DEQUANT_ONCE").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
 pub struct Pi05 {
     cfg: Pi05Config,
     device: Device,
@@ -137,7 +142,11 @@ impl Pi05 {
             embed_tokens: crate::embedding::EmbeddingRows::open(&weights.file, &format!("{ROOT}.paligemma.lm_head.weight"))?,
             layers: (0..cfg.vlm.depth)
                 .map(|i| {
-                    let l = JointLayer::new(cfg, pg.pp(format!("model.language_model.layers.{i}")), ex.pp(format!("layers.{i}")));
+                    // BRAIN_VLM_DEQUANT_ONCE=N: the first N VLM layers keep their weights dequantized (bf16, +110 MB
+                    // each) instead of dequantizing on every chunk: memory for speed, same arithmetic, same actions.
+                    let mut c = *cfg;
+                    c.vlm.dequant_once |= i < vlm_dequant_once_layers();
+                    let l = JointLayer::new(&c, pg.pp(format!("model.language_model.layers.{i}")), ex.pp(format!("layers.{i}")));
                     log(&format!("layer {i}"));
                     l
                 })
