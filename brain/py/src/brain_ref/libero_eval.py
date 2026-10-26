@@ -43,9 +43,9 @@ def use_local_tokenizer() -> None:
 class BrainRt:
     """One `brain-rt serve` process: obs file path in on stdin, `ok` out, actions in `<path>.out.safetensors`."""
 
-    def __init__(self, binary: str, weights: str):
+    def __init__(self, binary: str, weights: str, device: str = "cpu", dtype: str = "f32"):
         self.proc = subprocess.Popen(
-            [binary, "serve", "--weights", weights, "--device", "cpu", "--dtype", "f32"],
+            [binary, "serve", "--weights", weights, "--device", device, "--dtype", dtype],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
         )
         self.dir = tempfile.mkdtemp(prefix="brain-rt-")
@@ -89,11 +89,11 @@ def pool_memory(out: dict[str, torch.Tensor]) -> np.ndarray:
     return torch.cat(feats).numpy()
 
 
-def use_brain_rt(binary: str, weights: str) -> None:
+def use_brain_rt(binary: str, weights: str, device: str = "cpu", dtype: str = "f32", no_weights: bool = False) -> None:
     from lerobot.policies.pi05.modeling_pi05 import PI05Pytorch
 
     global RT
-    rt = RT = BrainRt(binary, weights)
+    rt = RT = BrainRt(binary, weights, device, dtype)
 
     @torch.no_grad()
     def sample_actions(self, images, img_masks, tokens, masks, states=None, state_masks=None, noise=None, **kw):
@@ -114,9 +114,23 @@ def use_brain_rt(binary: str, weights: str) -> None:
     make_policy = le.make_policy
 
     def make_policy_without_network(*a, **kw):
-        """LeRobot's policy minus its 7 GB network: only brain-rt runs it now; preprocessing stays LeRobot's."""
+        """LeRobot's policy minus its 7 GB network: only brain-rt runs it now; preprocessing stays LeRobot's.
+        With no_weights (the 8 GB Jetson) the policy is built on the meta device and only its small heads are
+        materialized, so the checkpoint is never loaded."""
         import gc
 
+        if no_weights:
+            from accelerate import init_empty_weights
+            from lerobot.policies.pi05.modeling_pi05 import PI05Policy
+
+            cfg = kw.get("cfg") or a[0]
+            cfg.device = "meta"
+            with init_empty_weights():
+                policy = PI05Policy(cfg)
+            del policy.model.paligemma_with_expert
+            policy = policy.to_empty(device="cpu")
+            policy.config.device = "cpu"
+            return policy
         policy = make_policy(*a, **kw)
         del policy.model.paligemma_with_expert
         gc.collect()
@@ -128,11 +142,14 @@ def use_brain_rt(binary: str, weights: str) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--brain-weights")
+    ap.add_argument("--brain-device", default="cpu")
+    ap.add_argument("--brain-dtype", default="f32")
+    ap.add_argument("--no-policy-weights", action="store_true", help="build LeRobot's policy without loading its weights")
     ap.add_argument("--brain-rt", default=str(Path(__file__).resolve().parents[3] / "rt" / "target" / "release" / "brain-rt"))
     args, rest = ap.parse_known_args()
     use_local_tokenizer()
     if args.brain_weights:
-        use_brain_rt(args.brain_rt, args.brain_weights)
+        use_brain_rt(args.brain_rt, args.brain_weights, args.brain_device, args.brain_dtype, args.no_policy_weights)
     from lerobot.scripts.lerobot_eval import eval_main
 
     sys.argv = [sys.argv[0], *[a for a in rest if a != "--"]]
