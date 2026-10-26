@@ -172,8 +172,9 @@ impl Pi05 {
     }
 
     /// Image tokens, then language tokens scaled by sqrt(width) (Gemma's scaled word embedding). Returns the prefix
-    /// embeddings (1,P,W) and its pad mask (1,P) as 0/1.
-    fn embed_prefix(&self, obs: &Observation) -> Result<(Tensor, Tensor)> {
+    /// embeddings (1,P,W), its pad mask (1,P) as 0/1, and, when every pad token is at the end (the trimmed layout),
+    /// how many tokens come before them (for the FlashInfer attention, which then needs no mask).
+    fn embed_prefix(&self, obs: &Observation) -> Result<(Tensor, Tensor, Option<usize>)> {
         let (dev, dt) = (&self.device, self.dtype);
         // All real cameras go through SigLIP as one batch (weights dequantized once, bigger matmuls); a masked
         // camera's tokens get exactly zero attention, so it gets zeros instead of 27 SigLIP layers.
@@ -203,10 +204,20 @@ impl Pi05 {
             embs.push(t);
         }
         let (ids, id_mask) = if keep_padding { (obs.ids.clone(), obs.id_mask.clone()) } else { trim_right_padding(&obs.ids, &obs.id_mask)? };
+        // Real tokens before any padding: all image tokens (masked cameras were dropped) plus the prompt's leading
+        // run of ones, if the prompt's padding is all at its end.
+        let real_prefix = if keep_padding {
+            None
+        } else {
+            let m: Vec<f32> = id_mask.to_dtype(DType::F32)?.flatten_all()?.to_vec1()?;
+            let n = m.iter().take_while(|&&v| v > 0.5).count();
+            let images: usize = embs.iter().map(|e| e.dim(1)).sum::<Result<usize>>()?;
+            m[n..].iter().all(|&v| v < 0.5).then_some(images + n)
+        };
         let lang = self.embed_tokens.gather(&ids)?.unsqueeze(0)?.to_device(dev)?.to_dtype(dt)?;
         embs.push((lang * (self.cfg.vlm.width as f64).sqrt())?);
         pads.push(id_mask.to_device(dev)?.to_dtype(DType::F32)?);
-        Ok((Tensor::cat(&embs, 1)?, Tensor::cat(&pads, 1)?))
+        Ok((Tensor::cat(&embs, 1)?, Tensor::cat(&pads, 1)?, real_prefix))
     }
 
     /// Sinusoidal time embedding (openpi `create_sinusoidal_pos_embedding`), computed in f64 then cast to f32.
@@ -239,7 +250,10 @@ impl Pi05 {
     fn sample(&self, obs: &Observation, noise: &Tensor, keep_memory: bool) -> Result<(Tensor, StepTimes, Option<PrefixMemory>)> {
         let device = &self.device;
         let t0 = std::time::Instant::now();
-        let (mut x, prefix_pad) = self.embed_prefix(obs)?;
+        let (mut x, prefix_pad, real_prefix) = self.embed_prefix(obs)?;
+        // FlashInfer attention for the prefix (`flashinfer` feature, BRAIN_FLASHINFER=1): keys limited to the real
+        // tokens, so no mask is needed; the padding rows' outputs are never read by a real token or the action expert.
+        let fi_real = real_prefix.filter(|_| crate::fi::enabled() && self.dtype == DType::BF16);
         device.synchronize()?;
         let images_ms = t0.elapsed().as_secs_f64() * 1e3;
         let n_prefix = x.dim(1)?;
@@ -267,7 +281,10 @@ impl Pi05 {
                 m.layers.push((p.k.clone(), p.v.clone()));
             }
             let k = Rope::apply(&p.k, &cos, &sin)?;
-            let att = attend(&p.q, &k, &p.v, (&cos, &sin), &prefix_mask, scale)?;
+            let att = match fi_real {
+                Some(n) => crate::fi::prefill(&Rope::apply_token_major(&p.q, &cos, &sin)?, &k, &p.v, n, scale)?,
+                None => attend(&p.q, &k, &p.v, (&cos, &sin), &prefix_mask, scale)?,
+            };
             x = layer.vlm.finish(&x, &att, p.gate.as_ref(), None)?;
             cache.push((k, p.v));
         }

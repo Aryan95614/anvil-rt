@@ -20,6 +20,31 @@ fn main() {
             .expect("run nvcc (set CUDA_HOME)");
         assert!(st.success(), "nvcc failed on kernels/{name}.cu");
     }
+    // `--features flashinfer`: FlashInfer's prefill attention (kernels/fi_attn.cu), compiled for this GPU.
+    if env::var_os("CARGO_FEATURE_FLASHINFER").is_some() {
+        println!("cargo:rerun-if-env-changed=FLASHINFER_DIR");
+        let fi = env::var("FLASHINFER_DIR").expect("FLASHINFER_DIR (FlashInfer v0.7.2.post1 checkout)");
+        let cccl = env::var("CCCL_DIR").expect("CCCL_DIR (CCCL v3.5.0 checkout)");
+        let obj = out.join("brain_fi.o");
+        let st = Command::new(PathBuf::from(&cuda).join("bin/nvcc"))
+            .args(["-O2", "-std=c++17", &format!("-arch=sm_{arch}"), "-Xcompiler", "-fPIC", "-c", "kernels/fi_attn.cu"])
+            .arg(format!("-I{cccl}/libcudacxx/include"))
+            .arg(format!("-I{cccl}/cub"))
+            .arg(format!("-I{cccl}/thrust"))
+            .arg(format!("-I{fi}/include"))
+            .arg("-o")
+            .arg(&obj)
+            .status()
+            .expect("run nvcc on fi_attn.cu");
+        assert!(st.success(), "nvcc failed on kernels/fi_attn.cu");
+        let st = Command::new("ar").arg("rcs").arg(out.join("libbrain_fi.a")).arg(&obj).status().expect("run ar");
+        assert!(st.success(), "ar failed");
+        println!("cargo:rustc-link-search=native={}", out.display());
+        println!("cargo:rustc-link-search=native={cuda}/lib64");
+        println!("cargo:rustc-link-lib=static=brain_fi");
+        println!("cargo:rustc-link-lib=dylib=cudart");
+        println!("cargo:rustc-link-lib=dylib=stdc++");
+    }
     // `--features trt`: the C shim over the TensorRT runtime (trt/shim.cpp), linked against libnvinfer.
     if env::var_os("CARGO_FEATURE_TRT").is_some() {
         println!("cargo:rerun-if-changed=trt");

@@ -26,3 +26,5 @@ cuda = ["candle-core/cuda", "candle-nn/cuda"]
 cuda-graphs = ["cuda"]
 # SigLIP as a TensorRT engine (src/trt.rs): needs TensorRT 10 (libnvinfer) and engines from brain_ref.export_trt.
 trt = ["cuda"]
+# FlashInfer prefix attention (src/fi.rs): needs FLASHINFER_DIR and CCCL_DIR (FlashInfer v0.7.2.post1, CCCL v3.5.0).
+flashinfer = ["cuda"]
