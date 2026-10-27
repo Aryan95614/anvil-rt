@@ -194,7 +194,11 @@ impl QLinear {
                 return Ok((y.reshape(out_dims)?, bias.as_ref()));
             }
             QLinear::W8T { qt, st, bias, .. } => {
-                let wt = if x.dtype() == DType::BF16 { dequant_t_bf16(qt, st)? } else { dequantize_t(qt, st, x.dtype())? };
+                let wt = match x.dtype() {
+                    DType::BF16 => dequant_t_bf16(qt, st)?,
+                    DType::F16 if x.device().is_cuda() => dequant_t_f16(qt, st)?,
+                    d => dequantize_t(qt, st, d)?,
+                };
                 (wt, bias)
             }
         };
@@ -244,10 +248,11 @@ impl QLinear {
             return Ok(y);
         }
         let (y, bias) = self.matmul(x)?;
-        let fused = y.dtype() == DType::BF16 && bias.is_some_and(|b| b.dtype() == DType::BF16 && b.elem_count() % 2 == 0);
+        let half = |d: DType| d == DType::BF16 || (d == DType::F16 && y.device().is_cuda());
+        let fused = half(y.dtype()) && bias.is_some_and(|b| b.dtype() == y.dtype() && b.elem_count() % 2 == 0);
         match (epi, bias) {
             (Epilogue::Gelu, Some(b)) if fused => crate::fused::bias_act_bf16(&y.contiguous()?, b, true),
-            (Epilogue::Residual(r), Some(b)) if fused && r.dtype() == DType::BF16 => {
+            (Epilogue::Residual(r), Some(b)) if fused && r.dtype() == y.dtype() => {
                 crate::fused::bias_residual_bf16(&y.contiguous()?, b, &r.contiguous()?)
             }
             (epi, b) => {
@@ -286,7 +291,10 @@ impl Module for QLinear {
         }
         let (y, bias) = self.matmul(x)?;
         match bias {
-            Some(b) if y.dtype() == DType::BF16 && b.dtype() == DType::BF16 && b.elem_count() % 2 == 0 => {
+            Some(b) if (y.dtype() == DType::BF16 || (y.dtype() == DType::F16 && y.device().is_cuda()))
+                && b.dtype() == y.dtype()
+                && b.elem_count() % 2 == 0 =>
+            {
                 crate::fused::bias_act_bf16(&y.contiguous()?, b, false)
             }
             Some(b) => y.broadcast_add(&b.to_dtype(y.dtype())?),
@@ -352,10 +360,17 @@ impl CustomOp2 for W8DequantT {
 /// [`dequant_bf16_t`] for the pre-transposed layout: qt (in, out) u8, st (groups, out) f32 -> W^T (in, out) bf16, a
 /// streaming pass on CUDA (`w8t_dequant_bf16`). Bit-identical to `dequant_bf16_t(qt^T, st^T)`.
 pub fn dequant_t_bf16(qt: &Tensor, st: &Tensor) -> Result<Tensor> {
-    qt.apply_op2_no_bwd(st, &W8TDequant)
+    qt.apply_op2_no_bwd(st, &W8TDequant { f16: false })
 }
 
-struct W8TDequant;
+/// [`dequant_t_bf16`] rounding to f16 instead (`w8t_dequant_f16`), for the f16 path (CUDA only).
+pub fn dequant_t_f16(qt: &Tensor, st: &Tensor) -> Result<Tensor> {
+    qt.apply_op2_no_bwd(st, &W8TDequant { f16: true })
+}
+
+struct W8TDequant {
+    f16: bool,
+}
 
 /// (rows, cols, group) for a (rows, cols) u8 weight and a (rows / group, cols) f32 scale, both contiguous.
 fn dims_t(l1: &Layout, l2: &Layout) -> Result<(usize, usize, usize)> {
@@ -377,6 +392,9 @@ impl CustomOp2 for W8TDequant {
 
     fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout) -> Result<(CpuStorage, Shape)> {
         let (rows, cols, group) = dims_t(l1, l2)?;
+        if self.f16 {
+            candle_core::bail!("w8t dequant to f16: CUDA only");
+        }
         let (CpuStorage::U8(q), CpuStorage::F32(s)) = (s1, s2) else { candle_core::bail!("w8t dequant: expects u8 and f32") };
         let (q, s) = (&q[l1.start_offset()..], &s[l2.start_offset()..]);
         let out = (0..rows * cols)
@@ -393,6 +411,23 @@ impl CustomOp2 for W8TDequant {
         s2: &candle_core::CudaStorage,
         l2: &Layout,
     ) -> Result<(candle_core::CudaStorage, Shape)> {
+        if self.f16 {
+            self.cuda::<half::f16>(s1, l1, s2, l2)
+        } else {
+            self.cuda::<half::bf16>(s1, l1, s2, l2)
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl W8TDequant {
+    fn cuda<T: crate::fused::Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (rows, cols, group) = dims_t(l1, l2)?;
@@ -400,10 +435,11 @@ impl CustomOp2 for W8TDequant {
         let q = s1.as_cuda_slice::<u8>()?.slice(l1.start_offset()..);
         let s = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
         // SAFETY: every element is written by the kernel before anyone reads it.
-        let out = unsafe { dev.alloc::<half::bf16>(rows * cols)? };
+        let out = unsafe { dev.alloc::<T>(rows * cols)? };
         // 16 weights per thread when cols allow (every pi0.5 layer), else 8.
         let w16 = cols % 16 == 0 && l1.start_offset() % 16 == 0 && l2.start_offset() % 4 == 0;
-        let func = dev.get_or_load_custom_func(if w16 { "w8t_dequant16_bf16" } else { "w8t_dequant_bf16" }, "brain_w8_dequant", W8_PTX)?;
+        let name = format!("{}{}", if w16 { "w8t_dequant16" } else { "w8t_dequant" }, T::SFX);
+        let func = dev.get_or_load_custom_func(&name, "brain_w8_dequant", W8_PTX)?;
         let (r, c, g) = (rows as u32, cols as u32, group as u32);
         let per = if w16 { 16 } else { 8 };
         let mut b = func.builder();

@@ -7,6 +7,26 @@ use half::bf16;
 #[cfg(feature = "cuda")]
 const PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/fused.ptx"));
 
+/// Whether the fused kernels take this tensor: bf16 (CUDA, or the CPU twins), or f16 on CUDA.
+pub fn half16(t: impl AsRef<Tensor>) -> bool {
+    let t = t.as_ref();
+    t.dtype() == candle_core::DType::BF16 || (t.dtype() == candle_core::DType::F16 && t.device().is_cuda())
+}
+
+/// The 16-bit element types the CUDA kernels are built for (`<kernel>_bf16`, `<kernel>_f16`).
+#[cfg(feature = "cuda")]
+pub trait Half16: candle_core::cuda_backend::CudaDType + candle_core::cuda_backend::cudarc::driver::DeviceRepr {
+    const SFX: &'static str;
+}
+#[cfg(feature = "cuda")]
+impl Half16 for bf16 {
+    const SFX: &'static str = "_bf16";
+}
+#[cfg(feature = "cuda")]
+impl Half16 for half::f16 {
+    const SFX: &'static str = "_f16";
+}
+
 /// Gemma RMSNorm over the last dim: `x * rsqrt(mean(x^2) + eps) * (1 + w)`. x, w bf16 and contiguous.
 pub fn rms_norm_bf16(x: &Tensor, w: &Tensor, eps: f32) -> Result<Tensor> {
     x.apply_op2_no_bwd(w, &RmsNorm { eps })
@@ -56,6 +76,23 @@ impl CustomOp2 for RmsNorm {
         s2: &candle_core::CudaStorage,
         l2: &Layout,
     ) -> Result<(candle_core::CudaStorage, Shape)> {
+        match candle_core::backend::BackendStorage::dtype(s1) {
+            candle_core::DType::BF16 => self.cuda::<bf16>(s1, l1, s2, l2),
+            candle_core::DType::F16 => self.cuda::<half::f16>(s1, l1, s2, l2),
+            d => candle_core::bail!("{}: bf16 or f16 only, got {d:?}", self.name()),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl RmsNorm {
+    fn cuda<T: Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let cols = l2.shape().elem_count();
@@ -64,11 +101,11 @@ impl CustomOp2 for RmsNorm {
         }
         let rows = l1.shape().elem_count() / cols;
         let dev = &s1.device;
-        let x = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
-        let w = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
+        let x = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
+        let w = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
         // SAFETY: every element is written by the kernel.
-        let out = unsafe { dev.alloc::<bf16>(rows * cols)? };
-        let func = dev.get_or_load_custom_func("rmsnorm_bf16", "brain_fused", PTX)?;
+        let out = unsafe { dev.alloc::<T>(rows * cols)? };
+        let func = dev.get_or_load_custom_func(&format!("rmsnorm{}", T::SFX), "brain_fused", PTX)?;
         let (c, eps) = (cols as u32, self.eps);
         let mut b = func.builder();
         b.arg(&x).arg(&w).arg(&out).arg(&c).arg(&eps);
@@ -111,6 +148,23 @@ impl CustomOp2 for GeGlu {
         s2: &candle_core::CudaStorage,
         l2: &Layout,
     ) -> Result<(candle_core::CudaStorage, Shape)> {
+        match candle_core::backend::BackendStorage::dtype(s1) {
+            candle_core::DType::BF16 => self.cuda::<bf16>(s1, l1, s2, l2),
+            candle_core::DType::F16 => self.cuda::<half::f16>(s1, l1, s2, l2),
+            d => candle_core::bail!("{}: bf16 or f16 only, got {d:?}", self.name()),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl GeGlu {
+    fn cuda<T: Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         if !l1.is_contiguous() || !l2.is_contiguous() || l1.dims() != l2.dims() {
@@ -118,13 +172,13 @@ impl CustomOp2 for GeGlu {
         }
         let n = l1.shape().elem_count();
         let dev = &s1.device;
-        let g = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
-        let u = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
+        let g = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
+        let u = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
         // SAFETY: every element is written by the kernel.
-        let out = unsafe { dev.alloc::<bf16>(n)? };
+        let out = unsafe { dev.alloc::<T>(n)? };
         // 16-byte vector path when the sizes and offsets allow it (always, for Gemma's MLP); same math either way.
         let vec8 = n % 8 == 0 && l1.start_offset() % 8 == 0 && l2.start_offset() % 8 == 0;
-        let func = dev.get_or_load_custom_func(if vec8 { "geglu8_bf16" } else { "geglu_bf16" }, "brain_fused", PTX)?;
+        let func = dev.get_or_load_custom_func(&format!("{}{}", if vec8 { "geglu8" } else { "geglu" }, T::SFX), "brain_fused", PTX)?;
         let n64 = if vec8 { (n / 8) as u64 } else { n as u64 };
         let mut b = func.builder();
         b.arg(&g).arg(&u).arg(&out).arg(&n64);
@@ -167,7 +221,7 @@ struct RopeOp {
     token_major: bool,
 }
 
-impl candle_core::CustomOp3 for RopeOp {
+impl CustomOp3 for RopeOp {
     fn name(&self) -> &'static str {
         "brain-rope-bf16"
     }
@@ -213,12 +267,31 @@ impl candle_core::CustomOp3 for RopeOp {
         s3: &candle_core::CudaStorage,
         l3: &Layout,
     ) -> Result<(candle_core::CudaStorage, Shape)> {
+        match candle_core::backend::BackendStorage::dtype(s1) {
+            candle_core::DType::BF16 => self.cuda::<bf16>(s1, l1, s2, l2, s3, l3),
+            candle_core::DType::F16 => self.cuda::<half::f16>(s1, l1, s2, l2, s3, l3),
+            d => candle_core::bail!("{}: bf16 or f16 only, got {d:?}", self.name()),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl RopeOp {
+    fn cuda<T: Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+        s3: &candle_core::CudaStorage,
+        l3: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (b, h, t, d) = l1.shape().dims4()?;
         let st: Vec<i64> = l1.stride().iter().map(|&s| s as i64).collect();
         let dev = &s1.device;
-        let x = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
+        let x = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
         let cos = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
         let sin = s3.as_cuda_slice::<f32>()?.slice(l3.start_offset()..);
         let n = b * h * t * d;
@@ -226,8 +299,8 @@ impl candle_core::CustomOp3 for RopeOp {
             candle_core::bail!("rope: head dim {d}");
         }
         // SAFETY: every element is written by the kernel.
-        let out = unsafe { dev.alloc::<bf16>(n)? };
-        let func = dev.get_or_load_custom_func("rope_bf16", "brain_fused", PTX)?;
+        let out = unsafe { dev.alloc::<T>(n)? };
+        let func = dev.get_or_load_custom_func(&format!("rope{}", T::SFX), "brain_fused", PTX)?;
         let (bb, hh, tt, dd) = (b as u32, h as u32, t as u32, d as u32);
         let mut bl = func.builder();
         bl.arg(&x).arg(&cos).arg(&sin).arg(&out).arg(&bb).arg(&hh).arg(&tt).arg(&dd);
@@ -289,15 +362,32 @@ impl CustomOp2 for MaskedSoftmax {
         s2: &candle_core::CudaStorage,
         l2: &Layout,
     ) -> Result<(candle_core::CudaStorage, Shape)> {
+        match candle_core::backend::BackendStorage::dtype(s1) {
+            candle_core::DType::BF16 => self.cuda::<bf16>(s1, l1, s2, l2),
+            candle_core::DType::F16 => self.cuda::<half::f16>(s1, l1, s2, l2),
+            d => candle_core::bail!("{}: bf16 or f16 only, got {d:?}", self.name()),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl MaskedSoftmax {
+    fn cuda<T: Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (b, h, t, s) = self.dims(l1, l2)?;
         let dev = &s1.device;
-        let raw = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
+        let raw = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
         let mask = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
         // SAFETY: every element is written by the kernel.
-        let out = unsafe { dev.alloc::<bf16>(b * h * t * s)? };
-        let func = dev.get_or_load_custom_func("masked_softmax_bf16", "brain_fused", PTX)?;
+        let out = unsafe { dev.alloc::<T>(b * h * t * s)? };
+        let func = dev.get_or_load_custom_func(&format!("masked_softmax{}", T::SFX), "brain_fused", PTX)?;
         let (hh, tt, ss, scale, mv) = (h as u32, t as u32, s as u32, self.scale, crate::gemma::MASK_VALUE as f32);
         let mut bl = func.builder();
         let tm = self.token_major as u32;
@@ -375,15 +465,32 @@ impl CustomOp2 for BiasAct {
         s2: &candle_core::CudaStorage,
         l2: &Layout,
     ) -> Result<(candle_core::CudaStorage, Shape)> {
+        match candle_core::backend::BackendStorage::dtype(s1) {
+            candle_core::DType::BF16 => self.cuda::<bf16>(s1, l1, s2, l2),
+            candle_core::DType::F16 => self.cuda::<half::f16>(s1, l1, s2, l2),
+            d => candle_core::bail!("{}: bf16 or f16 only, got {d:?}", self.name()),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl BiasAct {
+    fn cuda<T: Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (n, cols) = epilogue_dims(l1, l2)?;
         let dev = &s1.device;
-        let y = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
-        let b = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
+        let y = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
+        let b = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
         // SAFETY: every element is written by the kernel.
-        let out = unsafe { dev.alloc::<bf16>(n)? };
-        let func = dev.get_or_load_custom_func("bias_act_bf16", "brain_fused", PTX)?;
+        let out = unsafe { dev.alloc::<T>(n)? };
+        let func = dev.get_or_load_custom_func(&format!("bias_act{}", T::SFX), "brain_fused", PTX)?;
         let (n64, c, g) = (n as u64, cols as u32, self.gelu as u32);
         let mut bld = func.builder();
         bld.arg(&y).arg(&b).arg(&out).arg(&n64).arg(&c).arg(&g);
@@ -420,6 +527,25 @@ impl CustomOp3 for BiasResidual {
         s3: &candle_core::CudaStorage,
         l3: &Layout,
     ) -> Result<(candle_core::CudaStorage, Shape)> {
+        match candle_core::backend::BackendStorage::dtype(s1) {
+            candle_core::DType::BF16 => self.cuda::<bf16>(s1, l1, s2, l2, s3, l3),
+            candle_core::DType::F16 => self.cuda::<half::f16>(s1, l1, s2, l2, s3, l3),
+            d => candle_core::bail!("{}: bf16 or f16 only, got {d:?}", self.name()),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl BiasResidual {
+    fn cuda<T: Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+        s3: &candle_core::CudaStorage,
+        l3: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (n, cols) = epilogue_dims(l1, l2)?;
@@ -427,12 +553,12 @@ impl CustomOp3 for BiasResidual {
             candle_core::bail!("bias residual: y {:?} vs res {:?}", l1.dims(), l3.dims());
         }
         let dev = &s1.device;
-        let y = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
-        let b = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
-        let r = s3.as_cuda_slice::<bf16>()?.slice(l3.start_offset()..);
+        let y = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
+        let b = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
+        let r = s3.as_cuda_slice::<T>()?.slice(l3.start_offset()..);
         // SAFETY: every element is written by the kernel.
-        let out = unsafe { dev.alloc::<bf16>(n)? };
-        let func = dev.get_or_load_custom_func("bias_residual_bf16", "brain_fused", PTX)?;
+        let out = unsafe { dev.alloc::<T>(n)? };
+        let func = dev.get_or_load_custom_func(&format!("bias_residual{}", T::SFX), "brain_fused", PTX)?;
         let (n64, c) = (n as u64, cols as u32);
         let mut bld = func.builder();
         bld.arg(&y).arg(&b).arg(&r).arg(&out).arg(&n64).arg(&c);
@@ -504,16 +630,35 @@ impl CustomOp3 for SiglipAttn {
         s3: &candle_core::CudaStorage,
         l3: &Layout,
     ) -> Result<(candle_core::CudaStorage, Shape)> {
+        match candle_core::backend::BackendStorage::dtype(s1) {
+            candle_core::DType::BF16 => self.cuda::<bf16>(s1, l1, s2, l2, s3, l3),
+            candle_core::DType::F16 => self.cuda::<half::f16>(s1, l1, s2, l2, s3, l3),
+            d => candle_core::bail!("{}: bf16 or f16 only, got {d:?}", self.name()),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl SiglipAttn {
+    fn cuda<T: Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+        s3: &candle_core::CudaStorage,
+        l3: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (b, t) = self.dims([l1, l2, l3])?;
         let dev = &s1.device;
-        let q = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
-        let k = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
-        let v = s3.as_cuda_slice::<bf16>()?.slice(l3.start_offset()..);
+        let q = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
+        let k = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
+        let v = s3.as_cuda_slice::<T>()?.slice(l3.start_offset()..);
         // SAFETY: every element is written by the kernel.
-        let out = unsafe { dev.alloc::<bf16>(l1.shape().elem_count())? };
-        let func = dev.get_or_load_custom_func("siglip_attn_bf16", "brain_fused", PTX)?;
+        let out = unsafe { dev.alloc::<T>(l1.shape().elem_count())? };
+        let func = dev.get_or_load_custom_func(&format!("siglip_attn{}", T::SFX), "brain_fused", PTX)?;
         let (tt, hh, sc) = (t as u32, self.heads as u32, self.scale);
         let mut bld = func.builder();
         bld.arg(&q).arg(&k).arg(&v).arg(&out).arg(&tt).arg(&hh).arg(&sc);
@@ -571,6 +716,23 @@ impl CustomOp2 for AdaRms {
         s2: &candle_core::CudaStorage,
         l2: &Layout,
     ) -> Result<(candle_core::CudaStorage, Shape)> {
+        match candle_core::backend::BackendStorage::dtype(s1) {
+            candle_core::DType::BF16 => self.cuda::<bf16>(s1, l1, s2, l2),
+            candle_core::DType::F16 => self.cuda::<half::f16>(s1, l1, s2, l2),
+            d => candle_core::bail!("{}: bf16 or f16 only, got {d:?}", self.name()),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl AdaRms {
+    fn cuda<T: Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (b, t, w) = l1.shape().dims3()?;
@@ -578,11 +740,11 @@ impl CustomOp2 for AdaRms {
             candle_core::bail!("ada rms: x {:?} vs m {:?} (contiguous bf16)", l1.dims(), l2.dims());
         }
         let dev = &s1.device;
-        let x = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
-        let m = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
+        let x = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
+        let m = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
         // SAFETY: every element is written by the kernel.
-        let out = unsafe { dev.alloc::<bf16>(b * t * w)? };
-        let func = dev.get_or_load_custom_func("ada_rms_norm_bf16", "brain_fused", PTX)?;
+        let out = unsafe { dev.alloc::<T>(b * t * w)? };
+        let func = dev.get_or_load_custom_func(&format!("ada_rms_norm{}", T::SFX), "brain_fused", PTX)?;
         let (ww, tt, eps) = (w as u32, t as u32, self.eps);
         let mut bl = func.builder();
         bl.arg(&x).arg(&m).arg(&out).arg(&ww).arg(&tt).arg(&eps);
@@ -620,6 +782,25 @@ impl CustomOp3 for GatedResidual {
         s3: &candle_core::CudaStorage,
         l3: &Layout,
     ) -> Result<(candle_core::CudaStorage, Shape)> {
+        match candle_core::backend::BackendStorage::dtype(s1) {
+            candle_core::DType::BF16 => self.cuda::<bf16>(s1, l1, s2, l2, s3, l3),
+            candle_core::DType::F16 => self.cuda::<half::f16>(s1, l1, s2, l2, s3, l3),
+            d => candle_core::bail!("{}: bf16 or f16 only, got {d:?}", self.name()),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl GatedResidual {
+    fn cuda<T: Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+        s3: &candle_core::CudaStorage,
+        l3: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (b, t, w) = l1.shape().dims3()?;
@@ -629,12 +810,12 @@ impl CustomOp3 for GatedResidual {
         }
         let n = b * t * w;
         let dev = &s1.device;
-        let x = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
-        let y = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
-        let g = s3.as_cuda_slice::<bf16>()?.slice(l3.start_offset()..);
+        let x = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
+        let y = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
+        let g = s3.as_cuda_slice::<T>()?.slice(l3.start_offset()..);
         // SAFETY: every element is written by the kernel.
-        let out = unsafe { dev.alloc::<bf16>(n)? };
-        let func = dev.get_or_load_custom_func("gated_residual_bf16", "brain_fused", PTX)?;
+        let out = unsafe { dev.alloc::<T>(n)? };
+        let func = dev.get_or_load_custom_func(&format!("gated_residual{}", T::SFX), "brain_fused", PTX)?;
         let (n64, ww, tt) = (n as u64, w as u32, t as u32);
         let mut bl = func.builder();
         bl.arg(&x).arg(&y).arg(&g).arg(&out).arg(&n64).arg(&ww).arg(&tt);
@@ -672,6 +853,23 @@ impl CustomOp2 for Add8 {
         s2: &candle_core::CudaStorage,
         l2: &Layout,
     ) -> Result<(candle_core::CudaStorage, Shape)> {
+        match candle_core::backend::BackendStorage::dtype(s1) {
+            candle_core::DType::BF16 => self.cuda::<bf16>(s1, l1, s2, l2),
+            candle_core::DType::F16 => self.cuda::<half::f16>(s1, l1, s2, l2),
+            d => candle_core::bail!("{}: bf16 or f16 only, got {d:?}", self.name()),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl Add8 {
+    fn cuda<T: Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let n = l1.shape().elem_count();
@@ -680,11 +878,11 @@ impl CustomOp2 for Add8 {
             candle_core::bail!("add8: {:?} vs {:?} (contiguous bf16, multiple of 8)", l1.dims(), l2.dims());
         }
         let dev = &s1.device;
-        let x = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
-        let y = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
+        let x = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
+        let y = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
         // SAFETY: every element is written by the kernel.
-        let out = unsafe { dev.alloc::<bf16>(n)? };
-        let func = dev.get_or_load_custom_func("add8_bf16", "brain_fused", PTX)?;
+        let out = unsafe { dev.alloc::<T>(n)? };
+        let func = dev.get_or_load_custom_func(&format!("add8{}", T::SFX), "brain_fused", PTX)?;
         let n8 = (n / 8) as u64;
         let mut bl = func.builder();
         bl.arg(&x).arg(&y).arg(&out).arg(&n8);
@@ -735,6 +933,25 @@ impl CustomOp3 for LayerNormOp {
         s3: &candle_core::CudaStorage,
         l3: &Layout,
     ) -> Result<(candle_core::CudaStorage, Shape)> {
+        match candle_core::backend::BackendStorage::dtype(s1) {
+            candle_core::DType::BF16 => self.cuda::<bf16>(s1, l1, s2, l2, s3, l3),
+            candle_core::DType::F16 => self.cuda::<half::f16>(s1, l1, s2, l2, s3, l3),
+            d => candle_core::bail!("{}: bf16 or f16 only, got {d:?}", self.name()),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl LayerNormOp {
+    fn cuda<T: Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+        s3: &candle_core::CudaStorage,
+        l3: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let cols = l2.shape().elem_count();
@@ -743,12 +960,12 @@ impl CustomOp3 for LayerNormOp {
         }
         let n = l1.shape().elem_count();
         let dev = &s1.device;
-        let x = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);
-        let w = s2.as_cuda_slice::<bf16>()?.slice(l2.start_offset()..);
-        let b = s3.as_cuda_slice::<bf16>()?.slice(l3.start_offset()..);
+        let x = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
+        let w = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
+        let b = s3.as_cuda_slice::<T>()?.slice(l3.start_offset()..);
         // SAFETY: every element is written by the kernel.
-        let out = unsafe { dev.alloc::<bf16>(n)? };
-        let func = dev.get_or_load_custom_func("layer_norm_bf16", "brain_fused", PTX)?;
+        let out = unsafe { dev.alloc::<T>(n)? };
+        let func = dev.get_or_load_custom_func(&format!("layer_norm{}", T::SFX), "brain_fused", PTX)?;
         let c = cols as u32;
         let mut bl = func.builder();
         bl.arg(&x).arg(&w).arg(&b).arg(&out).arg(&c).arg(&self.eps);

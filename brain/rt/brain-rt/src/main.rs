@@ -257,6 +257,9 @@ fn main() -> ExitCode {
         eprintln!("error: {e}");
         return ExitCode::from(2);
     }
+    // f16 matmuls accumulate in f16 (cuBLAS CUBLAS_COMPUTE_16F), as TensorRT does: 1.83x on a VLM layer's matmuls on
+    // the 3060 (results/nsys_rtx3060_2026-10-26). Only affects --dtype f16. BRAIN_F16_ACC32=1 keeps f32 accumulation.
+    candle_core::cuda::set_gemm_reduced_precision_f16(std::env::var("BRAIN_F16_ACC32").map_or(true, |v| v != "1"));
     match Cli::parse().cmd {
         Cmd::Inspect { dir, inventory } => {
             let (w, inv) = match (Weights::open(&dir), Inventory::load(&inventory)) {

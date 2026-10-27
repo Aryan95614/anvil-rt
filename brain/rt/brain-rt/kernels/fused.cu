@@ -1,15 +1,39 @@
 // Fused element-wise kernels for brain-rt (bf16 in/out, f32 math, one rounding). Each replaces several candle ops
 // that each made a full pass over memory (measured on the Orin: RMSNorm 4.4 ms, gelu then multiply 7.9 ms per layer).
 #include <cuda_bf16.h>
+#include <cuda_fp16.h>
+
+// One 16-bit element type (bf16 or f16), its pair type and conversions.
+template <class E> struct Half16;
+template <> struct Half16<__nv_bfloat16> {
+    using T2 = __nv_bfloat162;
+    static __device__ __forceinline__ float f(__nv_bfloat16 x) { return __bfloat162float(x); }
+    static __device__ __forceinline__ __nv_bfloat16 r(float x) { return __float2bfloat16_rn(x); }
+    static __device__ __forceinline__ __nv_bfloat16 rd(float x) { return __float2bfloat16(x); }
+    static __device__ __forceinline__ float2 f2(T2 x) { return __bfloat1622float2(x); }
+    static __device__ __forceinline__ T2 r2(float a, float b) { return __floats2bfloat162_rn(a, b); }
+    static __device__ __forceinline__ T2 pair(__nv_bfloat16 a, __nv_bfloat16 b) { return __halves2bfloat162(a, b); }
+};
+template <> struct Half16<__half> {
+    using T2 = __half2;
+    static __device__ __forceinline__ float f(__half x) { return __half2float(x); }
+    static __device__ __forceinline__ __half r(float x) { return __float2half_rn(x); }
+    static __device__ __forceinline__ __half rd(float x) { return __float2half(x); }
+    static __device__ __forceinline__ float2 f2(T2 x) { return __half22float2(x); }
+    static __device__ __forceinline__ T2 r2(float a, float b) { return __floats2half2_rn(a, b); }
+    static __device__ __forceinline__ T2 pair(__half a, __half b) { return __halves2half2(a, b); }
+};
+// `extern "C"` entry points: <name>_bf16 and <name>_f16 per template below.
 
 // Gemma RMSNorm, one block per row: out = x * rsqrt(mean(x^2) + eps) * (1 + w).
-extern "C" __global__ void rmsnorm_bf16(const __nv_bfloat16* __restrict__ x, const __nv_bfloat16* __restrict__ w,
-                                        __nv_bfloat16* __restrict__ out, unsigned int cols, float eps) {
-    const __nv_bfloat16* xr = x + (size_t)blockIdx.x * cols;
-    __nv_bfloat16* outr = out + (size_t)blockIdx.x * cols;
+template <class E>
+__device__ __forceinline__ void rmsnorm_impl(const E* __restrict__ x, const E* __restrict__ w,
+                                        E* __restrict__ out, unsigned int cols, float eps) {
+    const E* xr = x + (size_t)blockIdx.x * cols;
+    E* outr = out + (size_t)blockIdx.x * cols;
     float ss = 0.f;
     for (unsigned int c = threadIdx.x; c < cols; c += blockDim.x) {
-        const float v = __bfloat162float(xr[c]);
+        const float v = Half16<E>::f(xr[c]);
         ss += v * v;
     }
     __shared__ float warp_sums[32];
@@ -24,23 +48,29 @@ extern "C" __global__ void rmsnorm_bf16(const __nv_bfloat16* __restrict__ x, con
     __syncthreads();
     const float r = rsqrtf(warp_sums[0] / cols + eps);
     for (unsigned int c = threadIdx.x; c < cols; c += blockDim.x)
-        outr[c] = __float2bfloat16_rn(__bfloat162float(xr[c]) * r * (1.f + __bfloat162float(w[c])));
+        outr[c] = Half16<E>::r(Half16<E>::f(xr[c]) * r * (1.f + Half16<E>::f(w[c])));
 }
+extern "C" __global__ void rmsnorm_bf16(const __nv_bfloat16* __restrict__ x, const __nv_bfloat16* __restrict__ w, __nv_bfloat16* __restrict__ out, unsigned int cols, float eps) { rmsnorm_impl<__nv_bfloat16>(x, w, out, cols, eps); }
+extern "C" __global__ void rmsnorm_f16(const __half* __restrict__ x, const __half* __restrict__ w, __half* __restrict__ out, unsigned int cols, float eps) { rmsnorm_impl<__half>(x, w, out, cols, eps); }
 
 // Gemma MLP's middle: out = gelu_tanh(gate) * up.
-extern "C" __global__ void geglu_bf16(const __nv_bfloat16* __restrict__ g, const __nv_bfloat16* __restrict__ u,
-                                      __nv_bfloat16* __restrict__ out, unsigned long long n) {
+template <class E>
+__device__ __forceinline__ void geglu_impl(const E* __restrict__ g, const E* __restrict__ u,
+                                      E* __restrict__ out, unsigned long long n) {
     for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n; i += (size_t)blockDim.x * gridDim.x) {
-        const float x = __bfloat162float(g[i]);
+        const float x = Half16<E>::f(g[i]);
         const float y = 0.5f * x * (1.f + tanhf(0.7978845608028654f * (x + 0.044715f * x * x * x)));
-        out[i] = __float2bfloat16_rn(y * __bfloat162float(u[i]));
+        out[i] = Half16<E>::r(y * Half16<E>::f(u[i]));
     }
 }
+extern "C" __global__ void geglu_bf16(const __nv_bfloat16* __restrict__ g, const __nv_bfloat16* __restrict__ u, __nv_bfloat16* __restrict__ out, unsigned long long n) { geglu_impl<__nv_bfloat16>(g, u, out, n); }
+extern "C" __global__ void geglu_f16(const __half* __restrict__ g, const __half* __restrict__ u, __half* __restrict__ out, unsigned long long n) { geglu_impl<__half>(g, u, out, n); }
 
 // Rotary embedding (rotate-half layout) fused with the head transpose: x is read through its strides (a projection's
 // (B,T,H,D) memory viewed as (B,H,T,D)) and written contiguous (B,H,T,D). cos/sin are f32 (B,T,D).
-extern "C" __global__ void rope_bf16(const __nv_bfloat16* __restrict__ x, const float* __restrict__ cos,
-                                     const float* __restrict__ sin, __nv_bfloat16* __restrict__ out, unsigned int B,
+template <class E>
+__device__ __forceinline__ void rope_impl(const E* __restrict__ x, const float* __restrict__ cos,
+                                     const float* __restrict__ sin, E* __restrict__ out, unsigned int B,
                                      unsigned int H, unsigned int T, unsigned int D, long long sb, long long sh,
                                      long long st, long long sd, unsigned int token_major) {
     // token_major: write (B,T,H,D) instead of (B,H,T,D), the layout one-KV-head attention can use without a
@@ -52,24 +82,27 @@ extern "C" __global__ void rope_bf16(const __nv_bfloat16* __restrict__ x, const 
     const unsigned int h = token_major ? row % H : (row / T) % H;
     const unsigned int b = row / (H * T);
     const long long base = b * sb + h * sh + t * st;
-    const float xi = __bfloat162float(x[base + d * sd]);
-    const float xr = d < half ? -__bfloat162float(x[base + (d + half) * sd]) : __bfloat162float(x[base + (d - half) * sd]);
+    const float xi = Half16<E>::f(x[base + d * sd]);
+    const float xr = d < half ? -Half16<E>::f(x[base + (d + half) * sd]) : Half16<E>::f(x[base + (d - half) * sd]);
     const size_t cs = ((size_t)b * T + t) * D + d;
-    out[(size_t)row * D + d] = __float2bfloat16_rn(xi * cos[cs] + xr * sin[cs]);
+    out[(size_t)row * D + d] = Half16<E>::r(xi * cos[cs] + xr * sin[cs]);
 }
+extern "C" __global__ void rope_bf16(const __nv_bfloat16* __restrict__ x, const float* __restrict__ cos, const float* __restrict__ sin, __nv_bfloat16* __restrict__ out, unsigned int B, unsigned int H, unsigned int T, unsigned int D, long long sb, long long sh, long long st, long long sd, unsigned int token_major) { rope_impl<__nv_bfloat16>(x, cos, sin, out, B, H, T, D, sb, sh, st, sd, token_major); }
+extern "C" __global__ void rope_f16(const __half* __restrict__ x, const float* __restrict__ cos, const float* __restrict__ sin, __half* __restrict__ out, unsigned int B, unsigned int H, unsigned int T, unsigned int D, long long sb, long long sh, long long st, long long sd, unsigned int token_major) { rope_impl<__half>(x, cos, sin, out, B, H, T, D, sb, sh, st, sd, token_major); }
 
 #define SOFTMAX_REG 8  // logits kept in registers per thread: rows up to 8 x 256 = 2048 keys
 
 // Attention probabilities for one-KV-head attention with the H query heads stacked: raw is (B, H*T, S) = q @ k^T,
 // mask (B, T, S) with 1 = may attend. out = softmax(raw * scale + (mask ? 0 : mask_value)) per row, f32 math.
-extern "C" __global__ void masked_softmax_bf16(const __nv_bfloat16* __restrict__ raw, const float* __restrict__ mask,
-                                               __nv_bfloat16* __restrict__ out, unsigned int H, unsigned int T,
+template <class E>
+__device__ __forceinline__ void masked_softmax_impl(const E* __restrict__ raw, const float* __restrict__ mask,
+                                               E* __restrict__ out, unsigned int H, unsigned int T,
                                                unsigned int S, float scale, float mask_value, unsigned int token_major) {
     // Rows are (head, token) pairs: head-major (h * T + t) or token-major (t * H + h).
     const size_t row = blockIdx.x;
     const size_t b = row / ((size_t)H * T);
     const unsigned int t = token_major ? (row % ((size_t)H * T)) / H : (row % ((size_t)H * T)) % T;
-    const __nv_bfloat16* r = raw + row * S;
+    const E* r = raw + row * S;
     const float* m = mask + (b * T + t) * S;
     __shared__ float red[32];
     if (S <= SOFTMAX_REG * blockDim.x) {
@@ -80,7 +113,7 @@ extern "C" __global__ void masked_softmax_bf16(const __nv_bfloat16* __restrict__
 #pragma unroll
         for (int j = 0; j < SOFTMAX_REG; j++) {
             const unsigned int s = threadIdx.x + j * blockDim.x;
-            v[j] = s < S ? __bfloat162float(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value) : -INFINITY;
+            v[j] = s < S ? Half16<E>::f(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value) : -INFINITY;
             mx = fmaxf(mx, v[j]);
         }
         for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffff, mx, o));
@@ -113,13 +146,13 @@ extern "C" __global__ void masked_softmax_bf16(const __nv_bfloat16* __restrict__
 #pragma unroll
         for (int j = 0; j < SOFTMAX_REG; j++) {
             const unsigned int s = threadIdx.x + j * blockDim.x;
-            if (s < S) out[row * S + s] = __float2bfloat16_rn(v[j] * inv);
+            if (s < S) out[row * S + s] = Half16<E>::r(v[j] * inv);
         }
         return;
     }
     float mx = -INFINITY;
     for (unsigned int s = threadIdx.x; s < S; s += blockDim.x)
-        mx = fmaxf(mx, __bfloat162float(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value));
+        mx = fmaxf(mx, Half16<E>::f(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value));
     for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffff, mx, o));
     if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = mx;
     __syncthreads();
@@ -133,7 +166,7 @@ extern "C" __global__ void masked_softmax_bf16(const __nv_bfloat16* __restrict__
     __syncthreads();
     float sum = 0.f;
     for (unsigned int s = threadIdx.x; s < S; s += blockDim.x)
-        sum += __expf(__bfloat162float(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value) - mx);
+        sum += __expf(Half16<E>::f(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value) - mx);
     for (int o = 16; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffff, sum, o);
     if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = sum;
     __syncthreads();
@@ -145,68 +178,80 @@ extern "C" __global__ void masked_softmax_bf16(const __nv_bfloat16* __restrict__
     __syncthreads();
     const float inv = 1.f / red[0];
     for (unsigned int s = threadIdx.x; s < S; s += blockDim.x)
-        out[row * S + s] = __float2bfloat16_rn(
-            __expf(__bfloat162float(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value) - mx) * inv);
+        out[row * S + s] = Half16<E>::r(
+            __expf(Half16<E>::f(r[s]) * scale + (m[s] > 0.5f ? 0.f : mask_value) - mx) * inv);
 }
+extern "C" __global__ void masked_softmax_bf16(const __nv_bfloat16* __restrict__ raw, const float* __restrict__ mask, __nv_bfloat16* __restrict__ out, unsigned int H, unsigned int T, unsigned int S, float scale, float mask_value, unsigned int token_major) { masked_softmax_impl<__nv_bfloat16>(raw, mask, out, H, T, S, scale, mask_value, token_major); }
+extern "C" __global__ void masked_softmax_f16(const __half* __restrict__ raw, const float* __restrict__ mask, __half* __restrict__ out, unsigned int H, unsigned int T, unsigned int S, float scale, float mask_value, unsigned int token_major) { masked_softmax_impl<__half>(raw, mask, out, H, T, S, scale, mask_value, token_major); }
 
 // Linear-layer epilogues, one pass instead of candle's generic broadcast kernels (which run at ~10 GB/s on the
 // Orin): out = act(y + bias[col]) and out = res + (y + bias[col]). The arithmetic is candle's own bf16 sequence (each
 // op rounded to bf16, gelu = candle's gelu_fwd<bf16>), so results are bit-identical to y.broadcast_add(b).gelu() and
 // res + y.broadcast_add(b). Two columns per thread (cols must be even).
-__device__ __forceinline__ __nv_bfloat16 gelu_candle_bf16(__nv_bfloat16 x) {
-    const __nv_bfloat16 x_sq = x * x;
-    const __nv_bfloat16 x_cube = x_sq * x;
-    const __nv_bfloat16 alpha = x + static_cast<__nv_bfloat16>(0.044715) * x_cube;
-    const __nv_bfloat16 t = __float2bfloat16(tanhf(__bfloat162float(static_cast<__nv_bfloat16>(M_2_SQRTPI * M_SQRT1_2) * alpha)));
-    return static_cast<__nv_bfloat16>(0.5) * x * (static_cast<__nv_bfloat16>(1.0) + t);
+template <class E>
+__device__ __forceinline__ E gelu_candle(E x) {
+    const E x_sq = x * x;
+    const E x_cube = x_sq * x;
+    const E alpha = x + static_cast<E>(0.044715) * x_cube;
+    const E t = Half16<E>::rd(tanhf(Half16<E>::f(static_cast<E>(M_2_SQRTPI * M_SQRT1_2) * alpha)));
+    return static_cast<E>(0.5) * x * (static_cast<E>(1.0) + t);
 }
 
-extern "C" __global__ void bias_act_bf16(const __nv_bfloat16* __restrict__ y, const __nv_bfloat16* __restrict__ bias,
-                                         __nv_bfloat16* __restrict__ out, unsigned long long n, unsigned int cols,
+template <class E>
+__device__ __forceinline__ void bias_act_impl(const E* __restrict__ y, const E* __restrict__ bias,
+                                         E* __restrict__ out, unsigned long long n, unsigned int cols,
                                          unsigned int gelu) {
     const size_t n2 = n / 2;
     for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n2; i += (size_t)blockDim.x * gridDim.x) {
         const unsigned int c = (unsigned int)((i * 2) % cols);
-        __nv_bfloat16 a = y[2 * i] + bias[c], b = y[2 * i + 1] + bias[c + 1];
+        E a = y[2 * i] + bias[c], b = y[2 * i + 1] + bias[c + 1];
         if (gelu) {
-            a = gelu_candle_bf16(a);
-            b = gelu_candle_bf16(b);
+            a = gelu_candle<E>(a);
+            b = gelu_candle<E>(b);
         }
-        reinterpret_cast<__nv_bfloat162*>(out)[i] = __halves2bfloat162(a, b);
+        reinterpret_cast<typename Half16<E>::T2*>(out)[i] = Half16<E>::pair(a, b);
     }
 }
+extern "C" __global__ void bias_act_bf16(const __nv_bfloat16* __restrict__ y, const __nv_bfloat16* __restrict__ bias, __nv_bfloat16* __restrict__ out, unsigned long long n, unsigned int cols, unsigned int gelu) { bias_act_impl<__nv_bfloat16>(y, bias, out, n, cols, gelu); }
+extern "C" __global__ void bias_act_f16(const __half* __restrict__ y, const __half* __restrict__ bias, __half* __restrict__ out, unsigned long long n, unsigned int cols, unsigned int gelu) { bias_act_impl<__half>(y, bias, out, n, cols, gelu); }
 
-extern "C" __global__ void bias_residual_bf16(const __nv_bfloat16* __restrict__ y, const __nv_bfloat16* __restrict__ bias,
-                                              const __nv_bfloat16* __restrict__ res, __nv_bfloat16* __restrict__ out,
+template <class E>
+__device__ __forceinline__ void bias_residual_impl(const E* __restrict__ y, const E* __restrict__ bias,
+                                              const E* __restrict__ res, E* __restrict__ out,
                                               unsigned long long n, unsigned int cols) {
     const size_t n2 = n / 2;
     for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n2; i += (size_t)blockDim.x * gridDim.x) {
         const unsigned int c = (unsigned int)((i * 2) % cols);
-        const __nv_bfloat16 a = res[2 * i] + (y[2 * i] + bias[c]), b = res[2 * i + 1] + (y[2 * i + 1] + bias[c + 1]);
-        reinterpret_cast<__nv_bfloat162*>(out)[i] = __halves2bfloat162(a, b);
+        const E a = res[2 * i] + (y[2 * i] + bias[c]), b = res[2 * i + 1] + (y[2 * i + 1] + bias[c + 1]);
+        reinterpret_cast<typename Half16<E>::T2*>(out)[i] = Half16<E>::pair(a, b);
     }
 }
+extern "C" __global__ void bias_residual_bf16(const __nv_bfloat16* __restrict__ y, const __nv_bfloat16* __restrict__ bias, const __nv_bfloat16* __restrict__ res, __nv_bfloat16* __restrict__ out, unsigned long long n, unsigned int cols) { bias_residual_impl<__nv_bfloat16>(y, bias, res, out, n, cols); }
+extern "C" __global__ void bias_residual_f16(const __half* __restrict__ y, const __half* __restrict__ bias, const __half* __restrict__ res, __half* __restrict__ out, unsigned long long n, unsigned int cols) { bias_residual_impl<__half>(y, bias, res, out, n, cols); }
 
 // geglu_bf16 with 16-byte loads and stores: 8 elements per thread (n must be a multiple of 8). Same math per element
 // (f32, one rounding), so bit-identical to geglu_bf16; the scalar version moved 2 bytes per load (~26 GB/s).
-extern "C" __global__ void geglu8_bf16(const uint4* __restrict__ g, const uint4* __restrict__ u, uint4* __restrict__ out,
+template <class E>
+__device__ __forceinline__ void geglu8_impl(const uint4* __restrict__ g, const uint4* __restrict__ u, uint4* __restrict__ out,
                                        unsigned long long n8) {
     for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n8; i += (size_t)blockDim.x * gridDim.x) {
         const uint4 gv = g[i], uv = u[i];
-        const __nv_bfloat162* g2 = reinterpret_cast<const __nv_bfloat162*>(&gv);
-        const __nv_bfloat162* u2 = reinterpret_cast<const __nv_bfloat162*>(&uv);
+        const typename Half16<E>::T2* g2 = reinterpret_cast<const typename Half16<E>::T2*>(&gv);
+        const typename Half16<E>::T2* u2 = reinterpret_cast<const typename Half16<E>::T2*>(&uv);
         uint4 ov;
-        __nv_bfloat162* o2 = reinterpret_cast<__nv_bfloat162*>(&ov);
+        typename Half16<E>::T2* o2 = reinterpret_cast<typename Half16<E>::T2*>(&ov);
 #pragma unroll
         for (int j = 0; j < 4; j++) {
-            const float2 x = __bfloat1622float2(g2[j]), up = __bfloat1622float2(u2[j]);
+            const float2 x = Half16<E>::f2(g2[j]), up = Half16<E>::f2(u2[j]);
             const float a = 0.5f * x.x * (1.f + tanhf(0.7978845608028654f * (x.x + 0.044715f * x.x * x.x * x.x)));
             const float b = 0.5f * x.y * (1.f + tanhf(0.7978845608028654f * (x.y + 0.044715f * x.y * x.y * x.y)));
-            o2[j] = __floats2bfloat162_rn(a * up.x, b * up.y);
+            o2[j] = Half16<E>::r2(a * up.x, b * up.y);
         }
         out[i] = ov;
     }
 }
+extern "C" __global__ void geglu8_bf16(const uint4* __restrict__ g, const uint4* __restrict__ u, uint4* __restrict__ out, unsigned long long n8) { geglu8_impl<__nv_bfloat16>(g, u, out, n8); }
+extern "C" __global__ void geglu8_f16(const uint4* __restrict__ g, const uint4* __restrict__ u, uint4* __restrict__ out, unsigned long long n8) { geglu8_impl<__half>(g, u, out, n8); }
 
 // SigLIP self-attention (no mask), fused, on the tensor cores: q, k, v are the projections' own (B, T, H*72) layout and
 // out is written in the same layout, so the head split/merge copies, the scale pass and the separate softmax are gone.
@@ -223,17 +268,18 @@ using namespace nvcuda;
 #define SA_KC 32
 #define SA_SLD 36  // f32 score row stride (16 rows of 32 would all sit on one bank)
 #define SA_PLD 40  // bf16 probability row stride
-extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__ k,
-                                            const __nv_bfloat16* __restrict__ v, __nv_bfloat16* __restrict__ out,
+template <class E>
+__device__ __forceinline__ void siglip_attn_impl(const E* __restrict__ q, const E* __restrict__ k,
+                                            const E* __restrict__ v, E* __restrict__ out,
                                             unsigned int T, unsigned int H, float scale) {
     // Q (64 rows), K and V chunks (32 rows) at stride 88 bf16 = 22.5 KB, reused for the f32 output (4 x 16 x 80).
     __shared__ __align__(32) unsigned char sbuf[(64 + 2 * SA_KC) * SA_LD * 2];
-    __nv_bfloat16 (*qs)[SA_LD] = reinterpret_cast<__nv_bfloat16 (*)[SA_LD]>(sbuf);
-    __nv_bfloat16 (*ks)[SA_LD] = reinterpret_cast<__nv_bfloat16 (*)[SA_LD]>(sbuf + 64 * SA_LD * 2);
-    __nv_bfloat16 (*vs)[SA_LD] = reinterpret_cast<__nv_bfloat16 (*)[SA_LD]>(sbuf + (64 + SA_KC) * SA_LD * 2);
+    E (*qs)[SA_LD] = reinterpret_cast<E (*)[SA_LD]>(sbuf);
+    E (*ks)[SA_LD] = reinterpret_cast<E (*)[SA_LD]>(sbuf + 64 * SA_LD * 2);
+    E (*vs)[SA_LD] = reinterpret_cast<E (*)[SA_LD]>(sbuf + (64 + SA_KC) * SA_LD * 2);
     float (*os)[16][SA_DP] = reinterpret_cast<float (*)[16][SA_DP]>(sbuf);
     __shared__ __align__(32) float ss[4][16][SA_SLD];
-    __shared__ __align__(32) __nv_bfloat16 ps[4][16][SA_PLD];
+    __shared__ __align__(32) E ps[4][16][SA_PLD];
     const unsigned int warp = threadIdx.x / 32, lane = threadIdx.x % 32;
     const unsigned int b = blockIdx.z, h = blockIdx.y, t0 = blockIdx.x * 64;
     const size_t row = (size_t)H * SA_D;
@@ -241,7 +287,7 @@ extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q,
     const uint4 z4 = make_uint4(0, 0, 0, 0);
     // A row of one head is 72 bf16 = 9 x 16 bytes (16-byte aligned: head offsets are multiples of 144 B); one more
     // zero vector pads it to 80.
-    auto load_rows = [&](const __nv_bfloat16* src, __nv_bfloat16 (*dst)[SA_LD], unsigned int r0, unsigned int n) {
+    auto load_rows = [&](const E* src, E (*dst)[SA_LD], unsigned int r0, unsigned int n) {
         for (unsigned int e = threadIdx.x; e < n * 10; e += blockDim.x) {
             const unsigned int r = e / 10, c = e % 10;
             const uint4 x = c < 9 ? reinterpret_cast<const uint4*>(src + base + (r0 + r) * row)[c] : z4;
@@ -250,7 +296,7 @@ extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q,
     };
     load_rows(q, qs, t0, 64);
     __syncthreads();
-    wmma::fragment<wmma::matrix_a, 16, 16, 16, __nv_bfloat16, wmma::row_major> qf[SA_DP / 16];
+    wmma::fragment<wmma::matrix_a, 16, 16, 16, E, wmma::row_major> qf[SA_DP / 16];
 #pragma unroll
     for (int kk = 0; kk < SA_DP / 16; kk++) wmma::load_matrix_sync(qf[kk], &qs[warp * 16][kk * 16], SA_LD);
 
@@ -273,7 +319,7 @@ extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q,
                 wmma::fill_fragment(sf, 0.f);
 #pragma unroll
                 for (int kk = 0; kk < SA_DP / 16; kk++) {
-                    wmma::fragment<wmma::matrix_b, 16, 16, 16, __nv_bfloat16, wmma::col_major> kf;
+                    wmma::fragment<wmma::matrix_b, 16, 16, 16, E, wmma::col_major> kf;
                     wmma::load_matrix_sync(kf, &ks[n * 16][kk * 16], SA_LD);
                     wmma::mma_sync(sf, qf[kk], kf, sf);
                 }
@@ -291,16 +337,16 @@ extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q,
                 l = l * __expf(m - mn) + cs;
                 m = mn;
             } else {
-                for (int c = 0; c < 16; c++) ps[warp][r][c0 + c] = __float2bfloat16(__expf(ss[warp][r][c0 + c] * scale - m));
+                for (int c = 0; c < 16; c++) ps[warp][r][c0 + c] = Half16<E>::rd(__expf(ss[warp][r][c0 + c] * scale - m));
                 __syncwarp();
                 // O (16 x 80) += P (16 x 32) V_chunk (32 x 80)
 #pragma unroll
                 for (int kk = 0; kk < SA_KC / 16; kk++) {
-                    wmma::fragment<wmma::matrix_a, 16, 16, 16, __nv_bfloat16, wmma::row_major> pf;
+                    wmma::fragment<wmma::matrix_a, 16, 16, 16, E, wmma::row_major> pf;
                     wmma::load_matrix_sync(pf, &ps[warp][0][kk * 16], SA_PLD);
 #pragma unroll
                     for (int n = 0; n < SA_DP / 16; n++) {
-                        wmma::fragment<wmma::matrix_b, 16, 16, 16, __nv_bfloat16, wmma::row_major> vf;
+                        wmma::fragment<wmma::matrix_b, 16, 16, 16, E, wmma::row_major> vf;
                         wmma::load_matrix_sync(vf, &vs[kk * 16][n * 16], SA_LD);
                         wmma::mma_sync(of[n], pf, vf, of[n]);
                     }
@@ -314,22 +360,25 @@ extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q,
     __syncwarp();
     const float inv = 1.f / l;
     for (int c = c0 / 16 * 40; c < c0 / 16 * 40 + 40; c++)
-        if (c < SA_D) out[base + (t0 + warp * 16 + r) * row + c] = __float2bfloat16_rn(os[warp][r][c] * inv);
+        if (c < SA_D) out[base + (t0 + warp * 16 + r) * row + c] = Half16<E>::r(os[warp][r][c] * inv);
 }
+extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__ k, const __nv_bfloat16* __restrict__ v, __nv_bfloat16* __restrict__ out, unsigned int T, unsigned int H, float scale) { siglip_attn_impl<__nv_bfloat16>(q, k, v, out, T, H, scale); }
+extern "C" __global__ void siglip_attn_f16(const __half* __restrict__ q, const __half* __restrict__ k, const __half* __restrict__ v, __half* __restrict__ out, unsigned int T, unsigned int H, float scale) { siglip_attn_impl<__half>(q, k, v, out, T, H, scale); }
 
 // Action expert's adaptive RMSNorm in one pass (LeRobot PiGemmaRMSNorm): m = dense(cond) is (B, 3W) bf16 = [scale,
 // shift, gate]; out = x / sqrt(mean(x^2) + eps) * (1 + scale) + shift, f32 math, one rounding; x (B*T, W) bf16,
 // rows of batch b = row / T. The candle version ran ~8 small f32 kernels per norm (36 norms per denoising step).
-extern "C" __global__ void ada_rms_norm_bf16(const __nv_bfloat16* __restrict__ x, const __nv_bfloat16* __restrict__ m,
-                                             __nv_bfloat16* __restrict__ out, unsigned int W, unsigned int T,
+template <class E>
+__device__ __forceinline__ void ada_rms_norm_impl(const E* __restrict__ x, const E* __restrict__ m,
+                                             E* __restrict__ out, unsigned int W, unsigned int T,
                                              float eps) {
     const size_t row = blockIdx.x;
-    const __nv_bfloat16* xr = x + row * W;
-    const __nv_bfloat16* mb = m + (row / T) * 3 * (size_t)W;
+    const E* xr = x + row * W;
+    const E* mb = m + (row / T) * 3 * (size_t)W;
     __shared__ float red[32];
     float ss = 0.f;
     for (unsigned int c = threadIdx.x; c < W; c += blockDim.x) {
-        const float v = __bfloat162float(xr[c]);
+        const float v = Half16<E>::f(xr[c]);
         ss += v * v;
     }
     for (int o = 16; o > 0; o >>= 1) ss += __shfl_xor_sync(0xffffffff, ss, o);
@@ -343,59 +392,68 @@ extern "C" __global__ void ada_rms_norm_bf16(const __nv_bfloat16* __restrict__ x
     __syncthreads();
     const float rms = sqrtf(red[0] / W + eps);
     for (unsigned int c = threadIdx.x; c < W; c += blockDim.x) {
-        const float scale = __bfloat162float(mb[c]), shift = __bfloat162float(mb[W + c]);
-        out[row * W + c] = __float2bfloat16_rn(__bfloat162float(xr[c]) / rms * (scale + 1.f) + shift);
+        const float scale = Half16<E>::f(mb[c]), shift = Half16<E>::f(mb[W + c]);
+        out[row * W + c] = Half16<E>::r(Half16<E>::f(xr[c]) / rms * (scale + 1.f) + shift);
     }
 }
+extern "C" __global__ void ada_rms_norm_bf16(const __nv_bfloat16* __restrict__ x, const __nv_bfloat16* __restrict__ m, __nv_bfloat16* __restrict__ out, unsigned int W, unsigned int T, float eps) { ada_rms_norm_impl<__nv_bfloat16>(x, m, out, W, T, eps); }
+extern "C" __global__ void ada_rms_norm_f16(const __half* __restrict__ x, const __half* __restrict__ m, __half* __restrict__ out, unsigned int W, unsigned int T, float eps) { ada_rms_norm_impl<__half>(x, m, out, W, T, eps); }
 
 // x + y * gate (gate (B, W) broadcast over the T rows of each batch): candle's bf16 sequence (multiply rounded, then
 // add rounded), so bit-identical to x + y.broadcast_mul(gate). Two columns per thread.
-extern "C" __global__ void gated_residual_bf16(const __nv_bfloat16* __restrict__ x, const __nv_bfloat16* __restrict__ y,
-                                               const __nv_bfloat16* __restrict__ g, __nv_bfloat16* __restrict__ out,
+template <class E>
+__device__ __forceinline__ void gated_residual_impl(const E* __restrict__ x, const E* __restrict__ y,
+                                               const E* __restrict__ g, E* __restrict__ out,
                                                unsigned long long n, unsigned int W, unsigned int T) {
     for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n / 2; i += (size_t)blockDim.x * gridDim.x) {
         const size_t e = 2 * i, row = e / W;
         const unsigned int c = e % W;
-        const __nv_bfloat16* gb = g + (row / T) * W;
-        const __nv_bfloat16 a = x[e] + y[e] * gb[c], b = x[e + 1] + y[e + 1] * gb[c + 1];
-        reinterpret_cast<__nv_bfloat162*>(out)[i] = __halves2bfloat162(a, b);
+        const E* gb = g + (row / T) * W;
+        const E a = x[e] + y[e] * gb[c], b = x[e + 1] + y[e + 1] * gb[c + 1];
+        reinterpret_cast<typename Half16<E>::T2*>(out)[i] = Half16<E>::pair(a, b);
     }
 }
+extern "C" __global__ void gated_residual_bf16(const __nv_bfloat16* __restrict__ x, const __nv_bfloat16* __restrict__ y, const __nv_bfloat16* __restrict__ g, __nv_bfloat16* __restrict__ out, unsigned long long n, unsigned int W, unsigned int T) { gated_residual_impl<__nv_bfloat16>(x, y, g, out, n, W, T); }
+extern "C" __global__ void gated_residual_f16(const __half* __restrict__ x, const __half* __restrict__ y, const __half* __restrict__ g, __half* __restrict__ out, unsigned long long n, unsigned int W, unsigned int T) { gated_residual_impl<__half>(x, y, g, out, n, W, T); }
 
 // x + y for same-shape contiguous bf16 tensors, 8 elements per thread through 16-byte loads (candle's add ran at
 // ~14 GB/s on the Orin). bf16 add = exact sum rounded to nearest, as candle's operator+, so bit-identical.
-extern "C" __global__ void add8_bf16(const uint4* __restrict__ x, const uint4* __restrict__ y, uint4* __restrict__ out,
+template <class E>
+__device__ __forceinline__ void add8_impl(const uint4* __restrict__ x, const uint4* __restrict__ y, uint4* __restrict__ out,
                                      unsigned long long n8) {
     for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n8; i += (size_t)blockDim.x * gridDim.x) {
         const uint4 a = x[i], b = y[i];
-        const __nv_bfloat162* a2 = reinterpret_cast<const __nv_bfloat162*>(&a);
-        const __nv_bfloat162* b2 = reinterpret_cast<const __nv_bfloat162*>(&b);
+        const typename Half16<E>::T2* a2 = reinterpret_cast<const typename Half16<E>::T2*>(&a);
+        const typename Half16<E>::T2* b2 = reinterpret_cast<const typename Half16<E>::T2*>(&b);
         uint4 o;
-        __nv_bfloat162* o2 = reinterpret_cast<__nv_bfloat162*>(&o);
+        typename Half16<E>::T2* o2 = reinterpret_cast<typename Half16<E>::T2*>(&o);
 #pragma unroll
         for (int j = 0; j < 4; j++) o2[j] = __hadd2(a2[j], b2[j]);
         out[i] = o;
     }
 }
+extern "C" __global__ void add8_bf16(const uint4* __restrict__ x, const uint4* __restrict__ y, uint4* __restrict__ out, unsigned long long n8) { add8_impl<__nv_bfloat16>(x, y, out, n8); }
+extern "C" __global__ void add8_f16(const uint4* __restrict__ x, const uint4* __restrict__ y, uint4* __restrict__ out, unsigned long long n8) { add8_impl<__half>(x, y, out, n8); }
 
 // LayerNorm over the last dim (SigLIP): (x - mean) * rsqrt(var + eps) * w + b, f32 math, one rounding. One block of
 // 128 threads per row; each thread keeps its elements in registers, and the variance is taken around the mean (two
 // passes over registers) instead of candle's E[x^2] - E[x]^2, which loses precision. Rows up to 16 x 128 = 2048.
 #define LN_REG 16
-extern "C" __global__ void __launch_bounds__(128) layer_norm_bf16(const __nv_bfloat16* __restrict__ x,
-                                                                  const __nv_bfloat16* __restrict__ w,
-                                                                  const __nv_bfloat16* __restrict__ bias,
-                                                                  __nv_bfloat16* __restrict__ out, unsigned int cols,
+template <class E>
+__device__ __forceinline__ void layer_norm_impl(const E* __restrict__ x,
+                                                                  const E* __restrict__ w,
+                                                                  const E* __restrict__ bias,
+                                                                  E* __restrict__ out, unsigned int cols,
                                                                   float eps) {
     __shared__ float red[4];
-    const __nv_bfloat16* r = x + (size_t)blockIdx.x * cols;
+    const E* r = x + (size_t)blockIdx.x * cols;
     const unsigned int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
     float v[LN_REG];
     float sum = 0.f;
 #pragma unroll
     for (int j = 0; j < LN_REG; j++) {
         const unsigned int c = tid + j * 128;
-        v[j] = c < cols ? __bfloat162float(r[c]) : 0.f;
+        v[j] = c < cols ? Half16<E>::f(r[c]) : 0.f;
         sum += v[j];
     }
     for (int o = 16; o > 0; o >>= 1) sum += __shfl_xor_sync(0xffffffff, sum, o);
@@ -419,6 +477,8 @@ extern "C" __global__ void __launch_bounds__(128) layer_norm_bf16(const __nv_bfl
         const unsigned int c = tid + j * 128;
         if (c < cols)
             out[(size_t)blockIdx.x * cols + c] =
-                __float2bfloat16_rn((v[j] - mean) * inv * __bfloat162float(w[c]) + __bfloat162float(bias[c]));
+                Half16<E>::r((v[j] - mean) * inv * Half16<E>::f(w[c]) + Half16<E>::f(bias[c]));
     }
 }
+extern "C" __global__ void __launch_bounds__(128) layer_norm_bf16(const __nv_bfloat16* __restrict__ x, const __nv_bfloat16* __restrict__ w, const __nv_bfloat16* __restrict__ bias, __nv_bfloat16* __restrict__ out, unsigned int cols, float eps) { layer_norm_impl<__nv_bfloat16>(x, w, bias, out, cols, eps); }
+extern "C" __global__ void __launch_bounds__(128) layer_norm_f16(const __half* __restrict__ x, const __half* __restrict__ w, const __half* __restrict__ bias, __half* __restrict__ out, unsigned int cols, float eps) { layer_norm_impl<__half>(x, w, bias, out, cols, eps); }

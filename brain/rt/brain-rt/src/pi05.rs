@@ -295,7 +295,7 @@ impl Pi05 {
         let (mut x, prefix_pad, real_prefix) = self.embed_prefix(obs)?;
         // FlashInfer attention for the prefix (`flashinfer` feature, BRAIN_FLASHINFER=1): keys limited to the real
         // tokens, so no mask is needed; the padding rows' outputs are never read by a real token or the action expert.
-        let fi_real = real_prefix.filter(|_| crate::fi::enabled() && self.dtype == DType::BF16);
+        let fi_real = real_prefix.filter(|_| crate::fi::enabled() && matches!(self.dtype, DType::BF16 | DType::F16));
         device.synchronize()?;
         let images_ms = t0.elapsed().as_secs_f64() * 1e3;
         let n_prefix = x.dim(1)?;
@@ -450,7 +450,7 @@ impl RtcState {
 /// RoPE on q then one-KV-head attention: in bf16 token-major (no transpose of the result back to (B, T, H*D);
 /// `BRAIN_HEAD_MAJOR=1` restores the head-major path), else the reference path.
 fn attend(q: &Tensor, k: &Tensor, v: &Tensor, (cos, sin): (&Tensor, &Tensor), mask: &Tensor, scale: f64) -> Result<Tensor> {
-    if q.dtype() == DType::BF16 && k.dim(1)? == 1 && std::env::var_os("BRAIN_HEAD_MAJOR").is_none() {
+    if crate::fused::half16(&q) && k.dim(1)? == 1 && std::env::var_os("BRAIN_HEAD_MAJOR").is_none() {
         return crate::gemma::attention_token_major(&Rope::apply_token_major(q, cos, sin)?, k, v, mask, scale);
     }
     attention(&Rope::apply(q, cos, sin)?, k, v, mask, scale)

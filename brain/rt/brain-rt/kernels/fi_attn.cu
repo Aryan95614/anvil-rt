@@ -10,9 +10,9 @@
 
 using namespace flashinfer;
 
-extern "C" int brain_fi_prefill_bf16(const void* q, const void* k, const void* v, void* o, unsigned int qo_len,
-                                     unsigned int kv_len, unsigned int num_qo_heads, float sm_scale, void* stream) {
-    using T = nv_bfloat16;
+template <class T>
+static int prefill(const void* q, const void* k, const void* v, void* o, unsigned int qo_len, unsigned int kv_len,
+                   unsigned int num_qo_heads, float sm_scale, void* stream) {
     using Params = SinglePrefillParams<T, T, T>;
     constexpr unsigned int D = 256;
     Params p;
@@ -43,4 +43,15 @@ extern "C" int brain_fi_prefill_bf16(const void* q, const void* k, const void* v
                                                         MaskMode::kNone, DefaultAttention<false, false, false, false>,
                                                         Params>(p, /*tmp=*/nullptr, static_cast<cudaStream_t>(stream));
     return st == cudaSuccess ? 0 : static_cast<int>(st);
+}
+
+extern "C" int brain_fi_prefill_bf16(const void* q, const void* k, const void* v, void* o, unsigned int qo_len,
+                                     unsigned int kv_len, unsigned int num_qo_heads, float sm_scale, void* stream) {
+    return prefill<nv_bfloat16>(q, k, v, o, qo_len, kv_len, num_qo_heads, sm_scale, stream);
+}
+
+// The same for Anvil's f16 path.
+extern "C" int brain_fi_prefill_f16(const void* q, const void* k, const void* v, void* o, unsigned int qo_len,
+                                    unsigned int kv_len, unsigned int num_qo_heads, float sm_scale, void* stream) {
+    return prefill<half>(q, k, v, o, qo_len, kv_len, num_qo_heads, sm_scale, stream);
 }

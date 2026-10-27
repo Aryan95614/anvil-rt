@@ -18,7 +18,7 @@ impl RmsNorm {
 
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
         let dtype = x.dtype();
-        if dtype == candle_core::DType::BF16 {
+        if crate::fused::half16(x) {
             // One fused pass instead of five (crate::fused, kernels/fused.cu).
             return crate::fused::rms_norm_bf16(&x.contiguous()?, &self.weight.to_dtype(dtype)?, self.eps as f32);
         }
@@ -51,7 +51,7 @@ impl GemmaMlp {
 
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
         let (gate, up) = (self.gate_proj.forward(x)?, self.up_proj.forward(x)?);
-        let h = if gate.dtype() == candle_core::DType::BF16 {
+        let h = if crate::fused::half16(&gate) {
             crate::fused::geglu_bf16(&gate, &up)? // one pass instead of gelu then multiply
         } else {
             (gate.gelu()? * up)?
@@ -86,14 +86,14 @@ impl Rope {
     /// Applies the rotation to `x` of shape (B, H, T, head_dim).
     /// [`Rope::apply`] returning (B,T,H,D) contiguous, for [`attention_token_major`].
     pub fn apply_token_major(x: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
-        if x.dtype() == candle_core::DType::BF16 {
+        if crate::fused::half16(&x) {
             return crate::fused::rope_bf16_token_major(x, cos, sin);
         }
         Self::apply(x, cos, sin)?.transpose(1, 2)?.contiguous()
     }
 
     pub fn apply(x: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
-        if x.dtype() == candle_core::DType::BF16 {
+        if crate::fused::half16(&x) {
             return crate::fused::rope_bf16(x, cos, sin); // one pass, writes (B,H,T,D) contiguous
         }
         let half = x.dim(D::Minus1)? / 2;
@@ -125,7 +125,7 @@ pub fn attention(q: &Tensor, k: &Tensor, v: &Tensor, mask: &Tensor, scale: f64) 
         // of K/V and a contiguous right-hand side (candle's matmul on a transposed view is ~1.8x slower).
         let q = q.contiguous()?.reshape((b, h * t, d))?;
         let raw = q.matmul(&k.squeeze(1)?.t()?.contiguous()?)?;
-        let probs = if raw.dtype() == candle_core::DType::BF16 {
+        let probs = if crate::fused::half16(&raw) {
             crate::fused::masked_softmax_bf16(&raw, mask, scale, h)?
         } else {
             let bias = ((mask.to_dtype(candle_core::DType::F32)?.affine(-1.0, 1.0))? * MASK_VALUE)?
@@ -170,7 +170,7 @@ impl AdaRmsNorm {
             let (normed, gate) = self.forward(&x.reshape((b * t, 1, w))?, &cond.reshape((b * t, cond.dim(2)?))?)?;
             return Ok((normed.reshape((b, t, w))?, gate.reshape((b, t, w))?));
         }
-        if x.dtype() == candle_core::DType::BF16 && std::env::var_os("BRAIN_UNFUSED_ADARMS").is_none() {
+        if crate::fused::half16(&x) && std::env::var_os("BRAIN_UNFUSED_ADARMS").is_none() {
             // One fused pass (`fused::ada_rms_norm_bf16`) instead of ~8 small f32 kernels; same f32 math.
             let m = self.dense.forward(cond)?.contiguous()?;
             let gate = m.narrow(D::Minus1, 2 * self.dim, self.dim)?.unsqueeze(1)?.contiguous()?;
@@ -216,17 +216,17 @@ impl Norm {
 /// `x + y * gate`, or `x + y` without a gate (LeRobot `_gated_residual`).
 pub fn gated_residual(x: &Tensor, y: &Tensor, gate: Option<&Tensor>) -> Result<Tensor> {
     match gate {
-        Some(g) if g.rank() == 3 && g.dim(1)? > 1 && g.dims() == x.dims() && x.dtype() == candle_core::DType::BF16 => {
+        Some(g) if g.rank() == 3 && g.dim(1)? > 1 && g.dims() == x.dims() && crate::fused::half16(&x) => {
             // Per-token gate (real-time chunking): one token per row, as for `AdaRmsNorm::forward`.
             let (b, t, w) = x.dims3()?;
             let r = |a: &Tensor| a.contiguous()?.reshape((b * t, 1, w));
             crate::fused::gated_residual_bf16(&r(x)?, &r(y)?, &r(g)?)?.reshape((b, t, w))
         }
-        Some(g) if x.dtype() == candle_core::DType::BF16 && g.dtype() == candle_core::DType::BF16 && x.rank() == 3 => {
+        Some(g) if crate::fused::half16(&x) && g.dtype() == x.dtype() && x.rank() == 3 => {
             crate::fused::gated_residual_bf16(&x.contiguous()?, &y.contiguous()?, &g.contiguous()?)
         }
         Some(g) => x + y.broadcast_mul(g)?,
-        None if x.dtype() == candle_core::DType::BF16
+        None if crate::fused::half16(&x)
             && x.dims() == y.dims()
             && x.elem_count() % 8 == 0
             && x.device().is_cuda()
