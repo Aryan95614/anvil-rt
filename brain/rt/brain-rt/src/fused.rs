@@ -712,14 +712,26 @@ impl SiglipAttn {
         let v = s3.as_cuda_slice::<T>()?.slice(l3.start_offset()..);
         // SAFETY: every element is written by the kernel.
         let out = unsafe { dev.alloc::<T>(l1.shape().elem_count())? };
-        let func = dev.get_or_load_custom_func(&format!("siglip_attn{}", T::SFX), "brain_fused", PTX)?;
+        // BRAIN_SIGLIP_ATTN2=1: the one-pass kernel (online softmax, 64-key chunks), with dynamic shared memory.
+        let v2 = std::env::var("BRAIN_SIGLIP_ATTN2").is_ok_and(|v| v == "1");
+        let name = format!("{}{}", if v2 { "siglip_attn2" } else { "siglip_attn" }, T::SFX);
+        let func = dev.get_or_load_custom_func(&name, "brain_fused", PTX)?;
+        let smem = if v2 {
+            const SA2_SMEM: u32 = (64 + 2 * 64) * 88 * 2 + 4 * 16 * 84 * 4 + 4 * 16 * 72 * 2 + 4 * 16 * 80 * 4 + 4 * 16 * 4;
+            use candle_core::cuda_backend::cudarc::driver::sys::CUfunction_attribute_enum as A;
+            func.set_attribute(A::CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, SA2_SMEM as i32)
+                .map_err(|e| candle_core::Error::Msg(format!("siglip attn2 smem: {e:?}")))?;
+            SA2_SMEM
+        } else {
+            0
+        };
         let (tt, hh, sc) = (t as u32, self.heads as u32, self.scale);
         let mut bld = func.builder();
         bld.arg(&q).arg(&k).arg(&v).arg(&out).arg(&tt).arg(&hh).arg(&sc);
         if t % 64 != 0 {
             candle_core::bail!("siglip attention: {t} tokens, the kernel needs a multiple of 64");
         }
-        let cfg = LaunchConfig { grid_dim: (tt / 64, hh, b as u32), block_dim: (128, 1, 1), shared_mem_bytes: 0 };
+        let cfg = LaunchConfig { grid_dim: (tt / 64, hh, b as u32), block_dim: (128, 1, 1), shared_mem_bytes: smem };
         // SAFETY: argument types and order match the kernel signature.
         unsafe { bld.launch(cfg) }.w()?;
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), l1.shape().clone()))

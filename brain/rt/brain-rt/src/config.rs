@@ -69,9 +69,17 @@ pub fn profile_env(name: &str) -> Option<&'static [(&'static str, &'static str)]
         ("BRAIN_SKIP_LAYERS", "16"),
         ("BRAIN_DENOISE_STEPS", "8"),
     ];
+    // For `--dtype f16` (f16-accumulating matmuls): tuned cuBLASLt matmuls without split-K, SigLIP kept dequantized
+    // (+~0.4 GB). 3060: 206.6 ms per chunk, error 0.0045 / 0.050 (results/f16_rtx3060_2026-10-26). `f16-max` also
+    // keeps the 18 VLM layers dequantized (+~2 GB; no longer fits beside Gemma 4 on the 8 GB Jetson): 193 ms.
+    const F16: &[(&str, &str)] = &[("BRAIN_LTUNE", "1"), ("BRAIN_LTUNE_NOSPLITK", "1"), ("BRAIN_VISION_DEQUANT_ONCE", "1")];
+    const F16_MAX: &[(&str, &str)] =
+        &[("BRAIN_LTUNE", "1"), ("BRAIN_LTUNE_NOSPLITK", "1"), ("BRAIN_VISION_DEQUANT_ONCE", "1"), ("BRAIN_VLM_DEQUANT_ONCE", "18")];
     match name {
         "fast-exact" => Some(EXACT),
         "fast" => Some(FAST),
+        "f16" => Some(F16),
+        "f16-max" => Some(F16_MAX),
         _ => None,
     }
 }
@@ -80,7 +88,7 @@ pub fn profile_env(name: &str) -> Option<&'static [(&'static str, &'static str)]
 /// unknown profile name.
 pub fn apply_profile() -> Result<(), String> {
     let Ok(name) = std::env::var("BRAIN_PROFILE") else { return Ok(()) };
-    let vars = profile_env(&name).ok_or_else(|| format!("unknown BRAIN_PROFILE {name:?} (fast, fast-exact)"))?;
+    let vars = profile_env(&name).ok_or_else(|| format!("unknown BRAIN_PROFILE {name:?} (f16, f16-max, fast, fast-exact)"))?;
     let missing = missing_features(vars);
     if !missing.is_empty() {
         return Err(format!("BRAIN_PROFILE {name} needs cargo features {missing:?} (rebuild with --features brain-rt/...)"));
@@ -99,6 +107,7 @@ fn missing_features(vars: &[(&str, &str)]) -> Vec<&'static str> {
         "BRAIN_W8TL" => Some(("w8tl", cfg!(feature = "w8tl"))),
         "BRAIN_FLASHINFER" => Some(("flashinfer", cfg!(feature = "flashinfer"))),
         "BRAIN_FAST_LAYERNORM" => Some(("cuda", cfg!(feature = "cuda"))),
+        "BRAIN_LTUNE" => Some(("ltune", cfg!(feature = "ltune"))),
         _ => None,
     };
     vars.iter().filter_map(|(k, _)| need(k)).filter(|(_, on)| !on).map(|(f, _)| f).collect()

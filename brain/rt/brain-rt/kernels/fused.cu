@@ -390,6 +390,110 @@ __device__ __forceinline__ void siglip_attn_impl(const E* __restrict__ q, const 
 extern "C" __global__ void siglip_attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__ k, const __nv_bfloat16* __restrict__ v, __nv_bfloat16* __restrict__ out, unsigned int T, unsigned int H, float scale) { siglip_attn_impl<__nv_bfloat16>(q, k, v, out, T, H, scale); }
 extern "C" __global__ void siglip_attn_f16(const __half* __restrict__ q, const __half* __restrict__ k, const __half* __restrict__ v, __half* __restrict__ out, unsigned int T, unsigned int H, float scale) { siglip_attn_impl<__half>(q, k, v, out, T, H, scale); }
 
+// SigLIP self-attention, one pass (flash-attention style; BRAIN_SIGLIP_ATTN2=1): same layout and launch grid as
+// siglip_attn, but keys and values stream through shared memory once, 64 at a time, with an online softmax (each new
+// chunk rescales the running output by exp(old max - new max)), instead of two passes of 32. The running output lives
+// in shared memory in f32 (a WMMA accumulator's element-to-row mapping is not exposed, so it cannot be rescaled in
+// place). Scores, maxima and sums in f32; P in the element type, as before. Dynamic shared memory: SA2_SMEM bytes.
+#define SA2_KC 64
+#define SA2_SLD 84   // f32 row stride for scores and for the chunk's P V result (>= 80)
+#define SA2_PLD 72   // probability row stride (64 + 8)
+#define SA2_SMEM ((64 + 2 * SA2_KC) * SA_LD * 2 + 4 * 16 * SA2_SLD * 4 + 4 * 16 * SA2_PLD * 2 + 4 * 16 * SA_DP * 4 + 4 * 16 * 4)
+template <class E>
+__device__ __forceinline__ void siglip_attn2_impl(const E* __restrict__ q, const E* __restrict__ k, const E* __restrict__ v,
+                                                  E* __restrict__ out, unsigned int T, unsigned int H, float scale) {
+    extern __shared__ __align__(32) unsigned char smem[];
+    E (*qs)[SA_LD] = reinterpret_cast<E (*)[SA_LD]>(smem);
+    E (*ks)[SA_LD] = reinterpret_cast<E (*)[SA_LD]>(smem + 64 * SA_LD * 2);
+    E (*vs)[SA_LD] = reinterpret_cast<E (*)[SA_LD]>(smem + (64 + SA2_KC) * SA_LD * 2);
+    unsigned char* rest = smem + (64 + 2 * SA2_KC) * SA_LD * 2;
+    float (*ss)[16][SA2_SLD] = reinterpret_cast<float (*)[16][SA2_SLD]>(rest);
+    rest += 4 * 16 * SA2_SLD * 4;
+    E (*ps)[16][SA2_PLD] = reinterpret_cast<E (*)[16][SA2_PLD]>(rest);
+    rest += 4 * 16 * SA2_PLD * 2;
+    float (*os)[16][SA_DP] = reinterpret_cast<float (*)[16][SA_DP]>(rest);
+    rest += 4 * 16 * SA_DP * 4;
+    float (*al)[16] = reinterpret_cast<float (*)[16]>(rest);
+    const unsigned int warp = threadIdx.x / 32, lane = threadIdx.x % 32;
+    const unsigned int b = blockIdx.z, h = blockIdx.y, t0 = blockIdx.x * 64;
+    const size_t row = (size_t)H * SA_D;
+    const size_t base = (size_t)b * T * row + (size_t)h * SA_D;
+    const uint4 z4 = make_uint4(0, 0, 0, 0);
+    auto load_rows = [&](const E* src, E (*dst)[SA_LD], unsigned int r0, unsigned int n) {
+        for (unsigned int e = threadIdx.x; e < n * 10; e += blockDim.x) {
+            const unsigned int r = e / 10, c = e % 10;
+            const uint4 x = c < 9 ? reinterpret_cast<const uint4*>(src + base + (r0 + r) * row)[c] : z4;
+            reinterpret_cast<uint4*>(dst[r])[c] = x;
+        }
+    };
+    load_rows(q, qs, t0, 64);
+    for (unsigned int e = lane; e < 16 * SA_DP; e += 32) os[warp][e / SA_DP][e % SA_DP] = 0.f;
+    __syncthreads();
+    wmma::fragment<wmma::matrix_a, 16, 16, 16, E, wmma::row_major> qf[SA_DP / 16];
+#pragma unroll
+    for (int kk = 0; kk < SA_DP / 16; kk++) wmma::load_matrix_sync(qf[kk], &qs[warp * 16][kk * 16], SA_LD);
+    // Lane l: row l / 2 of the warp's 16; score columns (l % 2) * 32 .. + 32; output columns (l % 2) * 40 .. + 40.
+    const unsigned int r = lane / 2, c0 = (lane % 2) * 32, o0 = (lane % 2) * 40;
+    float m = -INFINITY, l = 0.f;
+    for (unsigned int j0 = 0; j0 < T; j0 += SA2_KC) {
+        load_rows(k, ks, j0, SA2_KC);
+        load_rows(v, vs, j0, SA2_KC);
+        __syncthreads();
+#pragma unroll
+        for (int n = 0; n < SA2_KC / 16; n++) {
+            wmma::fragment<wmma::accumulator, 16, 16, 16, float> sf;
+            wmma::fill_fragment(sf, 0.f);
+#pragma unroll
+            for (int kk = 0; kk < SA_DP / 16; kk++) {
+                wmma::fragment<wmma::matrix_b, 16, 16, 16, E, wmma::col_major> kf;
+                wmma::load_matrix_sync(kf, &ks[n * 16][kk * 16], SA_LD);
+                wmma::mma_sync(sf, qf[kk], kf, sf);
+            }
+            wmma::store_matrix_sync(&ss[warp][0][n * 16], sf, SA2_SLD, wmma::mem_row_major);
+        }
+        __syncwarp();
+        float cm = -INFINITY;
+        for (int c = 0; c < 32; c++) cm = fmaxf(cm, ss[warp][r][c0 + c] * scale);
+        cm = fmaxf(cm, __shfl_xor_sync(0xffffffff, cm, 1));
+        const float mn = fmaxf(m, cm), alpha = __expf(m - mn);
+        float cs = 0.f;
+        for (int c = 0; c < 32; c++) {
+            const float p = __expf(ss[warp][r][c0 + c] * scale - mn);
+            ps[warp][r][c0 + c] = Half16<E>::rd(p);
+            cs += p;
+        }
+        cs += __shfl_xor_sync(0xffffffff, cs, 1);
+        l = l * alpha + cs;
+        m = mn;
+        if ((lane & 1) == 0) al[warp][r] = alpha;
+        __syncwarp();
+        // This chunk's P V (16 x 80) into ss (scores are consumed), then os = os * alpha + it.
+#pragma unroll
+        for (int n = 0; n < SA_DP / 16; n++) {
+            wmma::fragment<wmma::accumulator, 16, 16, 16, float> of;
+            wmma::fill_fragment(of, 0.f);
+#pragma unroll
+            for (int kk = 0; kk < SA2_KC / 16; kk++) {
+                wmma::fragment<wmma::matrix_a, 16, 16, 16, E, wmma::row_major> pf;
+                wmma::fragment<wmma::matrix_b, 16, 16, 16, E, wmma::row_major> vf;
+                wmma::load_matrix_sync(pf, &ps[warp][0][kk * 16], SA2_PLD);
+                wmma::load_matrix_sync(vf, &vs[kk * 16][n * 16], SA_LD);
+                wmma::mma_sync(of, pf, vf, of);
+            }
+            wmma::store_matrix_sync(&ss[warp][0][n * 16], of, SA2_SLD, wmma::mem_row_major);
+        }
+        __syncwarp();
+        const float a = al[warp][r];
+        for (int c = 0; c < 40; c++) os[warp][r][o0 + c] = os[warp][r][o0 + c] * a + ss[warp][r][o0 + c];
+        __syncthreads();
+    }
+    const float inv = 1.f / l;
+    for (int c = 0; c < 40; c++)
+        if (o0 + c < SA_D) out[base + (t0 + warp * 16 + r) * row + o0 + c] = Half16<E>::r(os[warp][r][o0 + c] * inv);
+}
+extern "C" __global__ void siglip_attn2_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__ k, const __nv_bfloat16* __restrict__ v, __nv_bfloat16* __restrict__ out, unsigned int T, unsigned int H, float scale) { siglip_attn2_impl<__nv_bfloat16>(q, k, v, out, T, H, scale); }
+extern "C" __global__ void siglip_attn2_f16(const __half* __restrict__ q, const __half* __restrict__ k, const __half* __restrict__ v, __half* __restrict__ out, unsigned int T, unsigned int H, float scale) { siglip_attn2_impl<__half>(q, k, v, out, T, H, scale); }
+
 // Action expert's adaptive RMSNorm in one pass (LeRobot PiGemmaRMSNorm): m = dense(cond) is (B, 3W) bf16 = [scale,
 // shift, gate]; out = x / sqrt(mean(x^2) + eps) * (1 + scale) + shift, f32 math, one rounding; x (B*T, W) bf16,
 // rows of batch b = row / T. The candle version ran ~8 small f32 kernels per norm (36 norms per denoising step).

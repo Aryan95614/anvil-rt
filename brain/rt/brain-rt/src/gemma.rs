@@ -165,6 +165,14 @@ fn key_t(k: &Tensor) -> Result<Tensor> {
     kt.contiguous()
 }
 
+/// [`attention_token_major`] with the keys given transposed: kt (B, D, S), contiguous.
+pub fn attention_token_major_kt(q: &Tensor, kt: &Tensor, v: &Tensor, mask: &Tensor, scale: f64) -> Result<Tensor> {
+    let (b, t, h, d) = q.dims4()?;
+    let raw = q.reshape((b, t * h, d))?.matmul(kt)?;
+    let probs = crate::fused::masked_softmax_bf16_token_major(&raw, mask, scale, h)?;
+    probs.matmul(&v.squeeze(1)?.contiguous()?)?.reshape((b, t, h * d))
+}
+
 pub fn attention_token_major(q: &Tensor, k: &Tensor, v: &Tensor, mask: &Tensor, scale: f64) -> Result<Tensor> {
     let (b, t, h, d) = q.dims4()?;
     let raw = q.reshape((b, t * h, d))?.matmul(&key_t(k)?)?;

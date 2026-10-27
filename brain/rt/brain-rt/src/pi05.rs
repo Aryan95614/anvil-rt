@@ -365,7 +365,12 @@ impl Pi05 {
                         buf.slice_set(&x.contiguous()?, 2, 0)?;
                         Ok(buf)
                     };
-                    Ok((full(&k)?, full(&v)?))
+                    let k = full(&k)?;
+                    // Keys kept transposed, (1, 1, D, S), so a denoising step writes only its new columns instead of
+                    // every step re-transposing the whole key buffer (183 copies per chunk; denoise -3 ms on the 3060,
+                    // same actions). BRAIN_EXPERT_KT=0 restores the copy.
+                    let k = if expert_kt() { k.transpose(2, 3)?.contiguous()? } else { k };
+                    Ok((k, full(&v)?))
                 })
                 .collect::<Result<_>>()?;
         }
@@ -454,6 +459,12 @@ impl RtcState {
 
 /// RoPE on q then one-KV-head attention: in bf16 token-major (no transpose of the result back to (B, T, H*D);
 /// `BRAIN_HEAD_MAJOR=1` restores the head-major path), else the reference path.
+/// The action expert's key buffers are stored transposed (see `sample`; off with `BRAIN_EXPERT_KT=0`).
+fn expert_kt() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("BRAIN_EXPERT_KT").map_or(true, |v| v != "0") && std::env::var_os("BRAIN_KV_CONCAT").is_none())
+}
+
 fn attend(q: &Tensor, k: &Tensor, v: &Tensor, (cos, sin): (&Tensor, &Tensor), mask: &Tensor, scale: f64) -> Result<Tensor> {
     if crate::fused::half16(&q) && k.dim(1)? == 1 && std::env::var_os("BRAIN_HEAD_MAJOR").is_none() {
         return crate::gemma::attention_token_major(&Rope::apply_token_major(q, cos, sin)?, k, v, mask, scale);
@@ -613,6 +624,14 @@ pub fn expert_step(
     let p = expert.project(h, Some(cond))?;
     let k_new = Rope::apply(&p.k, cos, sin)?;
     let (s_all, t) = (mask.dim(2)?, h.dim(1)?);
+    if expert_kt() && k_prefix.dim(3)? == s_all {
+        // Transposed key buffer (1, 1, D, S): write this step's keys as columns, attend with K^T as it is.
+        let n_prefix = s_all - t.div_ceil(64) * 64;
+        k_prefix.slice_set(&k_new.transpose(2, 3)?.contiguous()?, 3, n_prefix)?;
+        v_prefix.slice_set(&p.v.contiguous()?, 2, n_prefix)?;
+        let att = crate::gemma::attention_token_major_kt(&Rope::apply_token_major(&p.q, cos, sin)?, &k_prefix.squeeze(1)?, v_prefix, mask, scale)?;
+        return expert.finish(h, &att, p.gate.as_ref(), Some(cond));
+    }
     let (k, v) = if k_prefix.dim(2)? == s_all {
         // Preallocated [prefix | tail] buffers (see sample): write this step's rows in place, right after the prefix.
         let n_prefix = s_all - t.div_ceil(64) * 64;
