@@ -104,6 +104,7 @@ impl TrtSiglip {
                 candle_core::bail!("tensorrt: enqueue failed ({rc})");
             }
         }
-        out.to_dtype(DType::BF16)
+        // f16, as the engine computes it; the caller casts to the model's dtype (no f16 -> bf16 -> f16 round trip).
+        Ok(out)
     }
 }

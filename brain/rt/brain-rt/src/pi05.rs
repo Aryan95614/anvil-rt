@@ -194,7 +194,7 @@ impl Pi05 {
     fn embed_images(&self, images: &Tensor) -> Result<Tensor> {
         #[cfg(feature = "trt")]
         if let Some(t) = &self.trt_siglip {
-            return t.embed(images);
+            return t.embed(images)?.to_dtype(self.dtype);
         }
         match &self.siglip {
             Some(s) => s.embed(images),
