@@ -41,11 +41,14 @@ def is_linear_weight(name: str, shape) -> bool:
     )
 
 
-def quantize_rows(w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+def quantize_rows(w: torch.Tensor, bits: int = 8) -> tuple[torch.Tensor, torch.Tensor]:
+    """Symmetric per-row quantization. bits < 8 (the 4-bit study, QUANT-4BIT.md) uses the integer levels -7..7 inside
+    the same u8 storage, so brain-rt runs the exact 4-bit weights with its 8-bit kernels (same memory as 8-bit)."""
+    qmax = 2 ** (bits - 1) - 1
     w = w.float()
-    scale = w.abs().amax(dim=1) / 127.0
+    scale = w.abs().amax(dim=1) / qmax
     scale = torch.where(scale == 0, torch.ones_like(scale), scale)
-    q = torch.clamp(torch.round(w / scale[:, None]), -127, 127) + 128
+    q = torch.clamp(torch.round(w / scale[:, None]), -qmax, qmax) + 128
     return q.to(torch.uint8), scale
 
 
@@ -56,11 +59,11 @@ def dequantize_rows(q: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
 GROUP = 128
 
 
-def quantize(w: torch.Tensor, group: int = GROUP) -> tuple[torch.Tensor, torch.Tensor]:
+def quantize(w: torch.Tensor, group: int = GROUP, bits: int = 8) -> tuple[torch.Tensor, torch.Tensor]:
     out_dim, in_dim = w.shape
     if in_dim % group:
-        return quantize_rows(w)
-    q, scale = quantize_rows(w.reshape(out_dim * in_dim // group, group))
+        return quantize_rows(w, bits)
+    q, scale = quantize_rows(w.reshape(out_dim * in_dim // group, group), bits)
     return q.reshape(out_dim, in_dim), scale.reshape(out_dim, in_dim // group)
 
 
@@ -98,7 +101,11 @@ def rotate_input(w: torch.Tensor) -> torch.Tensor:
     return (w.float().reshape(out_dim, in_dim // b, b) @ hadamard(b)).reshape(out_dim, in_dim)
 
 
-def convert(src: Path, out: Path, source: str = "lerobot/pi05_base", rotate: bool = False) -> None:
+def convert(src: Path, out: Path, source: str = "lerobot/pi05_base", rotate: bool = False, bits: dict | None = None,
+            expert_bits: int | None = None) -> None:
+    """`bits`: {name prefix: bits} for the 4-bit study (default 8 everywhere). `expert_bits`: quantize the action expert
+    too (normally kept in bf16); brain-rt dequantizes it once at load, so only the rounding changes, not the speed."""
+    bits = bits or {}
     tensors = {}
     with safe_open(str(src / "model.safetensors"), framework="pt") as f:
         for key in f.keys():
@@ -106,8 +113,13 @@ def convert(src: Path, out: Path, source: str = "lerobot/pi05_base", rotate: boo
             if name in DROPPED:
                 continue
             t = f.get_tensor(key)
-            if name == EMBEDDING or (keep_unquantized(name) and is_linear_weight(name, t.shape)):
+            nbits = next((b for p, b in bits.items() if name.startswith(p)), 8)
+            if expert_bits and keep_unquantized(name) and is_linear_weight(name, t.shape):
+                tensors[name + ".qt"], tensors[name + ".scale_t"] = transpose_for_runtime(*quantize(t, bits=expert_bits))
+            elif name == EMBEDDING or (keep_unquantized(name) and is_linear_weight(name, t.shape)):
                 tensors[name] = t.to(torch.bfloat16)
+            elif nbits != 8 and is_linear_weight(name, t.shape):
+                tensors[name + ".qt"], tensors[name + ".scale_t"] = transpose_for_runtime(*quantize(t, bits=nbits))
             elif is_linear_weight(name, t.shape):
                 if rotate:
                     tensors[name + ".rqt"], tensors[name + ".rscale_t"] = transpose_for_runtime(*quantize(rotate_input(t)))
@@ -154,6 +166,12 @@ if __name__ == "__main__":
         src = Path(sys.argv[3]) if len(sys.argv) > 3 else checkpoint_dir()
         convert(src, Path(sys.argv[2]), str(src) if len(sys.argv) > 3 else "lerobot/pi05_base", rotate=True)
         sys.exit()
+    if sys.argv[1] == "--study":  # python -m brain_ref.w8 --study <vlm4|expert4|expert8> <out_file> <checkpoint_dir>
+        kind, out_file, src = sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4])
+        vlm = "paligemma_with_expert.paligemma.model.language_model."
+        args = {"vlm4": ({vlm: 4}, None), "expert4": ({}, 4), "expert8": ({}, 8)}[kind]
+        convert(src, out_file, str(src), bits=args[0], expert_bits=args[1])
+        sys.exit(0)
     if sys.argv[1] == "--relayout":  # python -m brain_ref.w8 --relayout <old_w8_file> <out_file>
         relayout(Path(sys.argv[2]), Path(sys.argv[3]))
         sys.exit()
