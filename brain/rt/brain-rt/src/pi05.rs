@@ -19,6 +19,26 @@ const ROOT: &str = "paligemma_with_expert";
 const MIN_PERIOD: f64 = 4e-3;
 const MAX_PERIOD: f64 = 4.0;
 
+/// Real-time chunking (RTC): the first `d` actions of the next chunk are already committed (they play on the robot
+/// while this chunk is computed), so they are given, frozen, and the rest is denoised to continue them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RtcMode {
+    /// Training-time RTC (Physical Intelligence, arXiv 2512.05964; LeRobot `rtc_training_max_delay`, RTC mode
+    /// "trained"): the prefix is clean and its tokens sit at timestep 0 (per-token time), the rest follow the schedule.
+    /// Needs a checkpoint fine-tuned that way; on stock weights the per-token time is out of distribution.
+    Trained,
+    /// No training (stock weights): before and after every step the prefix is replaced by its own noisy version at
+    /// that time, `t * noise + (1 - t) * prefix` (RePaint-style inpainting), with one shared timestep as in training.
+    Inpaint,
+}
+
+/// The committed actions for RTC: (1, d, A) in the model's normalized space, A <= 32 (missing action dims are zero,
+/// as LeRobot `_prepare_trained_rtc_prefix` pads them). d = 0 (an episode's first chunk) freezes nothing.
+pub struct RtcPrefix {
+    pub actions: Tensor,
+    pub mode: RtcMode,
+}
+
 /// One inference input, already preprocessed: images (1,3,224,224) in [-1,1] (missing cameras all -1 with a false
 /// mask), prompt token ids (1,L) and their mask (1,L).
 pub struct Observation {
@@ -244,16 +264,32 @@ impl Pi05 {
     }
 
     pub fn sample_actions_timed(&self, obs: &Observation, noise: &Tensor) -> Result<(Tensor, StepTimes)> {
-        self.sample(obs, noise, false).map(|(a, t, _)| (a, t))
+        self.sample(obs, noise, false, None).map(|(a, t, _)| (a, t))
+    }
+
+    /// Real-time chunking: the chunk continues `rtc.actions`, which come back unchanged as its first d actions.
+    pub fn sample_actions_rtc(&self, obs: &Observation, noise: &Tensor, rtc: &RtcPrefix) -> Result<(Tensor, StepTimes)> {
+        let (out, times, _) = self.sample(obs, noise, false, Some(rtc))?;
+        // The committed actions exactly as given (in bf16 they went through a rounding on the device).
+        let (_, d, a) = rtc.actions.dims3()?;
+        let given = rtc.actions.to_device(&Device::Cpu)?.to_dtype(DType::F32)?;
+        let head = Tensor::cat(&[&given, &out.narrow(1, 0, d)?.narrow(2, a, out.dim(2)? - a)?], 2)?;
+        Ok((Tensor::cat(&[&head, &out.narrow(1, d, out.dim(1)? - d)?], 1)?, times))
     }
 
     /// Also returns Anvil's prefix memory for the C2C link (issue #33): per VLM layer the keys before RoPE (so a
     /// receiver can apply its own positions) and the values, (1, 1, prefix, 256) each, plus the prefix pad mask.
     pub fn sample_actions_with_memory(&self, obs: &Observation, noise: &Tensor) -> Result<(Tensor, PrefixMemory)> {
-        self.sample(obs, noise, true).map(|(a, _, m)| (a, m.expect("requested")))
+        self.sample(obs, noise, true, None).map(|(a, _, m)| (a, m.expect("requested")))
     }
 
-    fn sample(&self, obs: &Observation, noise: &Tensor, keep_memory: bool) -> Result<(Tensor, StepTimes, Option<PrefixMemory>)> {
+    fn sample(
+        &self,
+        obs: &Observation,
+        noise: &Tensor,
+        keep_memory: bool,
+        rtc: Option<&RtcPrefix>,
+    ) -> Result<(Tensor, StepTimes, Option<PrefixMemory>)> {
         let device = &self.device;
         let t0 = std::time::Instant::now();
         let (mut x, prefix_pad, real_prefix) = self.embed_prefix(obs)?;
@@ -335,20 +371,79 @@ impl Pi05 {
         let suffix_mask = Tensor::cat(&mask_parts, 2)?;
 
         let dt = -1.0 / self.cfg.steps as f64;
-        let mut x_t = noise.to_device(device)?.to_dtype(self.dtype)?;
+        let noise = noise.to_device(device)?.to_dtype(self.dtype)?;
+        let rtc = rtc.map(|r| self.rtc_prefix(r, &noise)).transpose()?;
+        let mut x_t = noise.clone();
         for step in 0..self.cfg.steps {
             let t = (1.0 + step as f64 * dt) as f32;
-            let temb = self.time_embedding(t, device)?;
+            let temb = match &rtc {
+                Some(r) => {
+                    x_t = r.clamp(&x_t, &noise, t as f64)?;
+                    r.time_embedding(self, t, device)?
+                }
+                None => self.time_embedding(t, device)?,
+            };
             let v = if self.use_graph.get() {
                 self.velocity_graph(&x_t, &temb, &cache, &s_cos, &s_sin, &suffix_mask, scale, step == 0)?
             } else {
                 self.velocity(&x_t, &temb, &cache, &s_cos, &s_sin, &suffix_mask, scale)?
             };
             x_t = (x_t + (v * dt)?)?;
+            if let Some(r) = &rtc {
+                let t_next = if step + 1 == self.cfg.steps { 0.0 } else { 1.0 + (step + 1) as f64 * dt };
+                x_t = r.clamp(&x_t, &noise, t_next)?;
+            }
         }
         let out = x_t.to_dtype(DType::F32)?.to_device(&Device::Cpu)?;
         device.synchronize()?;
         Ok((out, StepTimes { images_ms, prefix_ms, denoise_ms: t1.elapsed().as_secs_f64() * 1e3 }, memory))
+    }
+}
+
+/// An RTC prefix on the device: the committed actions padded to the chunk, and where they apply.
+struct RtcState {
+    prefix: Tensor,
+    keep: Tensor,
+    d: usize,
+    mode: RtcMode,
+}
+
+impl Pi05 {
+    fn rtc_prefix(&self, r: &RtcPrefix, noise: &Tensor) -> Result<RtcState> {
+        let (b, h, a_full) = noise.dims3()?;
+        let (rb, d, a) = r.actions.dims3()?;
+        if rb != b || d >= h || a > a_full {
+            candle_core::bail!("rtc prefix {:?} does not fit a chunk {:?} (needs d < {h})", r.actions.dims(), noise.dims());
+        }
+        let prefix = r.actions.to_device(noise.device())?.to_dtype(noise.dtype())?;
+        let prefix = prefix.pad_with_zeros(2, 0, a_full - a)?.pad_with_zeros(1, 0, h - d)?;
+        let keep: Vec<u8> = (0..h).flat_map(|i| std::iter::repeat_n((i < d) as u8, a_full)).collect();
+        let keep = Tensor::from_vec(keep, (1, h, a_full), noise.device())?.broadcast_as((b, h, a_full))?.contiguous()?;
+        Ok(RtcState { prefix, keep, d, mode: r.mode })
+    }
+}
+
+impl RtcState {
+    /// x with its first d actions replaced: by the prefix (trained), or by the prefix noised to time t (inpaint).
+    fn clamp(&self, x: &Tensor, noise: &Tensor, t: f64) -> Result<Tensor> {
+        let target = match self.mode {
+            RtcMode::Trained => self.prefix.clone(),
+            RtcMode::Inpaint => ((noise * t)? + (&self.prefix * (1.0 - t))?)?,
+        };
+        self.keep.where_cond(&target, x)
+    }
+
+    /// Trained mode: per-token time embedding (1, H, W), the prefix at t = 0. Inpaint: the shared one.
+    fn time_embedding(&self, m: &Pi05, t: f32, device: &Device) -> Result<Tensor> {
+        let e_t = m.time_embedding(t, device)?;
+        if self.mode == RtcMode::Inpaint {
+            return Ok(e_t);
+        }
+        let (h, w) = (self.keep.dim(1)?, e_t.dim(1)?);
+        // Always per-token in trained mode, also for d = 0: the denoising CUDA graph keeps one shape.
+        let rest = e_t.broadcast_as((h - self.d, w))?;
+        let all = if self.d == 0 { rest.contiguous()? } else { Tensor::cat(&[&m.time_embedding(0.0, device)?.broadcast_as((self.d, w))?, &rest], 0)? };
+        all.unsqueeze(0)
     }
 }
 
@@ -435,7 +530,10 @@ impl Pi05 {
             use candle_core::cuda_backend::cudarc::driver::{result::set_block_pool, sys};
             let Device::Cuda(dev) = &self.device else { return self.velocity(x_t, temb, cache, cos, sin, mask, scale) };
             let mut slot = self.graph.borrow_mut();
-            let fits = slot.as_ref().is_some_and(|g| g.cache.first().map(|c| c.0.dims()) == cache.first().map(|c| c.0.dims()));
+            // Also the time embedding's shape: per-token (RTC, trained mode) or one row.
+            let fits = slot.as_ref().is_some_and(|g| {
+                g.cache.first().map(|c| c.0.dims()) == cache.first().map(|c| c.0.dims()) && g.temb_in.dims() == temb.dims()
+            });
             if !fits {
                 // Graph buffers: own, contiguous storage (refilled in place with slice_set on later calls).
                 let own = |t: &Tensor| t.contiguous()?.copy();

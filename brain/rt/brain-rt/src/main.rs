@@ -84,7 +84,8 @@ enum Cmd {
     /// Keep the model loaded and answer requests: each stdin line is the path of an obs file (the `run --obs` format,
     /// with `noise`); writes `<path>.out.safetensors` with `actions` (1,50,32) and prints `ok` (or `err <why>`).
     /// With BRAIN_DUMP_MEMORY set it also writes Anvil's prefix memory there (`k_LL` before RoPE, `v_LL`, bf16;
-    /// `prefix_pad`), for the C2C link (issue #33).
+    /// `prefix_pad`), for the C2C link (issue #33). Real-time chunking: an obs file with `rtc_prefix` (1,d,A) (and
+    /// `rtc_trained` = 1 for a training-time-RTC checkpoint) gets a chunk that continues those committed actions.
     Serve {
         #[arg(long)]
         weights: PathBuf,
@@ -115,6 +116,16 @@ fn serve(weights: PathBuf, device: &str, dtype: &str) -> Result<(), Box<dyn std:
                 out.insert(format!("k_{i:02}"), k.to_dtype(candle_core::DType::BF16)?.to_device(&candle_core::Device::Cpu)?);
                 out.insert(format!("v_{i:02}"), v.to_dtype(candle_core::DType::BF16)?.to_device(&candle_core::Device::Cpu)?);
             }
+        } else if let Some(prefix) = inputs.get("rtc_prefix") {
+            // Real-time chunking: `rtc_prefix` (1,d,A) committed actions; `rtc_trained` = 1 for a checkpoint fine-tuned
+            // with training-time RTC, else stock-weight inpainting (`pi05::RtcMode`).
+            let trained = match inputs.get("rtc_trained") {
+                Some(t) => t.flatten_all()?.to_dtype(candle_core::DType::F32)?.to_vec1::<f32>()?.first().is_some_and(|&v| v > 0.5),
+                None => false,
+            };
+            let mode = if trained { brain_rt::pi05::RtcMode::Trained } else { brain_rt::pi05::RtcMode::Inpaint };
+            let rtc = brain_rt::pi05::RtcPrefix { actions: prefix.to_dtype(candle_core::DType::F32)?, mode };
+            out.insert("actions".to_string(), cpu(&model.sample_actions_rtc(&obs, noise, &rtc)?.0)?);
         } else {
             out.insert("actions".to_string(), cpu(&model.sample_actions(&obs, noise)?)?);
         }

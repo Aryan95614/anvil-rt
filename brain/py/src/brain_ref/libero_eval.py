@@ -52,14 +52,17 @@ class BrainRt:
         if (line := self.proc.stdout.readline().strip()) != "ready":
             raise RuntimeError(f"brain-rt serve did not start: {line!r}")
 
-    def sample(self, images, img_masks, tokens, masks, noise) -> torch.Tensor:
+    def sample(self, images, img_masks, tokens, masks, noise, rtc_prefix=None, rtc_trained=False) -> torch.Tensor:
+        """`rtc_prefix` (1, d, A): real-time chunking, the chunk continues these committed actions (brain_ref.rtc_sim)."""
         from safetensors.torch import load_file, save_file
 
         path = os.path.join(self.dir, "obs.safetensors")
+        rtc = {} if rtc_prefix is None else {"rtc_prefix": rtc_prefix.float().contiguous().clone(),
+                                             "rtc_trained": torch.tensor([float(rtc_trained)])}
         save_file(
             {**{f"image_{k}": im.float().clone() for k, im in enumerate(images)},
              "image_mask": torch.stack([m.reshape(-1)[0] for m in img_masks]).float(),
-             "ids": tokens.float().clone(), "id_mask": masks.float().clone(), "noise": noise.float().clone()},
+             "ids": tokens.float().clone(), "id_mask": masks.float().clone(), "noise": noise.float().clone(), **rtc},
             path,
         )
         self.proc.stdin.write(path + "\n")
@@ -111,9 +114,13 @@ def use_brain_rt(binary: str, weights: str, device: str = "cpu", dtype: str = "f
         b = tokens.shape[0]
         if noise is None:  # same draw as stock, so both arms consume the RNG identically
             noise = self.sample_noise((b, self.config.chunk_size, self.config.max_action_dim), tokens.device)
+        from brain_ref.rtc_sim import REQUEST  # real-time chunking: committed actions for this chunk, if any
+
+        prefix = REQUEST["prefix"]
         out = [
             rt.sample([im[i : i + 1] for im in images], [m[i : i + 1] for m in img_masks], tokens[i : i + 1],
-                      masks[i : i + 1], noise[i : i + 1])
+                      masks[i : i + 1], noise[i : i + 1],
+                      None if prefix is None else prefix[i : i + 1], REQUEST["trained"])
             for i in range(b)
         ]
         return torch.cat(out).to(tokens.device)
@@ -161,6 +168,9 @@ def main() -> None:
     use_local_tokenizer()
     if args.brain_weights:
         use_brain_rt(args.brain_rt, args.brain_weights, args.brain_device, args.brain_dtype, args.no_policy_weights)
+        from brain_ref.rtc_sim import install_from_env
+
+        install_from_env()  # BRAIN_RTC_ARM: charge the inference delay, with or without real-time chunking
     from lerobot.scripts.lerobot_eval import eval_main
 
     sys.argv = [sys.argv[0], *[a for a in rest if a != "--"]]

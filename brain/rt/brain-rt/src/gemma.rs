@@ -161,8 +161,15 @@ impl AdaRmsNorm {
         Ok(Self { dense: QLinear::load(cond_dim, 3 * dim, true, vb.pp("dense"), true)?, dim, eps })
     }
 
-    /// x (B,T,W), cond (B,cond_dim) -> (normed, gate (B,1,W)).
+    /// x (B,T,W), cond (B,cond_dim) -> (normed, gate (B,1,W)); or a per-token cond (B,T,cond_dim) -> gate (B,T,W)
+    /// (real-time chunking: the frozen prefix actions sit at another timestep than the rest).
     pub fn forward(&self, x: &Tensor, cond: &Tensor) -> Result<(Tensor, Tensor)> {
+        if cond.rank() == 3 {
+            // Per-token: rows become batches of one token, so the fused kernels (modulation per `row / T`) apply as is.
+            let (b, t, w) = x.dims3()?;
+            let (normed, gate) = self.forward(&x.reshape((b * t, 1, w))?, &cond.reshape((b * t, cond.dim(2)?))?)?;
+            return Ok((normed.reshape((b, t, w))?, gate.reshape((b, t, w))?));
+        }
         if x.dtype() == candle_core::DType::BF16 && std::env::var_os("BRAIN_UNFUSED_ADARMS").is_none() {
             // One fused pass (`fused::ada_rms_norm_bf16`) instead of ~8 small f32 kernels; same f32 math.
             let m = self.dense.forward(cond)?.contiguous()?;
@@ -209,6 +216,12 @@ impl Norm {
 /// `x + y * gate`, or `x + y` without a gate (LeRobot `_gated_residual`).
 pub fn gated_residual(x: &Tensor, y: &Tensor, gate: Option<&Tensor>) -> Result<Tensor> {
     match gate {
+        Some(g) if g.rank() == 3 && g.dim(1)? > 1 && g.dims() == x.dims() && x.dtype() == candle_core::DType::BF16 => {
+            // Per-token gate (real-time chunking): one token per row, as for `AdaRmsNorm::forward`.
+            let (b, t, w) = x.dims3()?;
+            let r = |a: &Tensor| a.contiguous()?.reshape((b * t, 1, w));
+            crate::fused::gated_residual_bf16(&r(x)?, &r(y)?, &r(g)?)?.reshape((b, t, w))
+        }
         Some(g) if x.dtype() == candle_core::DType::BF16 && g.dtype() == candle_core::DType::BF16 && x.rank() == 3 => {
             crate::fused::gated_residual_bf16(&x.contiguous()?, &y.contiguous()?, &g.contiguous()?)
         }
