@@ -252,6 +252,11 @@ fn run(
 }
 
 fn main() -> ExitCode {
+    // Before anything reads the switches (single-threaded here).
+    if let Err(e) = brain_rt::config::apply_profile() {
+        eprintln!("error: {e}");
+        return ExitCode::from(2);
+    }
     match Cli::parse().cmd {
         Cmd::Inspect { dir, inventory } => {
             let (w, inv) = match (Weights::open(&dir), Inventory::load(&inventory)) {

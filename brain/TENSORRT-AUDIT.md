@@ -17,7 +17,7 @@ not proven; claim must be weakened until tested), **FIXED** (was wrong, correcte
 | 8 | Timing method | OK, stated | TensorRT: trtexec GPU compute time with graphs; Anvil parts: host-timed with a sync per iteration. In-process, our bench timed the TensorRT SigLIP engine at 76.8 ms vs trtexec's 75.8, so the methods agree within ~1 ms |
 | 9 | Memory budget is not equal | **OK (tested)** | TensorRT ran fp16 weights (2 bytes), Anvil 8-bit (1 byte). Tried 8-bit weights in TensorRT 10.3 (int8 weight + per-column scale through DequantizeLinear, `brain_ref.trt_w8`; 4 variants: f32 or fp16 scales, `--fp16`, `--int8`, `--stronglyTyped`): every engine came out 210 MB, the fp16 size, at the same speed (21.0-21.9 ms): TensorRT folds the dequantize back into fp16 weights. Plain TensorRT has no 8-bit-weight path for this model on sm_87; TensorRT-Edge-LLM lists INT8/INT4 for Orin (open). `results/trt_w8_2026-10-26/` |
 | 10 | Expert step attention length | minor | TensorRT 832+50 keys, Anvil 832+64 (padded buffer); slightly favours TensorRT |
-| 10b | **NVIDIA's own pi0.5 TensorRT port** | GAP (biggest) | TensorRT-Edge-LLM 0.11 ships pi0.5: separate visual / prefix / action (+ cond) engines, a paged one-KV-head cache with its XQA attention kernel, fp16 only, validated against openpi fp32. Jetson Orin is a listed target (JetPack 6.2+ for fp16). This is the real "TensorRT done properly" baseline; we have not run it. Installing it is a download: needs Aryan's go. [docs](https://nvidia.github.io/TensorRT-Edge-LLM/0.11.0/developer_guide/models/pi05.html) |
+| 10b | **NVIDIA's own pi0.5 TensorRT port** | **MEASURED on the RTX 3060** (Jetson still open), see section below | TensorRT-Edge-LLM 0.11 ships pi0.5: separate visual / prefix / action (+ cond) engines, a paged one-KV-head cache with its XQA attention kernel, fp16 only, validated against openpi fp32. Jetson Orin is a listed target (JetPack 6.2+ for fp16). This is the real "TensorRT done properly" baseline; we have not run it. Installing it is a download: needs Aryan's go. [docs](https://nvidia.github.io/TensorRT-Edge-LLM/0.11.0/developer_guide/models/pi05.html) |
 | 11 | Run once, frozen | OK | logs, versions, scripts in the results folder; first failed pass (no `/usr/bin/time`) kept |
 
 ## The hybrid (TensorRT SigLIP inside Anvil, `src/trt.rs`)
@@ -43,3 +43,23 @@ Also measured: all 18 expert layers as one engine, one denoising step: **15.1 ms
 - 9: if time allows, an 8-bit-weight TensorRT engine.
 
 Every result goes into `results/` and replaces the GAP lines above, whichever way it falls.
+
+## NVIDIA TensorRT-Edge-LLM pi0.5, measured (Oct 26, RTX 3060 stand-in)
+
+NVIDIA's own port (TensorRT-Edge-LLM `1231d641`, `experimental_models/pi05`, fp16; credit NVIDIA) builds and runs on
+x86 + sm_86. It took TensorRT 10.16.1 and a generated sm_86 CuTe artifact, plus two small CUDA-12.4 patches (a
+cudart shim and an NVRTC include path). Same idle-GPU window, both under the 7 GB cap, 3 cameras, 10 steps, 50x32,
+prefix 832:
+
+| | chunk median / p90 | peak GPU memory | error vs stock f32 (LIBERO, mean / max) |
+|---|---|---|---|
+| **Edge-LLM fp16** | **191.3 / 191.6 ms** | 6530 MiB | **0.0015 / 0.033** |
+| Anvil today (8-bit) | 326.0 / 326.1 ms | 3778 MiB | 0.0039 / 1.95 (one outlier, frame_000; 0.0026 / 0.019 without it) |
+| Anvil best (W8TL + FlashInfer) | 298.4 / 298.6 ms | 3704 MiB | n/a |
+
+**NVIDIA's TensorRT port is 1.70x faster than Anvil (1.56x vs Anvil's best) and more accurate.** It uses 1.7x the GPU
+memory: it fits the 7 GB cap but leaves no room for Gemma 4. Per stage: SigLIP 26.8 vs 57.7 ms, VLM prefix 120.5 vs
+197.5, denoise 43.9 vs 70.7. Jetson unmeasured: our fp16 TensorRT Jetson/3060 part ratios (2.8-3.4) suggest
+~460-650 ms, near our own per-layer TensorRT (542-567) and below Anvil's 826. Host memory (counts on Orin's unified
+memory) was not measured. The Anvil frame_000 outlier needs a follow-up. Details, commands, patches and raw logs: `results/trt_edge_llm_rtx3060_2026-10-26/`.
+
