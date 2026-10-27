@@ -37,3 +37,17 @@ spread; 8-bit (0.0021) is 7%.
 - Not tried (no training, so not ruled out by the sunk-cost rule): calibrated 4-bit (GPTQ / AWQ), typically 2-3x less
   error than plain rounding; 4-bit for SigLIP only (small win, ~0.2 GB); 8-bit action expert (0.86 -> 0.43 GB). Any of
   them would need this test, then LIBERO on the Jetson, before use.
+
+## On the Jetson (Oct 27): same rounding through brain-rt (bf16, CUDA), LIBERO frames
+
+`brain-rt eval --dir golden/local/libero_frames` with study weight files (`python -m brain_ref.w8 --study <arm>`: exact
+n-bit levels in the W8T storage, so brain-rt runs them unchanged).
+
+| Weights | Mean error vs stock f32 |
+|---|---|
+| Anvil today (8-bit VLM + SigLIP, bf16 expert) | 0.0038 |
+| **8-bit action expert** | **0.0038** (no measurable change; 0.86 -> 0.43 GB) |
+| 4-bit action expert | 0.0156 |
+| 4-bit language model | 0.0271 |
+
+LIBERO (100 episodes per arm, paired with the 91/100 TensorRT-SigLIP baseline): running (`jetson/libero_study.sh`).
