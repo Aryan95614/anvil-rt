@@ -90,13 +90,17 @@ extern "C" int brain_lt_gemm(const void* x, const void* wt, const void* bias, co
         // rounded to f16, which costs accuracy). BRAIN_LTUNE_EPI=0 is handled on the Rust side.
         const char* ns = getenv("BRAIN_LTUNE_NOSPLITK");
         const bool no_splitk = ns && ns[0] == '1';
+        // Shapes whose every candidate splits K keep all of them (no unsplit choice exists).
+        int unsplit = 0;
+        auto splits = [&](int i) {
+            int split = 1;
+            size_t w = 0;
+            cublasLtMatmulAlgoConfigGetAttribute(&r[i].algo, CUBLASLT_ALGO_CONFIG_SPLITK_NUM, &split, sizeof(split), &w);
+            return split > 1;
+        };
+        for (int i = 0; i < n; i++) unsplit += !splits(i);
         for (int i = 0; i < n; i++) {
-            if (no_splitk) {
-                int split = 1;
-                size_t w = 0;
-                cublasLtMatmulAlgoConfigGetAttribute(&r[i].algo, CUBLASLT_ALGO_CONFIG_SPLITK_NUM, &split, sizeof(split), &w);
-                if (split > 1) continue;
-            }
+            if (no_splitk && unsplit > 0 && splits(i)) continue;
             auto run = [&] {
                 return cublasLtMatmul(handle(), p.op, alpha, wt, p.a, x, p.b, beta, cbuf, p.c, out, p.c, &r[i].algo, workspace(), WS_BYTES, s);
             };
