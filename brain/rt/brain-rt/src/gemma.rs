@@ -29,10 +29,51 @@ impl RmsNorm {
     }
 }
 
+/// `BRAIN_FUSE_PROJ=1`: each layer's q/k/v projections run as one matmul, and gate/up as one (concatenated weights,
+/// same memory): fewer, larger matmuls (CUDA, bf16/f16).
+pub fn fuse_projections() -> bool {
+    std::env::var("BRAIN_FUSE_PROJ").is_ok_and(|v| v == "1")
+}
+
+/// Several projections of the same input: separate, or one concatenated layer whose output is split by width.
+enum Proj {
+    Split(Vec<QLinear>),
+    Fused(QLinear, Vec<usize>),
+}
+
+impl Proj {
+    fn new(parts: Vec<QLinear>, widths: Vec<usize>, vb: &VarBuilder) -> Result<Self> {
+        if fuse_projections() && vb.device().is_cuda() && matches!(vb.dtype(), candle_core::DType::BF16 | candle_core::DType::F16) {
+            if let Some(f) = QLinear::cat(&parts.iter().collect::<Vec<_>>())? {
+                return Ok(Proj::Fused(f, widths));
+            }
+        }
+        Ok(Proj::Split(parts))
+    }
+
+    /// The parts' outputs, in order (views into one buffer when fused).
+    fn forward(&self, x: &Tensor) -> Result<Vec<Tensor>> {
+        match self {
+            Proj::Split(p) => p.iter().map(|l| l.forward(x)).collect(),
+            Proj::Fused(l, widths) => {
+                let y = l.forward(x)?;
+                let mut at = 0;
+                widths
+                    .iter()
+                    .map(|&w| {
+                        let part = y.narrow(candle_core::D::Minus1, at, w);
+                        at += w;
+                        part
+                    })
+                    .collect()
+            }
+        }
+    }
+}
+
 /// Gemma MLP: `down(gelu_tanh(gate(x)) * up(x))`, no biases.
 pub struct GemmaMlp {
-    gate_proj: QLinear,
-    up_proj: QLinear,
+    gate_up: Proj,
     down_proj: QLinear,
 }
 
@@ -42,15 +83,21 @@ impl GemmaMlp {
     }
 
     pub fn load(dim: usize, hidden: usize, vb: VarBuilder, dequant_once: bool) -> Result<Self> {
+        let gate = QLinear::load(dim, hidden, false, vb.pp("gate_proj"), dequant_once)?;
+        let up = QLinear::load(dim, hidden, false, vb.pp("up_proj"), dequant_once)?;
         Ok(Self {
-            gate_proj: QLinear::load(dim, hidden, false, vb.pp("gate_proj"), dequant_once)?,
-            up_proj: QLinear::load(dim, hidden, false, vb.pp("up_proj"), dequant_once)?,
+            gate_up: Proj::new(vec![gate, up], vec![hidden, hidden], &vb)?,
             down_proj: QLinear::load(hidden, dim, false, vb.pp("down_proj"), dequant_once)?,
         })
     }
 
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
-        let (gate, up) = (self.gate_proj.forward(x)?, self.up_proj.forward(x)?);
+        if let Proj::Fused(l, _) = &self.gate_up {
+            // One [gate | up] matmul, then gelu(gate) * up straight from it (no split copies).
+            return self.down_proj.forward(&crate::fused::geglu_split(&l.forward(x)?)?);
+        }
+        let mut gu = self.gate_up.forward(x)?;
+        let (up, gate) = (gu.pop().unwrap(), gu.pop().unwrap());
         let h = if crate::fused::half16(&gate) {
             crate::fused::geglu_bf16(&gate, &up)? // one pass instead of gelu then multiply
         } else {
@@ -242,9 +289,7 @@ pub fn gated_residual(x: &Tensor, y: &Tensor, gate: Option<&Tensor>) -> Result<T
 pub struct GemmaDecoderLayer {
     input_layernorm: Norm,
     post_attention_layernorm: Norm,
-    q_proj: QLinear,
-    k_proj: QLinear,
-    v_proj: QLinear,
+    qkv: Proj,
     o_proj: QLinear,
     mlp: GemmaMlp,
     pub rope: Rope,
@@ -268,9 +313,15 @@ impl GemmaDecoderLayer {
         Ok(Self {
             input_layernorm: Norm::new(cfg, vb.pp("input_layernorm"))?,
             post_attention_layernorm: Norm::new(cfg, vb.pp("post_attention_layernorm"))?,
-            q_proj: QLinear::load(w, cfg.heads * hd, false, attn.pp("q_proj"), cfg.dequant_once)?,
-            k_proj: QLinear::load(w, cfg.kv_heads * hd, false, attn.pp("k_proj"), cfg.dequant_once)?,
-            v_proj: QLinear::load(w, cfg.kv_heads * hd, false, attn.pp("v_proj"), cfg.dequant_once)?,
+            qkv: Proj::new(
+                vec![
+                    QLinear::load(w, cfg.heads * hd, false, attn.pp("q_proj"), cfg.dequant_once)?,
+                    QLinear::load(w, cfg.kv_heads * hd, false, attn.pp("k_proj"), cfg.dequant_once)?,
+                    QLinear::load(w, cfg.kv_heads * hd, false, attn.pp("v_proj"), cfg.dequant_once)?,
+                ],
+                vec![cfg.heads * hd, cfg.kv_heads * hd, cfg.kv_heads * hd],
+                &attn,
+            )?,
             o_proj: QLinear::load(cfg.heads * hd, w, false, attn.pp("o_proj"), cfg.dequant_once)?,
             mlp: GemmaMlp::load(w, cfg.mlp, vb.pp("mlp"), cfg.dequant_once)?,
             rope: Rope::new(hd, 10_000.0, vb.device())?,
@@ -284,12 +335,9 @@ impl GemmaDecoderLayer {
         let (b, t, _) = x.dims3()?;
         let (h, gate) = self.input_layernorm.forward(x, cond)?;
         let split = |y: Tensor, n: usize| y.reshape((b, t, n, self.head_dim))?.transpose(1, 2);
-        Ok(Projected {
-            q: split(self.q_proj.forward(&h)?, self.heads)?,
-            k: split(self.k_proj.forward(&h)?, self.kv_heads)?,
-            v: split(self.v_proj.forward(&h)?, self.kv_heads)?,
-            gate,
-        })
+        let mut qkv = self.qkv.forward(&h)?;
+        let (v, k, q) = (qkv.pop().unwrap(), qkv.pop().unwrap(), qkv.pop().unwrap());
+        Ok(Projected { q: split(q, self.heads)?, k: split(k, self.kv_heads)?, v: split(v, self.kv_heads)?, gate })
     }
 
     /// Keys and values only (before RoPE): what later layers' readers need from a layer whose own output is unused.
@@ -297,7 +345,12 @@ impl GemmaDecoderLayer {
         let (b, t, _) = x.dims3()?;
         let (h, _) = self.input_layernorm.forward(x, None)?;
         let split = |y: Tensor, n: usize| y.reshape((b, t, n, self.head_dim))?.transpose(1, 2);
-        Ok((split(self.k_proj.forward(&h)?, self.kv_heads)?, split(self.v_proj.forward(&h)?, self.kv_heads)?))
+        let kv = match &self.qkv {
+            // Separate layers: skip q. Fused: q comes along (one layer per prefix; its K/V only are kept).
+            Proj::Split(p) => vec![p[1].forward(&h)?, p[2].forward(&h)?],
+            fused => fused.forward(&h)?.split_off(1),
+        };
+        Ok((split(kv[0].clone(), self.kv_heads)?, split(kv[1].clone(), self.kv_heads)?))
     }
 
     /// Output projection, gated residual, post-attention norm, MLP, gated residual.

@@ -66,6 +66,43 @@ impl QLinear {
         Ok(QLinear::W8 { q, scale, bias })
     }
 
+    /// One layer computing several layers' outputs side by side (`[a | b | ...]` on the last dim): same input, weights
+    /// concatenated on the output dim. For dense and W8T layers without input rotation; None otherwise.
+    pub fn cat(parts: &[&QLinear]) -> Result<Option<QLinear>> {
+        let biases: Vec<Option<&Tensor>> = parts.iter().map(|p| p.bias()).collect();
+        let bias = if biases.iter().all(|b| b.is_none()) {
+            None
+        } else if let Some(bs) = biases.iter().copied().collect::<Option<Vec<_>>>() {
+            Some(Tensor::cat(&bs, 0)?)
+        } else {
+            return Ok(None);
+        };
+        let dense: Option<Vec<(&Tensor, bool)>> =
+            parts.iter().map(|p| match p { QLinear::Dense { wt, w8, rot: None, .. } => Some((wt, *w8)), _ => None }).collect();
+        if let Some(d) = dense {
+            let wts: Vec<&Tensor> = d.iter().map(|(w, _)| *w).collect();
+            return Ok(Some(QLinear::Dense { wt: Tensor::cat(&wts, 1)?, bias, w8: d.iter().any(|(_, w8)| *w8), rot: None }));
+        }
+        let w8t: Option<Vec<(&Tensor, &Tensor)>> =
+            parts.iter().map(|p| match p { QLinear::W8T { qt, st, rot: None, .. } => Some((qt, st)), _ => None }).collect();
+        if let Some(w) = w8t {
+            if w.iter().any(|(_, st)| st.dim(0).ok() != w[0].1.dim(0).ok()) {
+                return Ok(None);
+            }
+            let qts: Vec<&Tensor> = w.iter().map(|(q, _)| *q).collect();
+            let sts: Vec<&Tensor> = w.iter().map(|(_, s)| *s).collect();
+            return Ok(Some(QLinear::W8T { qt: Tensor::cat(&qts, 1)?, st: Tensor::cat(&sts, 1)?, bias, rot: None }));
+        }
+        Ok(None)
+    }
+
+    fn bias(&self) -> Option<&Tensor> {
+        match self {
+            QLinear::Dense { bias, .. } | QLinear::W8 { bias, .. } | QLinear::W8T { bias, .. } => bias.as_ref(),
+            QLinear::W8TL { .. } => None,
+        }
+    }
+
     pub fn is_w8(&self) -> bool {
         matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. } | QLinear::W8TL { .. })
     }

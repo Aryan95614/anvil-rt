@@ -253,6 +253,31 @@ __device__ __forceinline__ void geglu8_impl(const uint4* __restrict__ g, const u
 extern "C" __global__ void geglu8_bf16(const uint4* __restrict__ g, const uint4* __restrict__ u, uint4* __restrict__ out, unsigned long long n8) { geglu8_impl<__nv_bfloat16>(g, u, out, n8); }
 extern "C" __global__ void geglu8_f16(const uint4* __restrict__ g, const uint4* __restrict__ u, uint4* __restrict__ out, unsigned long long n8) { geglu8_impl<__half>(g, u, out, n8); }
 
+// geglu8 on one fused [gate | up] projection: y (rows, 2 * cols) -> out (rows, cols), out = gelu_tanh(gate) * up.
+// Same math per element as geglu8 (cols must be a multiple of 8).
+template <class E>
+__device__ __forceinline__ void geglu_split8_impl(const uint4* __restrict__ y, uint4* __restrict__ out,
+                                                  unsigned long long n8, unsigned int cols8) {
+    for (size_t i = blockIdx.x * (size_t)blockDim.x + threadIdx.x; i < n8; i += (size_t)blockDim.x * gridDim.x) {
+        const size_t r = i / cols8, c = i % cols8;
+        const uint4 gv = y[r * 2 * cols8 + c], uv = y[r * 2 * cols8 + cols8 + c];
+        const typename Half16<E>::T2* g2 = reinterpret_cast<const typename Half16<E>::T2*>(&gv);
+        const typename Half16<E>::T2* u2 = reinterpret_cast<const typename Half16<E>::T2*>(&uv);
+        uint4 ov;
+        typename Half16<E>::T2* o2 = reinterpret_cast<typename Half16<E>::T2*>(&ov);
+#pragma unroll
+        for (int j = 0; j < 4; j++) {
+            const float2 x = Half16<E>::f2(g2[j]), up = Half16<E>::f2(u2[j]);
+            const float a = 0.5f * x.x * (1.f + tanhf(0.7978845608028654f * (x.x + 0.044715f * x.x * x.x * x.x)));
+            const float b = 0.5f * x.y * (1.f + tanhf(0.7978845608028654f * (x.y + 0.044715f * x.y * x.y * x.y)));
+            o2[j] = Half16<E>::r2(a * up.x, b * up.y);
+        }
+        out[i] = ov;
+    }
+}
+extern "C" __global__ void geglu_split8_bf16(const uint4* __restrict__ y, uint4* __restrict__ out, unsigned long long n8, unsigned int cols8) { geglu_split8_impl<__nv_bfloat16>(y, out, n8, cols8); }
+extern "C" __global__ void geglu_split8_f16(const uint4* __restrict__ y, uint4* __restrict__ out, unsigned long long n8, unsigned int cols8) { geglu_split8_impl<__half>(y, out, n8, cols8); }
+
 // SigLIP self-attention (no mask), fused, on the tensor cores: q, k, v are the projections' own (B, T, H*72) layout and
 // out is written in the same layout, so the head split/merge copies, the scale pass and the separate softmax are gone.
 // Block = 4 warps = 64 queries of one (image, head); each warp owns 16 query rows. D = 72 is zero-padded to 80 (five

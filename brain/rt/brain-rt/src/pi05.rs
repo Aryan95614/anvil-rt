@@ -98,6 +98,11 @@ fn skip_layers() -> Vec<usize> {
 }
 
 /// `BRAIN_VLM_DEQUANT_ONCE` (number of leading VLM layers to keep dequantized), 0 if unset.
+/// `BRAIN_VISION_DEQUANT_ONCE=1`: SigLIP + projector keep their weights dequantized (memory for speed, same math).
+fn vision_dequant_once() -> bool {
+    std::env::var("BRAIN_VISION_DEQUANT_ONCE").is_ok_and(|v| v == "1")
+}
+
 fn vlm_dequant_once_layers() -> usize {
     std::env::var("BRAIN_VLM_DEQUANT_ONCE").ok().and_then(|v| v.parse().ok()).unwrap_or(0)
 }
@@ -160,7 +165,7 @@ impl Pi05 {
             siglip: if cfg!(feature = "trt") && std::env::var_os("BRAIN_TRT_SIGLIP").is_some_and(|v| !v.is_empty()) {
                 None
             } else {
-                let s = Siglip::new(pg.pp("model.vision_tower.vision_model"), pg.pp("model.multi_modal_projector.linear"), cfg.vision_dequant_once)?;
+                let s = Siglip::new(pg.pp("model.vision_tower.vision_model"), pg.pp("model.multi_modal_projector.linear"), cfg.vision_dequant_once || vision_dequant_once())?;
                 log("siglip");
                 Some(s)
             },

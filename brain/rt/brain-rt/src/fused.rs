@@ -188,6 +188,60 @@ impl GeGlu {
     }
 }
 
+/// `gelu_tanh(gate) * up` on one fused projection y (..., 2 * cols) = [gate | up]: out (..., cols). CUDA, bf16 or
+/// f16, contiguous, cols a multiple of 8 (Gemma's MLP).
+pub fn geglu_split(y: &Tensor) -> Result<Tensor> {
+    y.contiguous()?.apply_op1_no_bwd(&GegluSplit)
+}
+
+struct GegluSplit;
+
+impl candle_core::CustomOp1 for GegluSplit {
+    fn name(&self) -> &'static str {
+        "brain-geglu-split"
+    }
+
+    fn cpu_fwd(&self, _: &CpuStorage, _: &Layout) -> Result<(CpuStorage, Shape)> {
+        candle_core::bail!("geglu_split: CUDA only")
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(&self, s1: &candle_core::CudaStorage, l1: &Layout) -> Result<(candle_core::CudaStorage, Shape)> {
+        match candle_core::backend::BackendStorage::dtype(s1) {
+            candle_core::DType::BF16 => self.cuda::<bf16>(s1, l1),
+            candle_core::DType::F16 => self.cuda::<half::f16>(s1, l1),
+            d => candle_core::bail!("geglu_split: bf16 or f16 only, got {d:?}"),
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl GegluSplit {
+    fn cuda<T: Half16>(&self, s1: &candle_core::CudaStorage, l1: &Layout) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let two = *l1.dims().last().unwrap_or(&0);
+        let cols = two / 2;
+        if !l1.is_contiguous() || two % 16 != 0 || l1.start_offset() % 8 != 0 {
+            candle_core::bail!("geglu_split: y {:?} (contiguous, last dim a multiple of 16)", l1.dims());
+        }
+        let rows = l1.shape().elem_count() / two;
+        let dev = &s1.device;
+        let y = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
+        // SAFETY: every element is written by the kernel.
+        let out = unsafe { dev.alloc::<T>(rows * cols)? };
+        let func = dev.get_or_load_custom_func(&format!("geglu_split8{}", T::SFX), "brain_fused", PTX)?;
+        let (n8, c8) = ((rows * cols / 8) as u64, (cols / 8) as u32);
+        let mut b = func.builder();
+        b.arg(&y).arg(&out).arg(&n8).arg(&c8);
+        // SAFETY: argument types and order match the kernel signature (uint4 = 8 elements).
+        unsafe { b.launch(LaunchConfig::for_num_elems(n8 as u32)) }.w()?;
+        let mut dims = l1.dims().to_vec();
+        *dims.last_mut().unwrap() = cols;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from(dims)))
+    }
+}
+
 /// Rotary embedding fused with the head transpose: x (B,H,T,D) bf16, any strides; cos/sin (B,T,D) f32.
 /// Returns contiguous (B,H,T,D) bf16.
 pub fn rope_bf16(x: &Tensor, cos: &Tensor, sin: &Tensor) -> Result<Tensor> {
