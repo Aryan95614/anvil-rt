@@ -262,8 +262,13 @@ impl QLinear {
         let rows = x.elem_count() / in_dim;
         let mut out_dims = dims.clone();
         *out_dims.last_mut().unwrap() = out_dim;
-        let y = x.reshape((rows, in_dim))?.matmul(&wt)?.reshape(out_dims)?;
-        Ok((y, bias.as_ref()))
+        let x2 = x.reshape((rows, in_dim))?;
+        let y = if crate::ltune::enabled() && crate::fused::half16(&x2) && x2.dtype() == wt.dtype() {
+            crate::ltune::linear(&x2, &wt, None, None, false)?
+        } else {
+            x2.matmul(&wt)?
+        };
+        Ok((y.reshape(out_dims)?, bias.as_ref()))
     }
 }
 
@@ -276,12 +281,36 @@ pub enum Epilogue<'a> {
 
 impl QLinear {
     /// `epi(self.forward(x))`, with the bias add fused into the epilogue for bf16 (one pass instead of two or three).
+    /// The tuned cuBLASLt path (`ltune`) for dense layers with a bias: matmul, bias and GELU / residual in one call.
+    fn ltune_forward(&self, x: &Tensor, epi: &Epilogue) -> Result<Option<Tensor>> {
+        let QLinear::Dense { wt, bias: Some(b), rot: None, .. } = self else { return Ok(None) };
+        if !(crate::ltune::enabled() && crate::fused::half16(x) && wt.dtype() == x.dtype() && b.dtype() == x.dtype()) {
+            return Ok(None);
+        }
+        if A8.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let (in_dim, out_dim) = wt.dims2()?;
+        let rows = x.elem_count() / in_dim;
+        let mut out_dims = x.dims().to_vec();
+        *out_dims.last_mut().unwrap() = out_dim;
+        let x2 = x.reshape((rows, in_dim))?;
+        let y = match epi {
+            Epilogue::Gelu => crate::ltune::linear(&x2, wt, Some(b), None, true)?,
+            Epilogue::Residual(r) => crate::ltune::linear(&x2, wt, Some(b), Some(&r.reshape((rows, out_dim))?), false)?,
+        };
+        Ok(Some(y.reshape(out_dims)?))
+    }
+
     pub fn forward_epilogue(&self, x: &Tensor, epi: Epilogue) -> Result<Tensor> {
         let lt_epi = match &epi {
             Epilogue::Gelu => crate::lt::Epi::BiasGelu,
             Epilogue::Residual(r) => crate::lt::Epi::BiasResidual(r),
         };
         if let Some(y) = self.lt_forward(x, lt_epi)? {
+            return Ok(y);
+        }
+        if let Some(y) = self.ltune_forward(x, &epi)? {
             return Ok(y);
         }
         let (y, bias) = self.matmul(x)?;

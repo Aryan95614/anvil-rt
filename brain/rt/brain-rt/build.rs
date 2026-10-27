@@ -45,6 +45,24 @@ fn main() {
         println!("cargo:rustc-link-lib=dylib=cudart");
         println!("cargo:rustc-link-lib=dylib=stdc++");
     }
+    // `--features ltune`: the timed-kernel cuBLASLt matmul (kernels/ltune.cu).
+    if env::var_os("CARGO_FEATURE_LTUNE").is_some() {
+        let obj = out.join("brain_ltune.o");
+        let st = Command::new(PathBuf::from(&cuda).join("bin/nvcc"))
+            .args(["-O2", "-std=c++17", &format!("-arch=sm_{arch}"), "-Xcompiler", "-fPIC", "-c", "kernels/ltune.cu", "-o"])
+            .arg(&obj)
+            .status()
+            .expect("run nvcc on ltune.cu");
+        assert!(st.success(), "nvcc failed on kernels/ltune.cu");
+        let st = Command::new("ar").arg("rcs").arg(out.join("libbrain_ltune.a")).arg(&obj).status().expect("run ar");
+        assert!(st.success(), "ar failed");
+        println!("cargo:rustc-link-search=native={}", out.display());
+        println!("cargo:rustc-link-search=native={cuda}/lib64");
+        println!("cargo:rustc-link-lib=static=brain_ltune");
+        println!("cargo:rustc-link-lib=dylib=cublasLt");
+        println!("cargo:rustc-link-lib=dylib=cudart");
+        println!("cargo:rustc-link-lib=dylib=stdc++");
+    }
     // `--features w8tl`: TensorRT-LLM's int8 weight-only GEMM (kernels/w8tl.cu) and the TensorRT-LLM sources it needs.
     if env::var_os("CARGO_FEATURE_W8TL").is_some() {
         println!("cargo:rerun-if-env-changed=TRTLLM_DIR");

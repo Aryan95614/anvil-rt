@@ -30,3 +30,5 @@ trt = ["cuda"]
 flashinfer = ["cuda"]
 # TensorRT-LLM int8 weight-only matmul (src/w8tl.rs): needs TRTLLM_DIR (v0.15.0) and CUTLASS_TRTLLM_DIR (19b4c5e).
 w8tl = ["cuda"]
+# Matmuls through cuBLASLt with the kernel picked by timing + fused bias/GELU/residual (src/ltune.rs, BRAIN_LTUNE=1).
+ltune = ["cuda"]

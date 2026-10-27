@@ -12,6 +12,7 @@ pub mod embedding;
 pub mod device;
 pub mod fused;
 pub mod lt;
+pub mod ltune;
 pub mod fi;
 pub mod w8tl;
 #[cfg(feature = "trt")]

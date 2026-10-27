@@ -155,9 +155,19 @@ impl Rope {
 /// One-KV-head attention with q token-major (B, T, H, D) contiguous (`Rope::apply_token_major`): the stacked rows are
 /// (token, head) pairs, so `probs @ v` is already (B, T, H*D) and no transpose back is needed. bf16 only; same math
 /// as [`attention`]'s one-KV-head path.
+/// K^T (B, D, S) for q @ K^T from k (B, 1, S, D): a transposed copy, or with `BRAIN_KT_VIEW=1` the transposed view
+/// itself (cuBLAS reads it with a transpose flag; saves copying the whole key cache on every denoising step).
+fn key_t(k: &Tensor) -> Result<Tensor> {
+    let kt = k.squeeze(1)?.t()?;
+    if std::env::var("BRAIN_KT_VIEW").is_ok_and(|v| v == "1") {
+        return Ok(kt);
+    }
+    kt.contiguous()
+}
+
 pub fn attention_token_major(q: &Tensor, k: &Tensor, v: &Tensor, mask: &Tensor, scale: f64) -> Result<Tensor> {
     let (b, t, h, d) = q.dims4()?;
-    let raw = q.reshape((b, t * h, d))?.matmul(&k.squeeze(1)?.t()?.contiguous()?)?;
+    let raw = q.reshape((b, t * h, d))?.matmul(&key_t(k)?)?;
     let probs = crate::fused::masked_softmax_bf16_token_major(&raw, mask, scale, h)?;
     probs.matmul(&v.squeeze(1)?.contiguous()?)?.reshape((b, t, h * d))
 }
@@ -171,7 +181,7 @@ pub fn attention(q: &Tensor, k: &Tensor, v: &Tensor, mask: &Tensor, scale: f64) 
         // pi0.5 has one KV head: stack the H query heads into one (B, H*T, D) @ (B, D, S) matmul. No per-head copies
         // of K/V and a contiguous right-hand side (candle's matmul on a transposed view is ~1.8x slower).
         let q = q.contiguous()?.reshape((b, h * t, d))?;
-        let raw = q.matmul(&k.squeeze(1)?.t()?.contiguous()?)?;
+        let raw = q.matmul(&key_t(k)?)?;
         let probs = if crate::fused::half16(&raw) {
             crate::fused::masked_softmax_bf16(&raw, mask, scale, h)?
         } else {
