@@ -54,17 +54,17 @@ impl Pi05Config {
 
 /// `BRAIN_PROFILE`: named sets of the opt-in switches, each measured on the 3060 (`results/stack_rtx3060_2026-10-26`).
 /// A switch already set in the environment wins over the profile. Switches whose feature is not compiled in do nothing.
-/// - `fast-exact`: NVIDIA int8 matmul (W8TL), FlashInfer, cuBLASLt epilogues, fast LayerNorm. 326 -> 292 ms on the
-///   3060, error vs stock unchanged within noise (0.0055 vs 0.0053).
-/// - `fast`: `fast-exact` + skip VLM layer 16 + 8 denoising steps. 268 ms on the 3060 (Jetson est. ~0.62 s with
-///   TensorRT SigLIP), error 0.0107 (2x, ~5% of stock's own seed spread); LIBERO check pending.
+/// - `fast-exact`: NVIDIA int8 matmul (W8TL), FlashInfer, fast LayerNorm. Within stock's own bf16 error bar.
+///   (cuBLASLt epilogues, `BRAIN_LT`, are left out: max error 0.076 > stock bf16's 0.052, for 4 ms on the image path
+///   only, which TensorRT SigLIP replaces on the robot.)
+/// - `fast`: `fast-exact` + skip VLM layer 16 + 8 denoising steps (lossy: error ~2x, ~5% of stock's own seed
+///   spread); LIBERO check pending. Model cuts that any runtime could take, so not part of a runtime comparison.
+/// Asking for a switch whose feature is not compiled in is an error (`apply_profile`), not a silent no-op.
 pub fn profile_env(name: &str) -> Option<&'static [(&'static str, &'static str)]> {
-    const EXACT: &[(&str, &str)] =
-        &[("BRAIN_W8TL", "1"), ("BRAIN_FLASHINFER", "1"), ("BRAIN_LT", "1"), ("BRAIN_FAST_LAYERNORM", "1")];
+    const EXACT: &[(&str, &str)] = &[("BRAIN_W8TL", "1"), ("BRAIN_FLASHINFER", "1"), ("BRAIN_FAST_LAYERNORM", "1")];
     const FAST: &[(&str, &str)] = &[
         ("BRAIN_W8TL", "1"),
         ("BRAIN_FLASHINFER", "1"),
-        ("BRAIN_LT", "1"),
         ("BRAIN_FAST_LAYERNORM", "1"),
         ("BRAIN_SKIP_LAYERS", "16"),
         ("BRAIN_DENOISE_STEPS", "8"),
@@ -81,12 +81,27 @@ pub fn profile_env(name: &str) -> Option<&'static [(&'static str, &'static str)]
 pub fn apply_profile() -> Result<(), String> {
     let Ok(name) = std::env::var("BRAIN_PROFILE") else { return Ok(()) };
     let vars = profile_env(&name).ok_or_else(|| format!("unknown BRAIN_PROFILE {name:?} (fast, fast-exact)"))?;
+    let missing = missing_features(vars);
+    if !missing.is_empty() {
+        return Err(format!("BRAIN_PROFILE {name} needs cargo features {missing:?} (rebuild with --features brain-rt/...)"));
+    }
     for (k, v) in vars {
         if std::env::var_os(k).is_none() {
             std::env::set_var(k, v);
         }
     }
     Ok(())
+}
+
+/// Features a profile's switches need that this build lacks.
+fn missing_features(vars: &[(&str, &str)]) -> Vec<&'static str> {
+    let need = |k: &str| match k {
+        "BRAIN_W8TL" => Some(("w8tl", cfg!(feature = "w8tl"))),
+        "BRAIN_FLASHINFER" => Some(("flashinfer", cfg!(feature = "flashinfer"))),
+        "BRAIN_FAST_LAYERNORM" => Some(("cuda", cfg!(feature = "cuda"))),
+        _ => None,
+    };
+    vars.iter().filter_map(|(k, _)| need(k)).filter(|(_, on)| !on).map(|(f, _)| f).collect()
 }
 
 #[cfg(test)]
@@ -100,5 +115,13 @@ mod profile_tests {
         assert!(fast.contains(&("BRAIN_SKIP_LAYERS", "16")) && fast.contains(&("BRAIN_DENOISE_STEPS", "8")));
         assert!(!exact.iter().any(|(k, _)| *k == "BRAIN_SKIP_LAYERS" || *k == "BRAIN_DENOISE_STEPS"));
         assert!(profile_env("turbo").is_none());
+        assert!(!exact.iter().any(|(k, _)| *k == "BRAIN_LT"), "cuBLASLt epilogues are not within the error bar");
+    }
+
+    #[test]
+    fn a_build_without_the_features_refuses_the_profile() {
+        let missing = super::missing_features(profile_env("fast").unwrap());
+        assert_eq!(missing.contains(&"w8tl"), !cfg!(feature = "w8tl"));
+        assert_eq!(missing.contains(&"flashinfer"), !cfg!(feature = "flashinfer"));
     }
 }
