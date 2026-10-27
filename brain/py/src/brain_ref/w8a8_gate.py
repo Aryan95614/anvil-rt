@@ -31,15 +31,26 @@ def q8(x: torch.Tensor, dim: int) -> torch.Tensor:
     return (x / s).round().clamp(-127, 127) * s
 
 
-def fake_w8a8(model, prefix: str) -> list:
-    """Hooks every nn.Linear under `prefix`; weights rounded once (restored by `undo`)."""
+def q8_blocks(x: torch.Tensor, block: int = 32) -> torch.Tensor:
+    """One scale per `block` consecutive values of the last (input) dim: what a block-scaled int8 kernel computes
+    (llama.cpp's Q8_0 weights x Q8_1 activations use 32)."""
+    shp = x.shape
+    b = x.reshape(*shp[:-1], shp[-1] // block, block)
+    return q8(b, -1).reshape(shp)
+
+
+def fake_w8a8(model, prefix: str, block: int = 0) -> list:
+    """Hooks every nn.Linear under `prefix`; weights rounded once (restored by `undo`). block = 0: per token / per
+    output channel; else one scale per `block` inputs for both (layers whose input size it does not divide: per token)."""
     undo = []
     for name, mod in model.named_modules():
         if name.startswith(prefix) and isinstance(mod, torch.nn.Linear):
             w = mod.weight.data
+            b = block if block and w.shape[1] % block == 0 else 0
             undo.append((mod, w.clone()))
-            mod.weight.data = q8(w, 1)
-            undo.append(mod.register_forward_pre_hook(lambda m, a: (q8(a[0], -1),) + a[1:]))
+            mod.weight.data = q8_blocks(w, b) if b else q8(w, 1)
+            qa = (lambda x: q8_blocks(x, b)) if b else (lambda x: q8(x, -1))
+            undo.append(mod.register_forward_pre_hook(lambda m, a, qa=qa: (qa(a[0]),) + a[1:]))
     return undo
 
 
@@ -72,15 +83,24 @@ def run(model, f: Path) -> list[dict]:
 def main(frames: Path, out: Path | None) -> None:
     from lerobot.policies.pi05.modeling_pi05 import PI05Policy
 
-    model = PI05Policy.from_pretrained("lerobot/pi05_libero_finetuned").model.to(torch.float32).eval()
+    from lerobot.configs.policies import PreTrainedConfig
+
+    repo = "lerobot/pi05_libero_finetuned"
+    cfg = PreTrainedConfig.from_pretrained(repo)
+    cfg.compile_model, cfg.device = False, "cpu"  # the checkpoint's config asks for torch.compile (and picks MPS here)
+    model = PI05Policy.from_pretrained(repo, config=cfg).model.to(device="cpu", dtype=torch.float32).eval()
     files = sorted(frames.glob("frame_*.safetensors"))
-    for part in ["none", "siglip", "vlm", "expert", "all"]:
-        prefixes = [] if part == "none" else list(PARTS.values()) if part == "all" else [PARTS[part]]
-        undo = [u for p in prefixes for u in fake_w8a8(model, p)]
+    import os
+
+    parts = os.environ.get("GATE_PARTS", "none,siglip,vlm,expert,all").split(",")
+    for part in parts:  # "<part>_b32": block-32 scales on the VLM (the others stay per token / per channel)
+        base, block = (part[:-4], 32) if part.endswith("_b32") else (part, 0)
+        prefixes = [] if base == "none" else list(PARTS.values()) if base == "all" else [PARTS[base]]
+        undo = [u for p in prefixes for u in fake_w8a8(model, p, block if p == PARTS["vlm"] else 0)]
         rows = [r for f in files for r in run(model, f)]
         restore(undo)
         s = {"part": part, "mean": sum(r["mean"] for r in rows) / len(rows), "max": max(r["max"] for r in rows),
-             "worst": max(rows, key=lambda r: r["max"]), "rows": rows}
+             "flips": sum(r["max"] > 0.5 for r in rows), "worst": max(rows, key=lambda r: r["max"]), "rows": rows}
         print(json.dumps({k: v for k, v in s.items() if k != "rows"}), flush=True)
         if out:
             with out.open("a") as fh:
