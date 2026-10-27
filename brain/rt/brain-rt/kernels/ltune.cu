@@ -11,6 +11,7 @@
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
 
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <tuple>
@@ -85,7 +86,17 @@ extern "C" int brain_lt_gemm(const void* x, const void* wt, const void* bias, co
         cudaEventCreate(&b);
         float best = 1e30f;
         int pick = -1;
+        // BRAIN_LTUNE_NOSPLITK=1: skip algorithms that split the K sum (with f16 accumulation each partial sum is
+        // rounded to f16, which costs accuracy). BRAIN_LTUNE_EPI=0 is handled on the Rust side.
+        const char* ns = getenv("BRAIN_LTUNE_NOSPLITK");
+        const bool no_splitk = ns && ns[0] == '1';
         for (int i = 0; i < n; i++) {
+            if (no_splitk) {
+                int split = 1;
+                size_t w = 0;
+                cublasLtMatmulAlgoConfigGetAttribute(&r[i].algo, CUBLASLT_ALGO_CONFIG_SPLITK_NUM, &split, sizeof(split), &w);
+                if (split > 1) continue;
+            }
             auto run = [&] {
                 return cublasLtMatmul(handle(), p.op, alpha, wt, p.a, x, p.b, beta, cbuf, p.c, out, p.c, &r[i].algo, workspace(), WS_BYTES, s);
             };

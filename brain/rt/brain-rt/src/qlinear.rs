@@ -284,7 +284,8 @@ impl QLinear {
     /// The tuned cuBLASLt path (`ltune`) for dense layers with a bias: matmul, bias and GELU / residual in one call.
     fn ltune_forward(&self, x: &Tensor, epi: &Epilogue) -> Result<Option<Tensor>> {
         let QLinear::Dense { wt, bias: Some(b), rot: None, .. } = self else { return Ok(None) };
-        if !(crate::ltune::enabled() && crate::fused::half16(x) && wt.dtype() == x.dtype() && b.dtype() == x.dtype()) {
+        let epi_on = std::env::var("BRAIN_LTUNE_EPI").map_or(true, |v| v != "0");
+        if !(epi_on && crate::ltune::enabled() && crate::fused::half16(x) && wt.dtype() == x.dtype() && b.dtype() == x.dtype()) {
             return Ok(None);
         }
         if A8.load(std::sync::atomic::Ordering::Relaxed) {
