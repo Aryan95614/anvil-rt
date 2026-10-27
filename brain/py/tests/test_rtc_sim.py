@@ -74,3 +74,16 @@ def test_async_keeps_playing_then_jumps_to_index_d():
 def test_bounds_are_checked():
     with pytest.raises(ValueError):
         rtc_sim.install("naive", 30, 25)
+
+
+def test_summary_pairs_episodes(tmp_path):
+    import json
+
+    for arm, succ in (("sync", [True, True, False]), ("naive", [True, False, False])):
+        d = tmp_path / arm / "libero_10-t0"
+        d.mkdir(parents=True)
+        (d / "eval_info.json").write_text(json.dumps({"per_task": [
+            {"task_group": "libero_10", "task_id": 0, "metrics": {"successes": succ}}]}))
+    s = rtc_sim.summarize(tmp_path)
+    assert s["arms"]["sync"]["success"] == 2 and s["arms"]["naive"]["success"] == 1
+    assert "naive vs sync" not in s["pairs"]  # only the listed comparisons

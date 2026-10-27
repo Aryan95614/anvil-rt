@@ -96,3 +96,45 @@ def install(arm: str, d: int, s: int) -> None:
 def install_from_env() -> None:
     if arm := os.environ.get("BRAIN_RTC_ARM"):
         install(arm, int(os.environ.get("BRAIN_RTC_D", "15")), int(os.environ.get("BRAIN_RTC_S", "25")))
+
+
+PAIRS = [("pause", "sync"), ("naive", "pause"), ("inpaint", "naive"), ("inpaint", "pause"), ("trained", "inpaint")]
+
+
+def summarize(root: Path) -> dict:
+    """Per arm: successes over the same 100 starts (Wilson 95% interval); per pair of arms: episodes only one of them
+    solved and the exact McNemar p (brain_ref.libero_summary)."""
+    import json
+    from math import sqrt
+
+    from brain_ref.libero_summary import mcnemar_p
+
+    res: dict[str, dict] = {}
+    for f in sorted(root.glob("*/*-t*/eval_info.json")):
+        for t in json.loads(f.read_text())["per_task"]:
+            for ep, ok in enumerate(t["metrics"]["successes"]):
+                res.setdefault(f.parent.parent.name, {})[(t["task_group"], int(t["task_id"]), ep)] = bool(ok)
+    out = {"arms": {}, "pairs": {}}
+    for arm, r in res.items():
+        n, k = len(r), sum(r.values())
+        z, p = 1.96, k / n
+        c, h = (p + z * z / (2 * n)) / (1 + z * z / n), z * sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+        out["arms"][arm] = {"episodes": n, "success": k, "pct": round(100 * p, 1), "ci95": [round(100 * (c - h), 1), round(100 * (c + h), 1)]}
+    for a, b in PAIRS:
+        if a in res and b in res:
+            common = res[a].keys() & res[b].keys()
+            only_a = sum(res[a][e] and not res[b][e] for e in common)
+            only_b = sum(res[b][e] and not res[a][e] for e in common)
+            out["pairs"][f"{a} vs {b}"] = {"episodes": len(common), f"only_{a}": only_a, f"only_{b}": only_b,
+                                            "mcnemar_p": round(mcnemar_p(only_a, only_b), 4)}
+    return out
+
+
+if __name__ == "__main__":  # python -m brain_ref.rtc_sim <root with <arm>/<suite>-t<task>/eval_info.json> [out.json]
+    import json
+    import sys
+
+    s = summarize(Path(sys.argv[1]))
+    print(json.dumps(s, indent=1))
+    if len(sys.argv) > 2:
+        Path(sys.argv[2]).write_text(json.dumps(s, indent=1))
