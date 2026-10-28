@@ -177,6 +177,9 @@ impl Pi05 {
                     // each) instead of dequantizing on every chunk: memory for speed, same arithmetic, same actions.
                     let mut c = *cfg;
                     c.vlm.dequant_once |= i < vlm_dequant_once_layers();
+                    // BRAIN_EXPERT_DEQUANT_ONCE=0: a quantized expert (`w8 --study expert8`) stays 8-bit in memory
+                    // and is dequantized on every call (180 per chunk): half the expert's RAM, at a speed cost.
+                    c.expert.dequant_once &= std::env::var("BRAIN_EXPERT_DEQUANT_ONCE").map_or(true, |v| v != "0");
                     let l = JointLayer::new(&c, pg.pp(format!("model.language_model.layers.{i}")), ex.pp(format!("layers.{i}")));
                     log(&format!("layer {i}"));
                     l

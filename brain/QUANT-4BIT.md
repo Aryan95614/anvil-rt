@@ -86,3 +86,27 @@ Side effect: LIBERO libero_10 tasks 0-1 ran out of memory (or thrashed at 4.8 s 
 
 An earlier version of the bench reported equal peak RAM for both: its sampler was started before the previous row's
 stop file was removed, so every later row reused the first row's peak. Fixed in `lm4_bench.sh`.
+
+## Combinations on the Jetson (Oct 27)
+
+`jetson/combo_bench.sh`, robot config, LIBERO weights. Error is the mean vs stock f32 (10 steps) on
+golden/local/libero_frames. Results are in `results/combo_jetson_2026-10-27/bench.txt`.
+
+| Combination | Chunk | Peak RAM (Anvil alone) | Peak RAM beside Gemma 4 (total) | Error |
+|---|---|---|---|---|
+| Anvil before today (8-bit language model) | 545 ms | 4458 MB | 6651 MB | 0.0039 |
+| **4-bit language model** | 534 ms | 3538 MB | **5703 MB** | 0.0275 |
+| 4-bit + 8 denoising steps | 493 ms | 3524 MB | | 0.0283 |
+| **4-bit + 5 denoising steps** (pi0.7 uses 5) | **461 ms** | 3523 MB | **5725 MB** | **0.0292** |
+| 4-bit + 8-bit action expert, dequantized at load | 541 ms | 3575 MB | | 0.0265 |
+| 4-bit + 8-bit action expert kept 8-bit (`BRAIN_EXPERT_DEQUANT_ONCE=0`) | 654 ms | 3249 MB | | 0.0265 |
+| 4-bit + 4 language-model layers unpacked | 509 ms | 4149 MB | | 0.0275 |
+| 4-bit + 5 steps + 4 layers unpacked | 445 ms | 4152 MB | 6316 MB | 0.0292 |
+
+- **5 denoising steps: -73 ms (-14%) for +0.0017 error**, which is small next to the 4-bit cost. Its LIBERO arm (`lm4s5`) is running.
+- **Correction:** brain-rt dequantizes the action expert to bf16 at load, so an 8-bit expert file saves disk, not RAM. The
+  earlier "-0.43 GB" was wrong. Keeping it 8-bit in RAM saves 290 MB but costs +120 ms (180 dequantizes per chunk), so it is not worth it.
+- **Unpacking language-model layers:** -25 ms for +610 MB. That spends the headroom the add-ons need, so it is off.
+- **Robot headroom, measured:** the 4-bit language model beside Gemma 4 peaks at 5.70 of 7.61 GB, which leaves **~1.9 GB free**.
+- **Open item:** after the runs, Gemma 4 answered "say ok" (max_tokens 5) with empty content. This was also seen on Oct 27 after
+  the TensorRT run. It is likely the token budget being spent on thinking, but this is unverified.
