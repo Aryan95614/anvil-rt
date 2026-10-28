@@ -186,7 +186,7 @@ def main() -> None:
         from brain_ref.vjepa_retry import install_from_env as install_vjepa_retry
 
         # BRAIN_VJEPA_RETRY: V-JEPA stuck check on the agent image of every chunk, scripted retreat (Meta pack)
-        install_vjepa_retry(RT, next((a.split("=", 1)[1] for a in rest if a.startswith("--output_dir=")), None))
+        install_vjepa_retry(RT, rest)
     if offset := int(os.environ.get("BRAIN_LIBERO_INIT_OFFSET", "0")):  # more episodes on new layouts (libero_study.sh)
         from lerobot.envs.libero import LiberoEnv
 
