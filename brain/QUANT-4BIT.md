@@ -52,9 +52,9 @@ n-bit levels in the W8T storage, so brain-rt runs them unchanged).
 
 LIBERO (`jetson/libero_study.sh`, paired with the 91/100 TensorRT-SigLIP baseline, `python -m brain_ref.quant_study`):
 
-| Arm (owner's call Oct 27: language model only) | Episodes so far | Success | Base, same episodes | McNemar p |
+| Arm (owner's call Oct 27: language model only) | Episodes | Success | Base, same episodes | McNemar p |
 |---|---|---|---|---|
-| **4-bit language model** | 90 | **81** | 81 | 1.0 (6 vs 6) |
+| **4-bit language model** | 100 | **89** | 91 | 0.79 (6 vs 8) |
 | 4-bit action expert (stopped: 4x the error, little extra memory) | 55 | 45 | 49 | 0.22 |
 
 Expansion queued: base and 4-bit language model, 200 more paired episodes each on new start layouts (LIBERO picks
