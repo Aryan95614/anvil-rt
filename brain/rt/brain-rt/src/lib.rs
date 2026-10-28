@@ -19,3 +19,4 @@ pub mod w8tl;
 pub mod trt;
 pub mod prompt;
 pub mod eval;
+pub mod vjepa;
