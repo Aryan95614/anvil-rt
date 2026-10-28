@@ -15,7 +15,7 @@ Frozen before any run (commit this file and the task list first):
 - Per-category results are exploratory (7 categories x ~43 tasks: only very large effects show).
 
 `python -m brain_ref.liberoplus_study sample <task_classification.json> <out.json>`
-`python -m brain_ref.liberoplus_study score <root> <tasks.json> [out.json]`  (<root>/<arm>/<suite>-t<id>/eval_info.json)
+`python -m brain_ref.liberoplus_study score <root> <tasks.json> [out.json]`  (<root>/<arm>/<job>/eval_info.json, per_task lists)
 """
 
 import json
@@ -56,7 +56,7 @@ def sample(classification: dict, per_suite: int = PER_SUITE, seed: int = 0) -> l
 
 def load(arm_dir: Path) -> dict[tuple[str, int], bool]:
     res = {}
-    for f in arm_dir.glob("*-t*/eval_info.json"):
+    for f in arm_dir.glob("*/eval_info.json"):  # <suite>-c<chunk> (rental_liberoplus_run.sh) or <suite>-t<id>
         for t in json.loads(f.read_text())["per_task"]:
             res[(t["task_group"], int(t["task_id"]))] = bool(t["metrics"]["successes"][0])
     return res
