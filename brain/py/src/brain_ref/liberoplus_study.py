@@ -17,6 +17,16 @@ Frozen before any run. Round 1 picks where the robot is weak; round 2 tests the 
 - PI's speed claim must ALSO hold: on tasks both arms solve, the mean paired length difference (rollout video frames)
   is below 0 with its 95 % CI below 0 (`length_rule`).
 - Per-category results are exploratory. At ~300 pairs only a gain of roughly 10 points resolves.
+- Fair-run budgets, set before any result. Each add-on is compared against a control that had the same training
+  budget, so a gain cannot come from extra training alone.
+  - PI (RECAP): 2 rounds. Each round runs 500 rollouts of the current policy on LIBERO-Plus tasks disjoint from both
+    lists, then trains a value head and an advantage-conditioned fine-tune for 1500 steps. Its control is `pi-noadv`:
+    the same rollouts, demos, steps, batch and lr, without the advantage/metadata tags (the paper's own ablation).
+    Claims: success, and time-to-success on tasks both solve (PI's headline is throughput).
+  - NVIDIA: `flare2` and `flare2-aug` at 1500 steps each. Their control is `ctl1500`: the plain fine-tune at the same
+    steps, batch, lr and seed, trained on the same box at the same time.
+  - Meta: `vjepa` is `ad-ctl`'s weights plus the stuck-retry, so `ad-ctl` is an exact control.
+  - Holm runs across every add-on-vs-its-control comparison.
 - The earlier single-round list (`addons/liberoplus/tasks.json`, 75b3923) is superseded and was never run.
 
 `python -m brain_ref.liberoplus_study sample <task_classification.json> <out.json> [per_suite seed]`
