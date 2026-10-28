@@ -27,6 +27,10 @@ Frozen before any run. Round 1 picks where the robot is weak; round 2 tests the 
     steps, batch, lr and seed, trained on the same box at the same time.
   - Meta: `vjepa` is `ad-ctl`'s weights plus the stuck-retry, so `ad-ctl` is an exact control.
   - Holm runs across every add-on-vs-its-control comparison.
+  - Budget raised (Aryan, Oct 27): give each add-on the training it needs to work, with a GPU cap of $100. The one hard
+    limit: every choice (how many RECAP rounds, steps, the stuck threshold, which checkpoint) is made on a VALIDATION
+    set. That set is LIBERO-Plus tasks disjoint from both the screen and the test lists. The hard test set is run once
+    per arm, at the end. Up to 3 RECAP rounds and up to 3000 steps per arm, each control matched to the same budget.
 - The earlier single-round list (`addons/liberoplus/tasks.json`, 75b3923) is superseded and was never run.
 
 `python -m brain_ref.liberoplus_study sample <task_classification.json> <out.json> [per_suite seed]`
