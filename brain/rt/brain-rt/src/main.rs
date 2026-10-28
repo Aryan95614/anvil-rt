@@ -102,12 +102,16 @@ fn serve(weights: PathBuf, device: &str, dtype: &str) -> Result<(), Box<dyn std:
     let model = Pi05::load(&weights, &config_for(&device), parse_dtype(dtype)?, &device)?;
     let dump_memory = std::env::var("BRAIN_DUMP_MEMORY").is_ok_and(|v| !v.is_empty());
     // Meta pack: BRAIN_VJEPA=<safetensors> loads V-JEPA 2.1 ViT-B and adds the stuck check (`vjepa.rs`) to every
-    // answer; BRAIN_VJEPA_TAU is its threshold (addons/vjepa_done/calibrate_stuck.py). Unset: nothing is loaded.
+    // answer; BRAIN_VJEPA_TAU is its threshold: a number, or the json of addons/vjepa_done/calibrate_stuck.py (tau and
+    // center). Unset: nothing is loaded.
     let vjepa = match std::env::var_os("BRAIN_VJEPA") {
         Some(p) => Some(brain_rt::vjepa::Vjepa::load(std::path::Path::new(&p), parse_dtype(dtype)?, &device)?),
         None => None,
     };
-    let mut stuck = brain_rt::vjepa::StuckDetector::new(std::env::var("BRAIN_VJEPA_TAU").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0));
+    let mut stuck = match std::env::var("BRAIN_VJEPA_TAU") {
+        Ok(spec) => brain_rt::vjepa::StuckDetector::from_spec(&spec)?,
+        Err(_) => brain_rt::vjepa::StuckDetector::new(f32::INFINITY), // no threshold: embeddings and cosines only
+    };
     let (mut chunks, mut last_step): (i64, i64) = (0, -1);
     let mut answer = |path: &str| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let inputs = candle_core::safetensors::load(path, &candle_core::Device::Cpu)?;
