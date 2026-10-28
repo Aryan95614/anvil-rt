@@ -47,7 +47,9 @@ from brain_ref.quant_study import wilson
 SUITES = ("libero_spatial", "libero_10")
 PER_SUITE = 150
 BASE = "ad-ctl"
-ADDONS = ("ad-spd0", "ad-flare")
+# each add-on arm -> its equal-budget control (fair-run budgets above); arms not listed, and controls, are not claims
+CONTROL = {"vjepa": "ad-ctl", "pi": "pi-noadv", "flare2": "ctl1500", "flare2-aug": "ctl1500",
+           "ad-spd0": "ad-ctl", "ad-flare": "ad-ctl"}
 
 
 def sample(classification: dict, per_suite: int = PER_SUITE, seed: int = 0) -> list[dict]:
@@ -126,14 +128,12 @@ def score(root: Path, tasks: list[dict]) -> dict:
         k = [x for x in keys if x in r]
         s = sum(r[x] for x in k)
         out["arms"][a] = {"n": len(k), "success": s, "pct": round(100 * s / max(len(k), 1), 1), "ci95": wilson(s, len(k)) if k else None}
-    if BASE in arms:
-        for a in arms:
-            if a == BASE:
-                continue
-            out["vs_control"][a] = paired(arms[a], arms[BASE], keys)
-            out["by_category"][a] = {c: paired(arms[a], arms[BASE], [x for x in keys if cat[x] == c])
+    for a, ctl in CONTROL.items():
+        if a in arms and ctl in arms:
+            out["vs_control"][a] = {"control": ctl, **paired(arms[a], arms[ctl], keys)}
+            out["by_category"][a] = {c: paired(arms[a], arms[ctl], [x for x in keys if cat[x] == c])
                                      for c in sorted(set(cat.values()))}
-    adj = holm({a: r["mcnemar_p"] for a, r in out["vs_control"].items() if a != "lm4"})
+    adj = holm({a: r["mcnemar_p"] for a, r in out["vs_control"].items()})
     for a, p in adj.items():
         r = out["vs_control"][a]
         r["holm_p"], r["gain"] = p, r["wins"] > r["losses"] and p < 0.05
