@@ -50,4 +50,39 @@ n-bit levels in the W8T storage, so brain-rt runs them unchanged).
 | 4-bit action expert | 0.0156 |
 | 4-bit language model | 0.0271 |
 
-LIBERO (100 episodes per arm, paired with the 91/100 TensorRT-SigLIP baseline): running (`jetson/libero_study.sh`).
+LIBERO (`jetson/libero_study.sh`, paired with the 91/100 TensorRT-SigLIP baseline, `python -m brain_ref.quant_study`):
+
+| Arm (owner's call Oct 27: language model only) | Episodes so far | Success | Base, same episodes | McNemar p |
+|---|---|---|---|---|
+| **4-bit language model** | 90 | **81** | 81 | 1.0 (6 vs 6) |
+| 4-bit action expert (stopped: 4x the error, little extra memory) | 55 | 45 | 49 | 0.22 |
+
+Expansion queued: base and 4-bit language model, 200 more paired episodes each on new start layouts (LIBERO picks
+the layout from the episode index, so `libero_eval.offset_init_states` shifts it). 300 paired episodes resolve a ~5
+point drop; 100 only ~10.
+
+## Packed 4-bit language model in brain-rt (Oct 27)
+
+The 4-bit study stored 4-bit values in 8-bit storage (same memory). Now it is real:
+- `python -m brain_ref.w8 --pack4 <study_vlm4> <out>` packs the 126 language-model layers two weights per byte
+  (`weight.q4t`, (in / 2, out); scales unchanged).
+- brain-rt `QLinear::W4T` dequantizes them per call with `w4t_dequant_{bf16,f16}` (`kernels/w8_dequant.cu`).
+- The weights are bit-identical to the study file: `tests/qlinear.rs` `packed_4bit_kernel_is_bit_identical` passes on
+  the Jetson for bf16 and f16, and `brain-rt eval` error is the same to 5 digits.
+
+Jetson, LIBERO weights, robot config (bf16 + TensorRT SigLIP + ltune), `jetson/lm4_bench.sh`, 3 alternating rounds
+(`results/lm4_jetson_2026-10-27/bench.txt`):
+
+| | Anvil today | 4-bit language model |
+|---|---|---|
+| Weight file | 4.38 GB | **3.39 GB** |
+| RAM after load (`serve`, `used` delta) | 3846 MB | **2899 MB (-947)** |
+| Peak RAM during a chunk | 4451-4460 MB | **3517-3527 MB (-930)** |
+| Chunk (median of 10) | 531-544 ms | 526-536 ms (no clear difference: +-10 ms between runs) |
+| Mean error vs stock f32 | 0.0039 | 0.0275 |
+
+Side effect: LIBERO libero_10 tasks 0-1 ran out of memory (or thrashed at 4.8 s per step) beside the simulator with the
+8-bit-storage study file; with the packed file they run at ~16 steps/s.
+
+An earlier version of the bench reported equal peak RAM for both: its sampler was started before the previous row's
+stop file was removed, so every later row reused the first row's peak. Fixed in `lm4_bench.sh`.

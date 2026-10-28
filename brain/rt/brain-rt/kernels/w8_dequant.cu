@@ -124,3 +124,40 @@ __device__ __forceinline__ void w8t_dequant16_impl(const uint8_t* __restrict__ q
 }
 extern "C" __global__ void w8t_dequant16_bf16(const uint8_t* __restrict__ qt, const float* __restrict__ st, __nv_bfloat16* __restrict__ out, unsigned int rows, unsigned int cols, unsigned int group) { w8t_dequant16_impl<__nv_bfloat16>(qt, st, out, rows, cols, group); }
 extern "C" __global__ void w8t_dequant16_f16(const uint8_t* __restrict__ qt, const float* __restrict__ st, __half* __restrict__ out, unsigned int rows, unsigned int cols, unsigned int group) { w8t_dequant16_impl<__half>(qt, st, out, rows, cols, group); }
+
+// Packed 4-bit, pre-transposed (`weight.q4t` (in / 2, out), see brain_ref.w8.pack4): byte [p, o] holds input rows 2p
+// (low nibble) and 2p + 1 (high nibble) of column o as q + 8, q in -7..7; scales `weight.scale_t` (in / group, out) as
+// for 8-bit. out[i, o] = (nibble - 8) * st[i / group, o]: the same products as w8t_dequant on q + 128, so a 4-bit
+// weight stored in 8-bit and packed dequantize bit-identically. Each thread reads 16 bytes (16 columns of one packed
+// row) and writes 16 weights to each of the two rows; rows 2p and 2p + 1 share a scale row (group is even). Needs
+// cols % 16 == 0 and even rows. Launch: grid (ceil(cols / 16 / 256), rows / 2), 256.
+template <class E>
+__device__ __forceinline__ void w4t_dequant_impl(const uint8_t* __restrict__ q4t, const float* __restrict__ st,
+                                                 E* __restrict__ out, unsigned int rows, unsigned int cols,
+                                                 unsigned int group) {
+    const unsigned int p = blockIdx.y, c16 = blockIdx.x * blockDim.x + threadIdx.x;
+    if (2 * p >= rows || c16 * 16 >= cols) return;
+    const uint4 b = reinterpret_cast<const uint4*>(q4t + (size_t)p * cols)[c16];
+    const float4* s = reinterpret_cast<const float4*>(st + (size_t)(2 * p / group) * cols + c16 * 16);
+    const unsigned int w[4] = {b.x, b.y, b.z, b.w};
+    uint4 lo[2], hi[2];
+    typename Half16<E>::T2* l2 = reinterpret_cast<typename Half16<E>::T2*>(lo);
+    typename Half16<E>::T2* h2 = reinterpret_cast<typename Half16<E>::T2*>(hi);
+#pragma unroll
+    for (int k = 0; k < 4; k++) {
+        const float4 sk = s[k];
+        const unsigned int x = w[k];
+        l2[2 * k] = Half16<E>::r2(((float)(x & 0xf) - 8.f) * sk.x, ((float)((x >> 8) & 0xf) - 8.f) * sk.y);
+        l2[2 * k + 1] = Half16<E>::r2(((float)((x >> 16) & 0xf) - 8.f) * sk.z, ((float)((x >> 24) & 0xf) - 8.f) * sk.w);
+        h2[2 * k] = Half16<E>::r2(((float)((x >> 4) & 0xf) - 8.f) * sk.x, ((float)((x >> 12) & 0xf) - 8.f) * sk.y);
+        h2[2 * k + 1] = Half16<E>::r2(((float)((x >> 20) & 0xf) - 8.f) * sk.z, ((float)(x >> 28) - 8.f) * sk.w);
+    }
+    uint4* d0 = reinterpret_cast<uint4*>(out + (size_t)(2 * p) * cols) + c16 * 2;
+    uint4* d1 = reinterpret_cast<uint4*>(out + (size_t)(2 * p + 1) * cols) + c16 * 2;
+    d0[0] = lo[0];
+    d0[1] = lo[1];
+    d1[0] = hi[0];
+    d1[1] = hi[1];
+}
+extern "C" __global__ void w4t_dequant_bf16(const uint8_t* __restrict__ q4t, const float* __restrict__ st, __nv_bfloat16* __restrict__ out, unsigned int rows, unsigned int cols, unsigned int group) { w4t_dequant_impl<__nv_bfloat16>(q4t, st, out, rows, cols, group); }
+extern "C" __global__ void w4t_dequant_f16(const uint8_t* __restrict__ q4t, const float* __restrict__ st, __half* __restrict__ out, unsigned int rows, unsigned int cols, unsigned int group) { w4t_dequant_impl<__half>(q4t, st, out, rows, cols, group); }

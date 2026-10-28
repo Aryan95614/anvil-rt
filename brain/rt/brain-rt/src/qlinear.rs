@@ -20,6 +20,9 @@ pub enum QLinear {
     W8T { qt: Tensor, st: Tensor, bias: Option<Tensor>, rot: Option<Tensor> },
     /// The same 8-bit weight in TensorRT-LLM's interleaved layout, with bf16 scales (`w8tl`, `BRAIN_W8TL=1`).
     W8TL { w: Tensor, sc: Tensor },
+    /// Packed 4-bit (`weight.q4t` (in / 2, out), two weights per byte; scales as W8T): half the memory of W8T,
+    /// dequantized per call like W8T (`dequant_w4t_bf16`). QUANT-4BIT.md: the language model only.
+    W4T { q4t: Tensor, st: Tensor, bias: Option<Tensor> },
 }
 
 impl QLinear {
@@ -28,6 +31,19 @@ impl QLinear {
     pub fn load(in_dim: usize, out_dim: usize, bias: bool, vb: VarBuilder, dequant_once: bool) -> Result<Self> {
         // Rotated files store W·H (H = block Hadamard over the input) under their own names, so they can never be
         // read without the matching input rotation.
+        if vb.contains_tensor("weight.q4t") {
+            if in_dim % 2 != 0 {
+                candle_core::bail!("4-bit weight needs an even input size, got {in_dim}");
+            }
+            let q4t = vb.get_with_hints_dtype((in_dim / 2, out_dim), "weight.q4t", Init::Const(0.), DType::U8)?;
+            let groups = if in_dim % GROUP == 0 { in_dim / GROUP } else { 1 };
+            let st = vb.get_with_hints_dtype((groups, out_dim), "weight.scale_t", Init::Const(0.), DType::F32)?;
+            let bias = if bias { Some(vb.get(out_dim, "bias")?) } else { None };
+            if dequant_once {
+                return Ok(QLinear::Dense { wt: dequantize_w4t(&q4t, &st, vb.dtype())?, bias, w8: true, rot: None });
+            }
+            return Ok(QLinear::W4T { q4t, st, bias });
+        }
         let rotated = vb.contains_tensor("weight.rqt");
         if rotated || vb.contains_tensor("weight.qt") {
             let (qk, sk) = if rotated { ("weight.rqt", "weight.rscale_t") } else { ("weight.qt", "weight.scale_t") };
@@ -98,13 +114,19 @@ impl QLinear {
 
     fn bias(&self) -> Option<&Tensor> {
         match self {
-            QLinear::Dense { bias, .. } | QLinear::W8 { bias, .. } | QLinear::W8T { bias, .. } => bias.as_ref(),
+            QLinear::Dense { bias, .. } | QLinear::W8 { bias, .. } | QLinear::W8T { bias, .. } | QLinear::W4T { bias, .. } => {
+                bias.as_ref()
+            }
             QLinear::W8TL { .. } => None,
         }
     }
 
     pub fn is_w8(&self) -> bool {
         matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. } | QLinear::W8TL { .. })
+    }
+
+    pub fn is_w4(&self) -> bool {
+        matches!(self, QLinear::W4T { .. })
     }
 }
 
@@ -193,6 +215,33 @@ fn dequantize(q: &Tensor, scale: &Tensor, dtype: DType) -> Result<Tensor> {
     q.broadcast_mul(&scale.unsqueeze(2)?)?.reshape((out_dim, in_dim))?.to_dtype(dtype)
 }
 
+/// Packed 4-bit -> the 8-bit layout it came from: qt (in, out) u8 = 128 + (nibble - 8), row 2p from the low nibble of
+/// packed row p, row 2p + 1 from the high one (`brain_ref.w8.pack4`). CPU; for loading and tests.
+pub fn unpack_w4t(q4t: &Tensor) -> Result<Tensor> {
+    let (p, cols) = q4t.dims2()?;
+    let b: Vec<u8> = q4t.to_device(&candle_core::Device::Cpu)?.flatten_all()?.to_vec1()?;
+    let mut q = vec![0u8; 2 * p * cols];
+    for r in 0..p {
+        for c in 0..cols {
+            let v = b[r * cols + c];
+            q[2 * r * cols + c] = 120 + (v & 0xf);
+            q[(2 * r + 1) * cols + c] = 120 + (v >> 4);
+        }
+    }
+    Tensor::from_vec(q, (2 * p, cols), q4t.device())
+}
+
+/// W^T (in, out) in `dtype` from packed 4-bit: the CUDA kernel for bf16 / f16, else via [`unpack_w4t`]. Bit-identical
+/// either way to dequantizing the unpacked 8-bit weight.
+fn dequantize_w4t(q4t: &Tensor, st: &Tensor, dtype: DType) -> Result<Tensor> {
+    match dtype {
+        DType::BF16 if q4t.device().is_cuda() => dequant_w4t_bf16(q4t, st),
+        DType::F16 if q4t.device().is_cuda() => dequant_w4t_f16(q4t, st),
+        DType::BF16 => dequant_t_bf16(&unpack_w4t(q4t)?, st),
+        d => dequantize_t(&unpack_w4t(q4t)?, st, d),
+    }
+}
+
 /// W^T (in, out) from the pre-transposed layout: `(qt - 128) * st`, st (groups, out) applied to equal row slices.
 fn dequantize_t(qt: &Tensor, st: &Tensor, dtype: DType) -> Result<Tensor> {
     let (in_dim, out_dim) = qt.dims2()?;
@@ -238,6 +287,7 @@ impl QLinear {
                 };
                 (wt, bias)
             }
+            QLinear::W4T { q4t, st, bias } => (dequantize_w4t(q4t, st, x.dtype())?, bias),
         };
         let w8 = matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. } | QLinear::W8TL { .. } | QLinear::Dense { w8: true, .. });
         let rotated;
@@ -513,6 +563,82 @@ impl W8TDequant {
         b.arg(&q).arg(&s).arg(&out).arg(&r).arg(&c).arg(&g);
         // SAFETY: argument types and order match the kernel signature.
         let cfg = LaunchConfig { grid_dim: ((c / per).div_ceil(256), r, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
+        unsafe { b.launch(cfg) }.w()?;
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from((rows, cols))))
+    }
+}
+
+/// Packed 4-bit -> W^T (in, out) bf16 on CUDA (`w4t_dequant_bf16`): one pass, half the bytes read of W8T.
+pub fn dequant_w4t_bf16(q4t: &Tensor, st: &Tensor) -> Result<Tensor> {
+    q4t.apply_op2_no_bwd(st, &W4TDequant { f16: false })
+}
+
+/// [`dequant_w4t_bf16`] rounding to f16 (`w4t_dequant_f16`).
+pub fn dequant_w4t_f16(q4t: &Tensor, st: &Tensor) -> Result<Tensor> {
+    q4t.apply_op2_no_bwd(st, &W4TDequant { f16: true })
+}
+
+#[cfg_attr(not(feature = "cuda"), allow(dead_code))]
+struct W4TDequant {
+    f16: bool,
+}
+
+impl CustomOp2 for W4TDequant {
+    fn name(&self) -> &'static str {
+        "w4t-dequant"
+    }
+
+    fn cpu_fwd(&self, _: &CpuStorage, _: &Layout, _: &CpuStorage, _: &Layout) -> Result<(CpuStorage, Shape)> {
+        candle_core::bail!("w4t dequant kernel: CUDA only (the CPU path unpacks to 8-bit, see dequantize_w4t)")
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        if self.f16 {
+            self.cuda::<half::f16>(s1, l1, s2, l2)
+        } else {
+            self.cuda::<half::bf16>(s1, l1, s2, l2)
+        }
+    }
+}
+
+#[cfg(feature = "cuda")]
+impl W4TDequant {
+    fn cuda<T: crate::fused::Half16>(
+        &self,
+        s1: &candle_core::CudaStorage,
+        l1: &Layout,
+        s2: &candle_core::CudaStorage,
+        l2: &Layout,
+    ) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let (p, cols) = l1.shape().dims2()?;
+        let (groups, scols) = l2.shape().dims2()?;
+        let rows = 2 * p;
+        if scols != cols || groups == 0 || rows % groups != 0 || (rows / groups) % 2 != 0 || cols % 16 != 0 {
+            candle_core::bail!("w4t dequant: weight {:?} and scale {:?} do not fit", l1.dims(), l2.dims());
+        }
+        if !l1.is_contiguous() || !l2.is_contiguous() || l1.start_offset() % 16 != 0 || l2.start_offset() % 4 != 0 {
+            candle_core::bail!("w4t dequant: inputs must be contiguous and aligned");
+        }
+        let dev = &s1.device;
+        let q = s1.as_cuda_slice::<u8>()?.slice(l1.start_offset()..);
+        let s = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
+        // SAFETY: every element is written by the kernel before anyone reads it.
+        let out = unsafe { dev.alloc::<T>(rows * cols)? };
+        let func = dev.get_or_load_custom_func(&format!("w4t_dequant{}", T::SFX), "brain_w8_dequant", W8_PTX)?;
+        let (r, c, g) = (rows as u32, cols as u32, (rows / groups) as u32);
+        let mut b = func.builder();
+        b.arg(&q).arg(&s).arg(&out).arg(&r).arg(&c).arg(&g);
+        let cfg = LaunchConfig { grid_dim: ((c / 16).div_ceil(256), r / 2, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
+        // SAFETY: argument types and order match the kernel signature.
         unsafe { b.launch(cfg) }.w()?;
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from((rows, cols))))
     }
