@@ -103,7 +103,8 @@ golden/local/libero_frames. Results are in `results/combo_jetson_2026-10-27/benc
 | 4-bit + 4 language-model layers unpacked | 509 ms | 4149 MB | | 0.0275 |
 | 4-bit + 5 steps + 4 layers unpacked | 445 ms | 4152 MB | 6316 MB | 0.0292 |
 
-- **5 denoising steps: -73 ms (-14%) for +0.0017 error**, which is small next to the 4-bit cost. Its LIBERO arm (`lm4s5`) is running.
+- **5 denoising steps: -73 ms (-14%) for +0.0017 error.** LIBERO (`lm4s5`, 4-bit + 5 steps): **91/100 vs base 91/100 on the
+  same episodes (6 vs 6, McNemar p = 1.0).** No measurable loss at 100 episodes (resolves about 10 points).
 - **Correction:** brain-rt dequantizes the action expert to bf16 at load, so an 8-bit expert file saves disk, not RAM. The
   earlier "-0.43 GB" was wrong. Keeping it 8-bit in RAM saves 290 MB but costs +120 ms (180 dequantizes per chunk), so it is not worth it.
 - **Unpacking language-model layers:** -25 ms for +610 MB. That spends the headroom the add-ons need, so it is off.
