@@ -65,3 +65,15 @@ def test_pool_memory_shape_and_masking():
     assert f.shape == (2 * 2 * 2 * 4,)
     assert f[:4].tolist() == [2.0] * 4  # mean over the two real tokens; the padded 100s are ignored
     assert f[16:20].tolist() == [3.0] * 4  # "last" pooling = last real token
+
+
+def test_offset_init_states_shifts_start_layout():
+    from brain_ref.libero_eval import offset_init_states
+
+    class Env:
+        def __init__(self, episode_index=0):
+            self.init_state_id = episode_index
+
+    offset_init_states(Env, 5)
+
+    assert [Env(i).init_state_id for i in range(3)] == [5, 6, 7]

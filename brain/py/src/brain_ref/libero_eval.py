@@ -157,6 +157,18 @@ def use_brain_rt(binary: str, weights: str, device: str = "cpu", dtype: str = "f
     le.make_policy = make_policy_without_network
 
 
+def offset_init_states(env_cls, offset: int) -> None:
+    """Start every LIBERO env `offset` init states later. LIBERO picks each episode's start layout from its episode
+    index (0, 1, ...), not the seed, so a new --seed alone replays the same layouts; this gives new ones."""
+    init = env_cls.__init__
+
+    def __init__(self, *a, **kw):
+        init(self, *a, **kw)
+        self.init_state_id += offset
+
+    env_cls.__init__ = __init__
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--brain-weights")
@@ -171,6 +183,10 @@ def main() -> None:
         from brain_ref.rtc_sim import install_from_env
 
         install_from_env()  # BRAIN_RTC_ARM: charge the inference delay, with or without real-time chunking
+    if offset := int(os.environ.get("BRAIN_LIBERO_INIT_OFFSET", "0")):  # more episodes on new layouts (libero_study.sh)
+        from lerobot.envs.libero import LiberoEnv
+
+        offset_init_states(LiberoEnv, offset)
     from lerobot.scripts.lerobot_eval import eval_main
 
     sys.argv = [sys.argv[0], *[a for a in rest if a != "--"]]
