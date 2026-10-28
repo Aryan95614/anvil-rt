@@ -44,3 +44,17 @@ def test_score_reads_layout(tmp_path):
                 {"per_task": [{"task_group": "libero_10", "task_id": i, "metrics": {"successes": [ok(i)]}}]}))
     r = score(tmp_path, tasks)
     assert r["arms"]["ad-flare"]["success"] == 8 and r["vs_control"]["ad-flare"]["wins"] == 3
+
+
+def test_select_failures_and_holm():
+    from brain_ref.liberoplus_study import holm, select_failures
+
+    tasks = [{"suite": s, "task": i} for s in ("libero_spatial", "libero_10") for i in range(300)]
+    res = {(t["suite"], t["task"]): t["task"] % 3 == 0 for t in tasks}  # 2/3 fail -> 400 failures
+    hard = select_failures(res, tasks)
+    assert len(hard) == 300 and all(not res[(t["suite"], t["task"])] for t in hard)
+    assert sum(t["suite"] == "libero_10" for t in hard) == 150
+    few = select_failures({k: (k[1] > 5) for k in res}, tasks)
+    assert len(few) == 12  # under the cap: all failures
+    adj = holm({"a": 0.01, "b": 0.04, "c": 0.03})
+    assert adj == {"a": 0.03, "c": 0.06, "b": 0.06}

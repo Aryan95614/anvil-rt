@@ -2,19 +2,39 @@
 robot start, lighting, background, sensor noise, object layout or wording changed. Plain LIBERO is near its ceiling for
 Anvil (91/100), so a gain cannot show there; pi0 scores 53.6 % overall on LIBERO-Plus, which leaves room both ways.
 
-Frozen before any run (commit this file and the task list first):
-- Tasks: 300 perturbed tasks, 150 from libero_spatial and 150 from libero_10, each split evenly over the 7 perturbation
-  categories (21-22 per category per suite), drawn at random within a category with seed 0 (`sample`). One episode per
-  task: LIBERO-Plus fixes one start state per perturbed task.
-- Arms on identical tasks and seed 1000: `ad-ctl` (plain fine-tune, the baseline every add-on must beat), `ad-spd0`
-  (speed tag, fast), `ad-flare` (FLARE), and `lm4` (untouched 4-bit Anvil, reference only).
-- An add-on GAINS if it beats `ad-ctl` on paired success: more wins than losses and exact McNemar p < 0.05. Otherwise
-  "no gain", and with the losses reported.
-- The speed tag must ALSO shorten episodes: on tasks both arms solve, the mean paired length difference (frames of the
-  rollout video) is below 0 with its 95 % CI below 0.
-- Per-category results are exploratory (7 categories x ~43 tasks: only very large effects show).
+Frozen before any run. Round 1 picks where the robot is weak; round 2 tests the add-ons there.
+- Round 1 (screen): 600 perturbed tasks, 300 from libero_spatial and 300 from libero_10, each suite split evenly over the
+  7 perturbation categories and drawn at random within a category with seed 1 (`sample(per_suite=300, seed=1)`). Arm
+  `lm4` (untouched 4-bit Anvil, never a compared arm), seed 2000, one episode per task (LIBERO-Plus fixes one start
+  state per perturbed task).
+- Hard set: the screen's failures. If there are more than 300, keep 300 drawn per suite in proportion, seed 0
+  (`select_failures`). Selecting on one run's failures and re-running them on a new seed shows regression to the mean
+  for every arm alike, so only paired comparisons inside round 2 are claims.
+- Round 2: on the hard set, seed 1000. Arms: `ad-ctl` (the plain fine-tune: the baseline every add-on must beat) and
+  every add-on arm (Meta `vjepa`, PI `pi`, NVIDIA `flare2` / `flare2-aug`).
+- An add-on GAINS if it beats `ad-ctl` on paired success: more wins than losses and a Holm-adjusted exact McNemar
+  p < 0.05 across all add-on arms run (`holm`). Otherwise "no gain", with the losses reported.
+- PI's speed claim must ALSO hold: on tasks both arms solve, the mean paired length difference (rollout video frames)
+  is below 0 with its 95 % CI below 0 (`length_rule`).
+- Per-category results are exploratory. At ~300 pairs only a gain of roughly 10 points resolves.
+- Fair-run budgets, set before any result. Each add-on is compared against a control that had the same training
+  budget, so a gain cannot come from extra training alone.
+  - PI (RECAP): 2 rounds. Each round runs 500 rollouts of the current policy on LIBERO-Plus tasks disjoint from both
+    lists, then trains a value head and an advantage-conditioned fine-tune for 1500 steps. Its control is `pi-noadv`:
+    the same rollouts, demos, steps, batch and lr, without the advantage/metadata tags (the paper's own ablation).
+    Claims: success, and time-to-success on tasks both solve (PI's headline is throughput).
+  - NVIDIA: `flare2` and `flare2-aug` at 1500 steps each. Their control is `ctl1500`: the plain fine-tune at the same
+    steps, batch, lr and seed, trained on the same box at the same time.
+  - Meta: `vjepa` is `ad-ctl`'s weights plus the stuck-retry, so `ad-ctl` is an exact control.
+  - Holm runs across every add-on-vs-its-control comparison.
+  - Budget raised (Aryan, Oct 27): give each add-on the training it needs to work, with a GPU cap of $100. The one hard
+    limit: every choice (how many RECAP rounds, steps, the stuck threshold, which checkpoint) is made on a VALIDATION
+    set. That set is LIBERO-Plus tasks disjoint from both the screen and the test lists. The hard test set is run once
+    per arm, at the end. Up to 3 RECAP rounds and up to 3000 steps per arm, each control matched to the same budget.
+- The earlier single-round list (`addons/liberoplus/tasks.json`, 75b3923) is superseded and was never run.
 
-`python -m brain_ref.liberoplus_study sample <task_classification.json> <out.json>`
+`python -m brain_ref.liberoplus_study sample <task_classification.json> <out.json> [per_suite seed]`
+`python -m brain_ref.liberoplus_study failures <screen root> <screen tasks.json> <out.json>`
 `python -m brain_ref.liberoplus_study score <root> <tasks.json> [out.json]`  (<root>/<arm>/<job>/eval_info.json, per_task lists)
 """
 
@@ -31,7 +51,9 @@ from brain_ref.quant_study import wilson
 SUITES = ("libero_spatial", "libero_10")
 PER_SUITE = 150
 BASE = "ad-ctl"
-ADDONS = ("ad-spd0", "ad-flare")
+# each add-on arm -> its equal-budget control (fair-run budgets above); arms not listed, and controls, are not claims
+CONTROL = {"vjepa": "ad-ctl", "pi": "pi-noadv", "flare2": "ctl1500", "flare2-aug": "ctl1500",
+           "ad-spd0": "ad-ctl", "ad-flare": "ad-ctl"}
 
 
 def sample(classification: dict, per_suite: int = PER_SUITE, seed: int = 0) -> list[dict]:
@@ -70,6 +92,30 @@ def paired(a: dict, b: dict, keys) -> dict:
             "losses": losses, "mcnemar_p": mcnemar_p(wins, losses), "gain": wins > losses and mcnemar_p(wins, losses) < 0.05}
 
 
+def select_failures(results: dict[tuple[str, int], bool], tasks: list[dict], cap: int = 300, seed: int = 0) -> list[dict]:
+    """Round 1 -> hard set: the screened tasks that failed, at most `cap`, cut per suite in proportion."""
+    failed = [t for t in tasks if (t["suite"], t["task"]) in results and not results[(t["suite"], t["task"])]]
+    if len(failed) <= cap:
+        return failed
+    rng = np.random.default_rng(seed)
+    out = []
+    for suite in SUITES:
+        pool = [t for t in failed if t["suite"] == suite]
+        k = round(cap * len(pool) / len(failed))
+        out += [pool[i] for i in sorted(rng.choice(len(pool), min(k, len(pool)), replace=False))]
+    return out[:cap]
+
+
+def holm(ps: dict[str, float]) -> dict[str, float]:
+    """Holm step-down adjusted p-values (monotone), one per comparison."""
+    order = sorted(ps, key=ps.get)
+    adj, run = {}, 0.0
+    for i, k in enumerate(order):
+        run = max(run, min(1.0, (len(order) - i) * ps[k]))
+        adj[k] = run
+    return adj
+
+
 def length_rule(diffs: list[float]) -> dict:
     """Speed claim: paired length differences (add-on minus control, frames) on tasks both solve."""
     d = np.asarray(diffs, float)
@@ -86,22 +132,33 @@ def score(root: Path, tasks: list[dict]) -> dict:
         k = [x for x in keys if x in r]
         s = sum(r[x] for x in k)
         out["arms"][a] = {"n": len(k), "success": s, "pct": round(100 * s / max(len(k), 1), 1), "ci95": wilson(s, len(k)) if k else None}
-    if BASE in arms:
-        for a in arms:
-            if a == BASE:
-                continue
-            out["vs_control"][a] = paired(arms[a], arms[BASE], keys)
-            out["by_category"][a] = {c: paired(arms[a], arms[BASE], [x for x in keys if cat[x] == c])
+    for a, ctl in CONTROL.items():
+        if a in arms and ctl in arms:
+            out["vs_control"][a] = {"control": ctl, **paired(arms[a], arms[ctl], keys)}
+            out["by_category"][a] = {c: paired(arms[a], arms[ctl], [x for x in keys if cat[x] == c])
                                      for c in sorted(set(cat.values()))}
+    adj = holm({a: r["mcnemar_p"] for a, r in out["vs_control"].items()})
+    for a, p in adj.items():
+        r = out["vs_control"][a]
+        r["holm_p"], r["gain"] = p, r["wins"] > r["losses"] and p < 0.05
     return out
 
 
 if __name__ == "__main__":
     cmd, *args = sys.argv[1:]
     if cmd == "sample":
-        tasks = sample(json.loads(Path(args[0]).read_text()))
+        tasks = sample(json.loads(Path(args[0]).read_text()), *map(int, args[2:4]))
         Path(args[1]).write_text(json.dumps(tasks, indent=1))
         print(len(tasks), "tasks ->", args[1])
+    elif cmd == "failures":
+        tasks = json.loads(Path(args[1]).read_text())
+        res = {}
+        for d in Path(args[0]).iterdir():
+            if d.is_dir():
+                res.update(load(d))
+        hard = select_failures(res, tasks)
+        Path(args[2]).write_text(json.dumps(hard, indent=1))
+        print(len(hard), "hard tasks of", len(res), "screened ->", args[2])
     else:
         res = score(Path(args[0]), json.loads(Path(args[1]).read_text()))
         text = json.dumps(res, indent=1)
