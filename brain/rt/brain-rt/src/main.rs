@@ -108,9 +108,11 @@ fn serve(weights: PathBuf, device: &str, dtype: &str) -> Result<(), Box<dyn std:
         Some(p) => Some(brain_rt::vjepa::Vjepa::load(std::path::Path::new(&p), parse_dtype(dtype)?, &device)?),
         None => None,
     };
-    let mut stuck = match std::env::var("BRAIN_VJEPA_TAU") {
-        Ok(spec) => brain_rt::vjepa::StuckDetector::from_spec(&spec)?,
-        Err(_) => brain_rt::vjepa::StuckDetector::new(f32::INFINITY), // no threshold: embeddings and cosines only
+    // The threshold is read only when the Rust V-JEPA is on: the Python sim path (brain_ref.vjepa_retry) uses the same
+    // variable, including the value `record`, for its own detector.
+    let mut stuck = match (&vjepa, std::env::var("BRAIN_VJEPA_TAU")) {
+        (Some(_), Ok(spec)) => brain_rt::vjepa::StuckDetector::from_spec(&spec)?,
+        _ => brain_rt::vjepa::StuckDetector::new(f32::INFINITY), // no threshold: embeddings and cosines only
     };
     let (mut chunks, mut last_step): (i64, i64) = (0, -1);
     let mut answer = |path: &str| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
