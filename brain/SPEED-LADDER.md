@@ -84,15 +84,22 @@ How to defend each number: every kernel has a CPU twin and a test (`brain/rt/bra
 compare against stock LeRobot outputs saved from Python (`brain/py/src/brain_ref/dump_e2e.py`); full log in
 `brain/BENCH-JETSON-2026-10-24.md`.
 
-## Nov 1: int8 tensor cores (W8A8) measured, not shipped
+## Nov 1: int8 tensor cores (W8A8): step 23, opt-in
 
 Aryan asked for the Jetson's int8 tensor cores the way the M5's neural accelerators were used. Measured on the board
 (pinned clocks): int8 mma peak **32 TOPS = 2.0x bf16** (16 TFLOPS); cuBLAS bf16 in Anvil's layout already runs at 97 % of
 the bf16 peak, cuBLAS int8 at only 42 % of the int8 peak. The accuracy-passing W8A8 configuration (Oct 25: rotated
-weights + per-128 activation scales, 0.0055 / 0.038) needs group scales on both operands, so it needs our own kernel:
-`kernels/w8a8.cu` (rotation + quantization fused into one pass, mma.sync s8 GEMM with per-group int32 -> f32 fold,
-exact against a CPU reference). Best of ~30 configurations: **12.4-12.8 ms per layer-set vs 13.0 ms for the bf16 matmul
-it replaces** (cuBLAS int8 10.5, int8 peak ~5.6); its inner loop alone runs at 37 % of peak (barrier and fold phases
-idle the tensor cores). Wired in it would save only the dequantize pass: ~745 -> ~675 ms per chunk (9 %) for a lossy
-step, so it is not wired in. `results/w8a8_jetson_2026-11-01/README.md` has the floors and what a faster kernel would
-buy (~500 ms per chunk at 80 % of peak, with Gemma 4 still fitting).
+weights + per-128 activation scales, 0.0055 / 0.038 emulated) needs group scales on both operands, so it needs our own
+kernel: `kernels/w8a8.cu` (rotation + quantization fused into one pass, mma.sync s8 GEMM with per-group int32 -> f32
+fold, exact against a CPU reference; `w8a8.rs`, `QLinear::W8A8`, `BRAIN_W8A8=1`). Best of ~40 configurations:
+**12.7 ms per layer-set vs 13.0 ms for the bf16 matmul it replaces** (cuBLAS int8 10.5, int8 peak ~5.6); the inner loop
+alone runs at 37 % of peak (a microbenchmark puts the group fold at 22 % and 64 x 32 warp tiles leave shared memory at
+76 %, and the exact dual accumulator cannot afford the 64 x 64 tiles cuBLAS uses).
+
+| # | Step | Chunk time | Error vs stock (mean / max) | Lossless? |
+|---|---|---|---|---|
+| 23 (opt-in) | `BRAIN_W8A8=1`: VLM matmuls on the int8 tensor cores, no dequantize pass (rotation done in the quantizer) | **661 ms** (today's build in the same session: 766; prefix 609 -> 504) | 0.0070 / 0.074 with the plain W8T file rotated at load (quantized twice); 0.0056 / 0.049 with down_proj kept bf16 (`BRAIN_A8_SKIP_IN=16384`, 722 ms) | no: the int8-activation step; single-quantized rotated files and LIBERO pending |
+
+End to end the gain is larger than the kernel harness predicted (-105 ms, 14 %): the dequantize pass and its memory
+traffic go away on top of the matmul itself. `results/w8a8_jetson_2026-11-01/` has the ceilings, floors and the
+end-to-end bench (`jetson/w8a8_bench.sh`).
