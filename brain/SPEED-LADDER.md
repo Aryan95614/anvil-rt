@@ -83,3 +83,16 @@ own randomness. (Fidelity to stock, not task success: that is the LIBERO simulat
 How to defend each number: every kernel has a CPU twin and a test (`brain/rt/brain-rt/tests/`); the end-to-end checks
 compare against stock LeRobot outputs saved from Python (`brain/py/src/brain_ref/dump_e2e.py`); full log in
 `brain/BENCH-JETSON-2026-10-24.md`.
+
+## Nov 1: int8 tensor cores (W8A8) measured, not shipped
+
+Aryan asked for the Jetson's int8 tensor cores the way the M5's neural accelerators were used. Measured on the board
+(pinned clocks): int8 mma peak **32 TOPS = 2.0x bf16** (16 TFLOPS); cuBLAS bf16 in Anvil's layout already runs at 97 % of
+the bf16 peak, cuBLAS int8 at only 42 % of the int8 peak. The accuracy-passing W8A8 configuration (Oct 25: rotated
+weights + per-128 activation scales, 0.0055 / 0.038) needs group scales on both operands, so it needs our own kernel:
+`kernels/w8a8.cu` (rotation + quantization fused into one pass, mma.sync s8 GEMM with per-group int32 -> f32 fold,
+exact against a CPU reference). Best of ~30 configurations: **12.4-12.8 ms per layer-set vs 13.0 ms for the bf16 matmul
+it replaces** (cuBLAS int8 10.5, int8 peak ~5.6); its inner loop alone runs at 37 % of peak (barrier and fold phases
+idle the tensor cores). Wired in it would save only the dequantize pass: ~745 -> ~675 ms per chunk (9 %) for a lossy
+step, so it is not wired in. `results/w8a8_jetson_2026-11-01/README.md` has the floors and what a faster kernel would
+buy (~500 ms per chunk at 80 % of peak, with Gemma 4 still fitting).
