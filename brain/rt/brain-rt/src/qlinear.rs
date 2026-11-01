@@ -18,6 +18,9 @@ pub enum QLinear {
     Dense { wt: Tensor, bias: Option<Tensor>, w8: bool, rot: Option<Tensor> },
     W8 { q: Tensor, scale: Tensor, bias: Option<Tensor> },
     W8T { qt: Tensor, st: Tensor, bias: Option<Tensor>, rot: Option<Tensor> },
+    /// int8 weights x int8 activations on the int8 tensor cores (`w8a8.rs`): `w` (out, in) int8 bytes, `sw` (out,
+    /// in / 128) f32; `rot`: the input is block-Hadamard rotated inside the quantization kernel. VLM layers only.
+    W8A8 { w: Tensor, sw: Tensor, rot: bool },
     /// The same 8-bit weight in TensorRT-LLM's interleaved layout, with bf16 scales (`w8tl`, `BRAIN_W8TL=1`).
     W8TL { w: Tensor, sc: Tensor },
     /// Packed 4-bit (`weight.q4t` (in / 2, out), two weights per byte; scales as W8T): half the memory of W8T,
@@ -54,6 +57,18 @@ impl QLinear {
             let rot = if rotated { Some(hadamard(rot_block(in_dim), vb.device())?) } else { None };
             if dequant_once {
                 return Ok(QLinear::Dense { wt: dequantize_t(&qt, &st, vb.dtype())?, bias, w8: true, rot });
+            }
+            if bias.is_none()
+                && vb.dtype() == DType::BF16
+                && vb.device().is_cuda()
+                && crate::w8a8::enabled()
+                && crate::w8a8::fits(in_dim, out_dim)
+                && !a8_settings().1.contains(&in_dim)
+            {
+                // A rotated file stores W·H already; a plain one is rotated (requantized) at load unless told not to.
+                let rotate = !rotated && crate::w8a8::rotate_at_load();
+                let (w, sw) = crate::w8a8::prepare(&qt, &st, rotate)?;
+                return Ok(QLinear::W8A8 { w, sw, rot: rotated || rotate });
             }
             if bias.is_none() && rot.is_none() && vb.dtype() == DType::BF16 && vb.device().is_cuda() && crate::w8tl::enabled() {
                 if let Some((w, sc)) = crate::w8tl::prepare(&qt, &st)? {
@@ -99,6 +114,16 @@ impl QLinear {
             let wts: Vec<&Tensor> = d.iter().map(|(w, _)| *w).collect();
             return Ok(Some(QLinear::Dense { wt: Tensor::cat(&wts, 1)?, bias, w8: d.iter().any(|(_, w8)| *w8), rot: None }));
         }
+        let w8a8: Option<Vec<(&Tensor, &Tensor, bool)>> =
+            parts.iter().map(|p| match p { QLinear::W8A8 { w, sw, rot } => Some((w, sw, *rot)), _ => None }).collect();
+        if let Some(w) = w8a8 {
+            if bias.is_some() || w.iter().any(|(_, sw, rot)| *rot != w[0].2 || sw.dim(1).ok() != w[0].1.dim(1).ok()) {
+                return Ok(None);
+            }
+            let ws: Vec<&Tensor> = w.iter().map(|(w, _, _)| *w).collect();
+            let sws: Vec<&Tensor> = w.iter().map(|(_, s, _)| *s).collect();
+            return Ok(Some(QLinear::W8A8 { w: Tensor::cat(&ws, 0)?, sw: Tensor::cat(&sws, 0)?, rot: w[0].2 }));
+        }
         let w8t: Option<Vec<(&Tensor, &Tensor)>> =
             parts.iter().map(|p| match p { QLinear::W8T { qt, st, rot: None, .. } => Some((qt, st)), _ => None }).collect();
         if let Some(w) = w8t {
@@ -117,12 +142,12 @@ impl QLinear {
             QLinear::Dense { bias, .. } | QLinear::W8 { bias, .. } | QLinear::W8T { bias, .. } | QLinear::W4T { bias, .. } => {
                 bias.as_ref()
             }
-            QLinear::W8TL { .. } => None,
+            QLinear::W8TL { .. } | QLinear::W8A8 { .. } => None,
         }
     }
 
     pub fn is_w8(&self) -> bool {
-        matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. } | QLinear::W8TL { .. })
+        matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. } | QLinear::W8TL { .. } | QLinear::W8A8 { .. })
     }
 
     pub fn is_w4(&self) -> bool {
@@ -262,6 +287,15 @@ impl QLinear {
                 let y = crate::w8tl::matmul(&x.reshape((x.elem_count() / in_dim, in_dim))?, w, sc)?;
                 return Ok((y.reshape(out_dims)?, None));
             }
+            QLinear::W8A8 { w, sw, rot } => {
+                // Rotation + int8 quantization in one pass, then the int8 tensor-core GEMM (w8a8.rs); no bias on these layers.
+                let (out_dim, in_dim) = w.dims2()?;
+                let mut out_dims = x.dims().to_vec();
+                *out_dims.last_mut().unwrap() = out_dim;
+                let packed = crate::w8a8::quant(&x.reshape((x.elem_count() / in_dim, in_dim))?, *rot)?;
+                let y = crate::w8a8::gemm(&packed, w, sw)?;
+                return Ok((y.reshape(out_dims)?, None));
+            }
             QLinear::Dense { wt, bias, .. } => (wt.to_dtype(x.dtype())?, bias),
             QLinear::W8 { q, scale, bias } => {
                 let wt = if x.dtype() == DType::BF16 {
@@ -289,7 +323,7 @@ impl QLinear {
             }
             QLinear::W4T { q4t, st, bias } => (dequantize_w4t(q4t, st, x.dtype())?, bias),
         };
-        let w8 = matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. } | QLinear::W8TL { .. } | QLinear::Dense { w8: true, .. });
+        let w8 = matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. } | QLinear::W8TL { .. } | QLinear::W8A8 { .. } | QLinear::Dense { w8: true, .. });
         let rotated;
         let x = match self {
             QLinear::W8T { rot: Some(h), .. } | QLinear::Dense { rot: Some(h), .. } => {

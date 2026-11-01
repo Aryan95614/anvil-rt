@@ -12,9 +12,9 @@ fn main() {
     let cuda = env::var("CUDA_HOME").unwrap_or_else(|_| "/usr/local/cuda".into());
     let arch = env::var("CUDA_COMPUTE_CAP").unwrap_or_else(|_| "87".into());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-    for name in ["w8_dequant", "fused", "w8_gemm"] {
+    for name in ["w8_dequant", "fused", "w8_gemm", "w8a8"] {
         let st = Command::new(PathBuf::from(&cuda).join("bin/nvcc"))
-            .args(["--ptx", "-O3", &format!("-arch=sm_{arch}"), &format!("kernels/{name}.cu"), "-o"])
+            .args(["--ptx", "-O3", "-std=c++17", &format!("-arch=sm_{arch}"), &format!("kernels/{name}.cu"), "-o"])
             .arg(out.join(format!("{name}.ptx")))
             .status()
             .expect("run nvcc (set CUDA_HOME)");

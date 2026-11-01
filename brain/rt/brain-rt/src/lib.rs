@@ -15,6 +15,7 @@ pub mod lt;
 pub mod ltune;
 pub mod fi;
 pub mod w8tl;
+pub mod w8a8;
 #[cfg(feature = "trt")]
 pub mod trt;
 pub mod prompt;

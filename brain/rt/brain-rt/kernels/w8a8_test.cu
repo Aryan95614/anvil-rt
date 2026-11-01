@@ -16,14 +16,12 @@
 extern "C" __global__ void a8_quant_bf16(const __nv_bfloat16*, int8_t*, float*, unsigned, unsigned, unsigned);
 typedef void (*gemm_fn)(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
 extern "C" __global__ void w8a8_gemm_bf16(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
-extern "C" __global__ void w8a8_gemm_bf16_defer(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
-extern "C" __global__ void w8a8_gemm_bf16_permma(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
+extern "C" __global__ void w8a8_gemm_bf16_wcol(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
 extern "C" __global__ void w8a8_gemm_bf16_tc_only(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
 extern "C" __global__ void w8a8_gemm_bf16_tc_noldm(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
-extern "C" __global__ void w8a8_gemm_bf16_big(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
-extern "C" __global__ void w8a8_gemm_bf16_s64(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
-struct Variant { const char* name; gemm_fn fn; int bm, bn, threads, rastm, smem; bool checked; };
-static const Variant VARIANTS[] = {{"shipped", w8a8_gemm_bf16, 64, 128, 256, 1, 55296, true}, {"defer", w8a8_gemm_bf16_defer, 128, 128, 256, 1, 73728, true}, {"permma", w8a8_gemm_bf16_permma, 128, 128, 128, 1, 61440, true}, {"tc_only", w8a8_gemm_bf16_tc_only, 64, 128, 256, 1, 55296, false}, {"tc_noldm", w8a8_gemm_bf16_tc_noldm, 64, 128, 256, 1, 55296, false}, {"big", w8a8_gemm_bf16_big, 128, 128, 256, 1, 73728, true}, {"s64", w8a8_gemm_bf16_s64, 64, 128, 256, 1, 46080, true}};
+extern "C" __global__ void w8a8_gemm_bf16_small(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
+struct Variant { const char* name; gemm_fn fn; int bm, bn, threads, rastm, smem; bool checked; int wcol; };
+static const Variant VARIANTS[] = {{"shipped", w8a8_gemm_bf16, 128, 128, 256, 1, 110592, true, 0}, {"wcol", w8a8_gemm_bf16_wcol, 128, 128, 256, 1, 110592, true, 1}, {"tc_only", w8a8_gemm_bf16_tc_only, 128, 128, 256, 1, 110592, false, 0}, {"tc_noldm", w8a8_gemm_bf16_tc_noldm, 128, 128, 256, 1, 110592, false, 0}, {"small", w8a8_gemm_bf16_small, 64, 128, 256, 1, 82944, true, 0}};
 extern "C" __global__ void w8t_to_s8(const uint8_t*, int8_t*, unsigned, unsigned);
 
 #define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { printf("CUDA error %s at %d\n", cudaGetErrorString(e), __LINE__); return 1; } } while (0)
@@ -76,12 +74,13 @@ int main(int argc, char** argv) {
         std::vector<float> st((size_t)G * N);
         for (auto& v : st) v = sd(rng);
         // Weight in the kernel's layout: W (N, K) int8, sw (N, G) f32.
-        std::vector<float> sw((size_t)N * G);
+        std::vector<float> sw((size_t)N * G), swc(N);
         for (int n = 0; n < N; n++) for (int g = 0; g < G; g++) sw[(size_t)n * G + g] = st[(size_t)g * N + n];
+        for (int n = 0; n < N; n++) swc[n] = sw[(size_t)n * G];
 
-        __nv_bfloat16 *dx, *dout, *dout_bf, *dWb, *dxb; int8_t *dA, *dW; uint8_t* dqt; float *dsa, *dsw; int32_t* dC32;
+        __nv_bfloat16 *dx, *dout, *dout_bf, *dWb, *dxb; int8_t *dA, *dW; uint8_t* dqt; float *dsa, *dsw, *dswc; int32_t* dC32;
         CK(cudaMalloc(&dx, x.size() * 2)); CK(cudaMalloc(&dqt, qt.size())); CK(cudaMalloc(&dW, qt.size()));
-        CK(cudaMalloc(&dA, (size_t)M * K)); CK(cudaMalloc(&dsa, (size_t)M * G * 4)); CK(cudaMalloc(&dsw, sw.size() * 4));
+        CK(cudaMalloc(&dA, (size_t)M * K)); CK(cudaMalloc(&dsa, (size_t)M * G * 4)); CK(cudaMalloc(&dsw, sw.size() * 4)); CK(cudaMalloc(&dswc, N * 4)); CK(cudaMemcpy(dswc, swc.data(), N * 4, cudaMemcpyHostToDevice));
         CK(cudaMalloc(&dout, (size_t)M * N * 2)); CK(cudaMalloc(&dC32, (size_t)M * N * 4));
         CK(cudaMalloc(&dout_bf, (size_t)M * N * 2)); CK(cudaMalloc(&dWb, (size_t)K * N * 2)); CK(cudaMalloc(&dxb, (size_t)M * K * 2));
         CK(cudaMemcpy(dx, x.data(), x.size() * 2, cudaMemcpyHostToDevice));
@@ -92,8 +91,8 @@ int main(int argc, char** argv) {
         w8t_to_s8<<<dim3((N + 31) / 32, (K + 31) / 32), dim3(32, 8)>>>(dqt, dW, K, N);
         const unsigned qgrid = std::min<unsigned>(((unsigned)M * G + 7) / 8, 1024u);
         auto quant = [&] { a8_quant_bf16<<<qgrid, 256>>>(dx, dA, dsa, M, K, 1); };
-        cudaFuncSetAttribute((const void*)w8a8_gemm_bf16, cudaFuncAttributeMaxDynamicSharedMemorySize, 2 * 192 * 144);
-        auto gemm = [&] { w8a8_gemm_bf16<<<dim3((M + 63) / 64, N / 128), 256, 2 * 192 * 144>>>(dA, dsa, dW, dsw, dout, M, N, K); };
+        cudaFuncSetAttribute((const void*)w8a8_gemm_bf16, cudaFuncAttributeMaxDynamicSharedMemorySize, 3 * 256 * 144);
+        auto gemm = [&] { w8a8_gemm_bf16<<<dim3((M + 127) / 128, N / 128), 256, 3 * 256 * 144>>>(dA, dsa, dW, dsw, dout, M, N, K); };
         quant(); gemm();
         CK(cudaDeviceSynchronize());
         CK(cudaGetLastError());
@@ -118,10 +117,10 @@ int main(int argc, char** argv) {
                 hadamard128(blk.data(), rot.data());
                 double amax = 0;
                 for (int i = 0; i < 128; i++) amax = std::fmax(amax, std::fabs(rot[i]));
-                const float sc = std::fmax((float)amax / 127.f, 1e-12f);
+                const float sc = std::fmax((float)amax / 127.f, 1e-12f), inv = 1.f / sc;
                 if (std::fabs(sc - sa[(size_t)m * G + g]) > 2e-7f * sc) sbad++;
                 for (int i = 0; i < 128; i++) {
-                    int want = (int)std::fmin(std::fmax(std::round(rot[i] / sc), -127.0), 127.0);
+                    int want = (int)std::fmin(std::fmax(std::nearbyint((float)rot[i] * inv), -127.0f), 127.0f);
                     int got = A[(size_t)m * K + g * 128 + i];
                     if (got != want) { if (std::abs(got - want) == 1) qoff1++; else qbad++; }
                 }
@@ -146,21 +145,23 @@ int main(int argc, char** argv) {
         // 3b. Every variant against the same reference points, then timed.
         std::vector<int> vm(2048), vn(2048);
         for (int s = 0; s < 2048; s++) { vm[s] = (s * 131 + 1) % M; vn[s] = (s * 977 + 3) % N; }
-        std::vector<double> refs(2048);
+        std::vector<double> refs(2048), refsc(2048);
         for (int s = 0; s < 2048; s++) {
-            double ref = 0;
+            double ref = 0, refc = 0;
             for (int g2 = 0; g2 < G; g2++) {
                 long acc = 0;
                 for (int k = g2 * 128; k < (g2 + 1) * 128; k++) acc += (long)A[(size_t)vm[s] * K + k] * W[(size_t)vn[s] * K + k];
                 ref += (double)acc * sa[(size_t)vm[s] * G + g2] * sw[(size_t)vn[s] * G + g2];
+                refc += (double)acc * sa[(size_t)vm[s] * G + g2] * swc[vn[s]];
             }
-            refs[s] = ref;
+            refs[s] = ref; refsc[s] = refc;
         }
         char vbuf[512]; vbuf[0] = 0;
         for (const Variant& v : VARIANTS) {
             cudaMemset(dout, 0, (size_t)M * N * 2);
             cudaFuncSetAttribute((const void*)v.fn, cudaFuncAttributeMaxDynamicSharedMemorySize, v.smem);
-            auto run = [&] { if (v.rastm) v.fn<<<dim3((M + v.bm - 1) / v.bm, N / v.bn), v.threads, v.smem>>>(dA, dsa, dW, dsw, dout, M, N, K); else v.fn<<<dim3(N / v.bn, (M + v.bm - 1) / v.bm), v.threads, v.smem>>>(dA, dsa, dW, dsw, dout, M, N, K); };
+            const float* wsc = v.wcol ? dswc : dsw;
+            auto run = [&] { if (v.rastm) v.fn<<<dim3((M + v.bm - 1) / v.bm, N / v.bn), v.threads, v.smem>>>(dA, dsa, dW, wsc, dout, M, N, K); else v.fn<<<dim3(N / v.bn, (M + v.bm - 1) / v.bm), v.threads, v.smem>>>(dA, dsa, dW, wsc, dout, M, N, K); };
             run(); cudaDeviceSynchronize();
             cudaError_t e = cudaGetLastError();
             if (e != cudaSuccess) { snprintf(vbuf + strlen(vbuf), sizeof(vbuf) - strlen(vbuf), " \"%s\": \"%s\",", v.name, cudaGetErrorString(e)); continue; }
@@ -168,7 +169,8 @@ int main(int argc, char** argv) {
             int vb = 0;
             for (int s = 0; s < 2048; s++) {
                 double got = bf(out[(size_t)vm[s] * N + vn[s]]);
-                if (std::fabs(got - refs[s]) / std::fmax(std::fabs(refs[s]), 1e-2) > 1e-2) vb++;
+                const double want = v.wcol ? refsc[s] : refs[s];
+                if (std::fabs(got - want) / std::fmax(std::fabs(want), 1e-2) > 1e-2) vb++;
             }
             float tv = 1e9; for (int rr = 0; rr < 3; rr++) tv = std::fmin(tv, time_ms(run));
             snprintf(vbuf + strlen(vbuf), sizeof(vbuf) - strlen(vbuf), " \"%s_ms\": %.3f, \"%s_bad\": %d,", v.name, tv, v.name, vb);
@@ -193,7 +195,7 @@ int main(int argc, char** argv) {
                vbuf, M, K, N, tbad, sbad, qbad, qoff1, maxrel, gbad, t_quant, t_gemm, t_i8, t_bf, (int)st8);
         bad += tbad + (int)sbad + (int)qbad + gbad;
         sum_ours += t_quant + t_gemm; sum_i8 += t_i8; sum_bf += t_bf;
-        cudaFree(dx); cudaFree(dqt); cudaFree(dW); cudaFree(dA); cudaFree(dsa); cudaFree(dsw); cudaFree(dout); cudaFree(dC32);
+        cudaFree(dx); cudaFree(dqt); cudaFree(dW); cudaFree(dA); cudaFree(dsa); cudaFree(dsw); cudaFree(dswc); cudaFree(dout); cudaFree(dC32);
         cudaFree(dout_bf); cudaFree(dWb); cudaFree(dxb);
     }
     printf("{\"sum_quant_plus_gemm_ms\": %.2f, \"sum_cublas_int8_ms\": %.2f, \"sum_cublas_bf16_ms\": %.2f, \"bad\": %d}\n", sum_ours, sum_i8, sum_bf, bad);
