@@ -98,7 +98,7 @@ alone runs at 37 % of peak (a microbenchmark puts the group fold at 22 % and 64 
 
 | # | Step | Chunk time | Error vs stock (mean / max) | Lossless? |
 |---|---|---|---|---|
-| 23 (opt-in) | `BRAIN_W8A8=1`: VLM matmuls on the int8 tensor cores, no dequantize pass (rotation + int8 packing fused into the norm / GELU kernels), GEMM v3 (every address precomputed, group scales staged through shared memory, grouped block order for L2) | **578 ms** (661 with the first kernel; today's build 745-766; prefix 609 -> 420) | 0.0058 / 0.070 (rotated export); LIBERO 87 / 100 vs 91 (p ~ 0.29) | no: the int8-activation step; recovery of the 4 LIBERO episodes in progress |
+| 23 (opt-in) | `BRAIN_W8A8=1`: VLM matmuls on the int8 tensor cores, no dequantize pass (rotation + int8 packing fused into the norm / GELU kernels), GEMM v3 (every address precomputed, group scales staged through shared memory, grouped block order for L2); weights: `brain_ref.export_rotmix2` | **578 ms** (today's build 745-766; prefix 609 -> 420) | frames 0.0028 / 0.056 on LIBERO (today 0.0031 / 0.048); **LIBERO 85-87 / 100 over three runs vs 91** (Spatial tied, LIBERO-10 -4 to -6) | no: the int8-activation step costs ~5 / 100 on LIBERO-10; stays opt-in until the add-ons or a finer quantizer recover it |
 
 End to end: 766 -> 661 ms with the first kernel (the dequantize pass and its traffic go away on top of the matmul),
 -> 655 with the packers fused into the norm / GELU, -> **578 ms with GEMM v3** (Nsight Compute showed ~12 instructions
