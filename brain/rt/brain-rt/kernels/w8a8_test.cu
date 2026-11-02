@@ -16,13 +16,12 @@
 extern "C" __global__ void a8_quant_bf16(const __nv_bfloat16*, int8_t*, float*, unsigned, unsigned, unsigned);
 typedef void (*gemm_fn)(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
 extern "C" __global__ void w8a8_gemm_bf16(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
-extern "C" __global__ void w8a8_gemm3_bf16(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
 extern "C" __global__ void w8a8_gemm3_bf16_gm2(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
-extern "C" __global__ void w8a8_gemm3_bf16_gm4(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
-extern "C" __global__ void w8a8_gemm3_bf16_gm8(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
+extern "C" __global__ void w8a8_gemm3b_bf16_gm2(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
 extern "C" __global__ void w8a8_gemm3_bf16_tc(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
+extern "C" __global__ void w8a8_gemm3b_bf16_tc(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
 struct Variant { const char* name; gemm_fn fn; int bm, bn, threads, rastm, smem; bool checked; int wcol; int group; };
-static const Variant VARIANTS[] = {{"v2", w8a8_gemm_bf16, 128, 128, 256, 1, 110592, true, 0, 128}, {"v3", w8a8_gemm3_bf16, 128, 128, 256, 1, 113664, true, 0, 128}, {"v3_gm2", w8a8_gemm3_bf16_gm2, 128, 128, 256, 1, 113664, true, 0, 128}, {"v3_gm4", w8a8_gemm3_bf16_gm4, 128, 128, 256, 1, 113664, true, 0, 128}, {"v3_gm8", w8a8_gemm3_bf16_gm8, 128, 128, 256, 1, 113664, true, 0, 128}, {"v3_tc", w8a8_gemm3_bf16_tc, 128, 128, 256, 1, 113664, false, 0, 128}};
+static const Variant VARIANTS[] = {{"v2", w8a8_gemm_bf16, 128, 128, 256, 1, 110592, true, 0, 128}, {"v3", w8a8_gemm3_bf16_gm2, 128, 128, 256, 1, 113664, true, 0, 128}, {"v3b", w8a8_gemm3b_bf16_gm2, 128, 128, 256, 1, 113664, true, 0, 128}, {"v3_tc", w8a8_gemm3_bf16_tc, 128, 128, 256, 1, 113664, false, 0, 128}, {"v3b_tc", w8a8_gemm3b_bf16_tc, 128, 128, 256, 1, 113664, false, 0, 128}};
 extern "C" __global__ void w8t_to_s8(const uint8_t*, int8_t*, unsigned, unsigned);
 
 #define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { printf("CUDA error %s at %d\n", cudaGetErrorString(e), __LINE__); return 1; } } while (0)

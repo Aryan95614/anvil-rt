@@ -544,8 +544,209 @@ __device__ __forceinline__ void w8a8_gemm_body3(const int8_t* __restrict__ A, co
                 *reinterpret_cast<__nv_bfloat162*>(&out[(size_t)(row + 8) * N + col]) = __floats2bfloat162_rn(accf[i][j][2], accf[i][j][3]);
         }
 }
+template <int STAGES, int GROUPK, int DBG = 0, int GROUP_M = 1>
+__device__ __forceinline__ void w8a8_gemm_body3b(const int8_t* __restrict__ A, const float* __restrict__ sa,
+                                                const int8_t* __restrict__ W, const float* __restrict__ sw,
+                                                __nv_bfloat16* __restrict__ out, unsigned int M, unsigned int N, unsigned int K) {
+    constexpr int BM_ = 128, BN_ = 128, BK_ = GROUPK, THREADS = 256;
+    constexpr int LD = BK_ + 16;
+    constexpr int WM = 2, WN = 4, TM = BM_ / WM, TN = BN_ / WN, MI = TM / 16, NJ = TN / 8;  // 4 x 4 tiles per warp
+    constexpr int CPR = BK_ / 16, A_CHUNKS = BM_ * CPR / THREADS, W_CHUNKS = BN_ * CPR / THREADS;
+    constexpr int TILE_BYTES = (BM_ + BN_) * LD, SCALE_BYTES = (BM_ + BN_) * 4;  // per stage: tiles, then sa[128] + sw[128]
+    constexpr int STAGE_BYTES = TILE_BYTES + SCALE_BYTES;
+    extern __shared__ __align__(16) int8_t smem[];
+
+    const unsigned int tid = threadIdx.x, warp = tid / 32, lane = tid % 32;
+    const unsigned int wm = warp / WN, wn = warp % WN;
+    // Block order: GROUP_M = 1 is M-fastest (blocks sharing a weight tile run back to back). GROUP_M > 1 walks the
+    // grid in GROUP_M-row groups so the blocks resident at once form a GROUP_M x (8 / GROUP_M) patch and share both
+    // input tiles through L2 (Triton's grouped ordering); the grid is 1-D then.
+    unsigned int bm, bn;
+    if (GROUP_M == 1) {
+        bm = blockIdx.x; bn = blockIdx.y;
+    } else {
+        const unsigned int num_m = gridDim.x, num_n = gridDim.y, pid = blockIdx.x + blockIdx.y * gridDim.x;  // linear launch order
+        const unsigned int per_group = GROUP_M * num_n, group = pid / per_group, first_m = group * GROUP_M;
+        const unsigned int size_m = (num_m - first_m) < GROUP_M ? (num_m - first_m) : GROUP_M;
+        bm = first_m + (pid % per_group) % size_m;
+        bn = (pid % per_group) / size_m;
+    }
+    const unsigned int m0 = bm * BM_, n0 = bn * BN_;
+    const unsigned int g = lane / 4, t = lane % 4;
+    const unsigned int G = K / GROUPK;
+    const unsigned int smem_base = (unsigned int)__cvta_generic_to_shared(smem);
+
+    // Global sources of this thread's cp.async chunks (advance by BK_ per step) and their shared destinations per stage.
+    const int8_t* a_src[A_CHUNKS];
+    const int8_t* w_src[W_CHUNKS];
+    bool a_valid[A_CHUNKS];
+    unsigned int a_dst[A_CHUNKS], w_dst[W_CHUNKS];
+#pragma unroll
+    for (int i = 0; i < A_CHUNKS; i++) {
+        const unsigned int c = tid + i * THREADS, r = c / CPR, cc = c % CPR;
+        a_valid[i] = m0 + r < M;
+        a_src[i] = A + (size_t)(a_valid[i] ? m0 + r : 0) * K + cc * 16;
+        a_dst[i] = smem_base + r * LD + cc * 16;
+    }
+#pragma unroll
+    for (int i = 0; i < W_CHUNKS; i++) {
+        const unsigned int c = tid + i * THREADS, r = c / CPR, cc = c % CPR;
+        w_src[i] = W + (size_t)(n0 + r) * K + cc * 16;
+        w_dst[i] = smem_base + BM_ * LD + r * LD + cc * 16;
+    }
+    // This thread's one scale float per stage: threads 0..127 a row scale, 128..255 a column scale.
+    const bool scale_row = tid < BM_;
+    const unsigned int srow = scale_row ? (m0 + tid < M ? m0 + tid : M - 1) : n0 + (tid - BM_);
+    const float* scale_src = (scale_row ? sa + (size_t)srow * G : sw + (size_t)srow * G);
+    const unsigned int scale_dst = smem_base + TILE_BYTES + tid * 4;
+
+    // ldmatrix shared addresses (k = 0) per fragment; the k offset within a stage is an immediate.
+    unsigned int a_frag[STAGES][MI], w_frag[STAGES][NJ / 2];
+#pragma unroll
+    for (int st = 0; st < STAGES; st++) {
+#pragma unroll
+        for (int i = 0; i < MI; i++) a_frag[st][i] = smem_base + st * STAGE_BYTES + (wm * TM + i * 16 + (lane % 16)) * LD + (lane / 16) * 16;
+#pragma unroll
+        for (int j = 0; j < NJ / 2; j++)
+            w_frag[st][j] = smem_base + st * STAGE_BYTES + BM_ * LD + (wn * TN + j * 16 + (lane % 8) + 8 * (lane / 16)) * LD + ((lane / 8) % 2) * 16;
+    }
+    // Scale slots this thread folds with: rows g, g + 8 of each m16 tile; columns 2t, 2t + 1 of each n8 tile.
+    unsigned int sr_addr[MI], sc_addr[NJ];
+#pragma unroll
+    for (int i = 0; i < MI; i++) sr_addr[i] = smem_base + TILE_BYTES + (wm * TM + i * 16 + g) * 4;
+#pragma unroll
+    for (int j = 0; j < NJ; j++) sc_addr[j] = smem_base + TILE_BYTES + BM_ * 4 + (wn * TN + j * 8 + 2 * t) * 4;
+
+    auto issue_stage = [&](int stage) {
+        const unsigned int off = stage * STAGE_BYTES;
+#pragma unroll
+        for (int i = 0; i < A_CHUNKS; i++) {
+            const int n = a_valid[i] ? 16 : 0;
+            asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" ::"r"(a_dst[i] + off), "l"(a_src[i]), "r"(n));
+            a_src[i] += BK_;
+        }
+#pragma unroll
+        for (int i = 0; i < W_CHUNKS; i++) {
+            asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" ::"r"(w_dst[i] + off), "l"(w_src[i]));
+            w_src[i] += BK_;
+        }
+        asm volatile("cp.async.ca.shared.global [%0], [%1], 4;\n" ::"r"(scale_dst + off), "l"(scale_src));
+        scale_src += 1;
+        cp_async_commit();
+    };
+
+    int acc[MI][NJ][4];
+    float accf[MI][NJ][4];
+#pragma unroll
+    for (int i = 0; i < MI; i++)
+#pragma unroll
+        for (int j = 0; j < NJ; j++)
+#pragma unroll
+            for (int e = 0; e < 4; e++) { acc[i][j][e] = 0; accf[i][j][e] = 0.f; }
+
+    unsigned int a[2][MI][4], b[2][NJ][2];
+    auto load_frags = [&](int buf, auto st_c, auto kk_c) {
+        constexpr int st = decltype(st_c)::value, kk = decltype(kk_c)::value;
+#pragma unroll
+        for (int i = 0; i < MI; i++)
+            asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4+%5];\n"
+                         : "=r"(a[buf][i][0]), "=r"(a[buf][i][1]), "=r"(a[buf][i][2]), "=r"(a[buf][i][3]) : "r"(a_frag[st][i]), "n"(kk) : "memory");
+#pragma unroll
+        for (int j = 0; j < NJ / 2; j++)
+            asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4+%5];\n"
+                         : "=r"(b[buf][2 * j][0]), "=r"(b[buf][2 * j][1]), "=r"(b[buf][2 * j + 1][0]), "=r"(b[buf][2 * j + 1][1]) : "r"(w_frag[st][j]), "n"(kk) : "memory");
+    };
+
+    const unsigned int steps = K / BK_;
+#pragma unroll
+    for (int s = 0; s < STAGES - 1; s++) {
+        if (s < (int)steps) issue_stage(s);
+        else cp_async_commit();
+    }
+    asm volatile("cp.async.wait_group %0;\n" ::"n"(STAGES - 3));
+    __syncthreads();
+    if (DBG != 1) load_frags(0, std::integral_constant<int, 0>{}, std::integral_constant<int, 0>{});
+    // One pipeline step on stage CUR (a compile-time constant, so every shared address is a register + immediate).
+    auto step = [&](auto cur_c, unsigned int s) {
+        constexpr int CUR = decltype(cur_c)::value, NXT = (CUR + 1) % STAGES;
+        if (s > 0) {
+            asm volatile("cp.async.wait_group %0;\n" ::"n"(STAGES - 3));
+            __syncthreads();
+        }
+        const unsigned int nxt = s + STAGES - 1;
+        if (DBG < 2 && nxt < steps) issue_stage(nxt % STAGES);
+        else cp_async_commit();
+        if (DBG == 1) return;
+        auto kstep = [&](auto kk_c) {
+            constexpr int kk = decltype(kk_c)::value;
+            constexpr int buf = (kk / 32) & 1;
+            if constexpr (kk + 32 < BK_) load_frags(buf ^ 1, std::integral_constant<int, CUR>{}, std::integral_constant<int, kk + 32>{});
+            else if (s + 1 < steps) load_frags(buf ^ 1, std::integral_constant<int, NXT>{}, std::integral_constant<int, 0>{});
+#pragma unroll
+            for (int i = 0; i < MI; i++)
+#pragma unroll
+                for (int j = 0; j < NJ; j++) {
+                    if constexpr (kk == 0) mma_s8_zero(acc[i][j], a[buf][i], b[buf][j]);
+                    else mma_s8(acc[i][j], a[buf][i], b[buf][j]);
+                }
+        };
+        static_assert(BK_ == 128, "the unrolled k loop below assumes 4 k32 steps");
+        kstep(std::integral_constant<int, 0>{});
+        kstep(std::integral_constant<int, 32>{});
+        kstep(std::integral_constant<int, 64>{});
+        kstep(std::integral_constant<int, 96>{});
+        float sr[MI][2], sc[NJ][2];
+#pragma unroll
+        for (int i = 0; i < MI; i++) {
+            asm volatile("ld.shared.f32 %0, [%1+%2];\n" : "=f"(sr[i][0]) : "r"(sr_addr[i]), "n"(CUR * STAGE_BYTES));
+            asm volatile("ld.shared.f32 %0, [%1+%2];\n" : "=f"(sr[i][1]) : "r"(sr_addr[i]), "n"(CUR * STAGE_BYTES + 32));
+        }
+#pragma unroll
+        for (int j = 0; j < NJ; j++)
+            asm volatile("ld.shared.v2.f32 {%0,%1}, [%2+%3];\n" : "=f"(sc[j][0]), "=f"(sc[j][1]) : "r"(sc_addr[j]), "n"(CUR * STAGE_BYTES));
+#pragma unroll
+        for (int i = 0; i < MI; i++)
+#pragma unroll
+            for (int j = 0; j < NJ; j++) {
+                const float s00 = sr[i][0] * sc[j][0], s01 = sr[i][0] * sc[j][1], s10 = sr[i][1] * sc[j][0], s11 = sr[i][1] * sc[j][1];
+                accf[i][j][0] = fmaf(i2f_fast(acc[i][j][0]), s00, accf[i][j][0]);
+                accf[i][j][1] = fmaf(i2f_fast(acc[i][j][1]), s01, accf[i][j][1]);
+                accf[i][j][2] = fmaf(i2f_fast(acc[i][j][2]), s10, accf[i][j][2]);
+                accf[i][j][3] = fmaf(i2f_fast(acc[i][j][3]), s11, accf[i][j][3]);
+            }
+    };
+    static_assert(STAGES == 3, "the unrolled step loop below assumes 3 stages");
+    unsigned int s = 0;
+    for (; s + 3 <= steps; s += 3) {
+        step(std::integral_constant<int, 0>{}, s);
+        step(std::integral_constant<int, 1>{}, s + 1);
+        step(std::integral_constant<int, 2>{}, s + 2);
+    }
+    if (s < steps) step(std::integral_constant<int, 0>{}, s++);
+    if (s < steps) step(std::integral_constant<int, 1>{}, s++);
+
+#pragma unroll
+    for (int i = 0; i < MI; i++)
+#pragma unroll
+        for (int j = 0; j < NJ; j++) {
+            const unsigned int row = m0 + wm * TM + i * 16 + g, col = n0 + wn * TN + j * 8 + 2 * t;
+            if (row < M)
+                *reinterpret_cast<__nv_bfloat162*>(&out[(size_t)row * N + col]) = __floats2bfloat162_rn(accf[i][j][0], accf[i][j][1]);
+            if (row + 8 < M)
+                *reinterpret_cast<__nv_bfloat162*>(&out[(size_t)(row + 8) * N + col]) = __floats2bfloat162_rn(accf[i][j][2], accf[i][j][3]);
+        }
+}
 #define W8A8_SMEM3(STAGES, GROUPK) ((STAGES) * (256 * ((GROUPK) + 16) + 256 * 4))
 
+#define W8A8_INST3B(name, STAGES, GROUPK, DBG, GROUP_M)                                                                 \
+    extern "C" __global__ void __launch_bounds__(256, 1) name(const int8_t* __restrict__ A, const float* __restrict__ sa, \
+                                                              const int8_t* __restrict__ W, const float* __restrict__ sw, \
+                                                              __nv_bfloat16* __restrict__ out, unsigned int M,         \
+                                                              unsigned int N, unsigned int K) {                        \
+        w8a8_gemm_body3b<STAGES, GROUPK, DBG, GROUP_M>(A, sa, W, sw, out, M, N, K);                                     \
+    }
+W8A8_INST3B(w8a8_gemm3b_bf16_gm2, 3, 128, 0, 2)  // v3 with static stage indices (unrolled by 3)
+W8A8_INST3B(w8a8_gemm3b_bf16_tc, 3, 128, 2, 2)
 #define W8A8_INST3(name, STAGES, GROUPK, DBG, GROUP_M)                                                                           \
     extern "C" __global__ void __launch_bounds__(256, 1) name(const int8_t* __restrict__ A, const float* __restrict__ sa, \
                                                               const int8_t* __restrict__ W, const float* __restrict__ sw, \
