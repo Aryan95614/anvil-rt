@@ -98,8 +98,11 @@ alone runs at 37 % of peak (a microbenchmark puts the group fold at 22 % and 64 
 
 | # | Step | Chunk time | Error vs stock (mean / max) | Lossless? |
 |---|---|---|---|---|
-| 23 (opt-in) | `BRAIN_W8A8=1`: VLM matmuls on the int8 tensor cores, no dequantize pass (rotation done in the quantizer) | **661 ms** (today's build in the same session: 766; prefix 609 -> 504) | 0.0070 / 0.074 with the plain W8T file rotated at load (quantized twice); 0.0056 / 0.049 with down_proj kept bf16 (`BRAIN_A8_SKIP_IN=16384`, 722 ms) | no: the int8-activation step; single-quantized rotated files and LIBERO pending |
+| 23 (opt-in) | `BRAIN_W8A8=1`: VLM matmuls on the int8 tensor cores, no dequantize pass (rotation + int8 packing fused into the norm / GELU kernels), GEMM v3 (every address precomputed, group scales staged through shared memory, grouped block order for L2) | **578 ms** (661 with the first kernel; today's build 745-766; prefix 609 -> 420) | 0.0058 / 0.070 (rotated export); LIBERO 87 / 100 vs 91 (p ~ 0.29) | no: the int8-activation step; recovery of the 4 LIBERO episodes in progress |
 
-End to end the gain is larger than the kernel harness predicted (-105 ms, 14 %): the dequantize pass and its memory
-traffic go away on top of the matmul itself. `results/w8a8_jetson_2026-11-01/` has the ceilings, floors and the
+End to end: 766 -> 661 ms with the first kernel (the dequantize pass and its traffic go away on top of the matmul),
+-> 655 with the packers fused into the norm / GELU, -> **578 ms with GEMM v3** (Nsight Compute showed ~12 instructions
+issued per mma, 1,200 integer / address ops per 64 mma, tensor pipe 30 %; v3 computes every address once, stages the
+scales through shared memory and walks the grid in 2-row groups: 10.1 ms per layer-set, cuBLAS int8 10.5, bf16 13.0).
+TensorRT fp16 end to end on this board: 542-567 ms. `results/w8a8_jetson_2026-11-01/` has the ceilings, floors and the
 end-to-end bench (`jetson/w8a8_bench.sh`).
