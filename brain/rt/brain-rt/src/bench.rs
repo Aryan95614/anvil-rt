@@ -83,14 +83,14 @@ pub fn run(vb: candle_nn::VarBuilder, device: &Device, dtype: DType, prefix: usi
     let s_mask = Tensor::ones((1, chunk, prefix + chunk), DType::F32, device)?;
     let scale = (cfg.expert.head_dim as f64).powf(-0.5);
     let (median_ms, min_ms) = time(device, 2, iters, || {
-        expert_step(&expert, &h, &cond, &k_prefix, &v_prefix, (&cos, &sin), &s_mask, scale)
+        expert_step(&expert, &h, &cond, &k_prefix, &v_prefix, (&cos, &sin), &s_mask, scale, None)
     })?;
     out.push(Timing { part: "expert_layer_step", median_ms, min_ms });
     // The production path (`Pi05::sample`): keys/values in a preallocated [prefix | 64-row tail] buffer.
     let tail = chunk.div_ceil(64) * 64;
     let (kf, vf) = (rnd(&[1, 1, prefix + tail, cfg.expert.head_dim])?, rnd(&[1, 1, prefix + tail, cfg.expert.head_dim])?);
     let pad_mask = Tensor::cat(&[&s_mask, &Tensor::zeros((1, chunk, tail - chunk), DType::F32, device)?], 2)?;
-    let (median_ms, min_ms) = time(device, 2, iters, || expert_step(&expert, &h, &cond, &kf, &vf, (&cos, &sin), &pad_mask, scale))?;
+    let (median_ms, min_ms) = time(device, 2, iters, || expert_step(&expert, &h, &cond, &kf, &vf, (&cos, &sin), &pad_mask, scale, None))?;
     out.push(Timing { part: "expert_layer_step_prealloc", median_ms, min_ms });
     Ok(out)
 }

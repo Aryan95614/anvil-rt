@@ -87,6 +87,44 @@ __device__ __forceinline__ void rope_impl(const E* __restrict__ x, const float* 
     const size_t cs = ((size_t)b * T + t) * D + d;
     out[(size_t)row * D + d] = Half16<E>::r(xi * cos[cs] + xr * sin[cs]);
 }
+// rope_impl with 8 elements per thread through 16-byte loads and stores (the one-element kernel ran at ~10-20 GB/s on
+// the Orin: 14 bytes of traffic per 2-byte output). Same arithmetic per element, so bit-identical. Requires D % 16 == 0,
+// the last stride 1 and 16-byte aligned rows (the caller checks). Launch: grid ceil(rows * D / 8 / 256), block 256.
+template <class E>
+__device__ __forceinline__ void rope8_impl(const E* __restrict__ x, const float* __restrict__ cos,
+                                           const float* __restrict__ sin, E* __restrict__ out, unsigned int B,
+                                           unsigned int H, unsigned int T, unsigned int D, long long sb, long long sh,
+                                           long long st, unsigned int token_major) {
+    const unsigned int cpr = D / 8, half = D / 2;
+    const size_t gid = blockIdx.x * (size_t)blockDim.x + threadIdx.x;
+    if (gid >= (size_t)B * H * T * cpr) return;
+    const unsigned int row = gid / cpr, d0 = (gid % cpr) * 8;
+    const unsigned int t = token_major ? (row / H) % T : row % T;
+    const unsigned int h = token_major ? row % H : (row / T) % H;
+    const unsigned int b = row / (H * T);
+    const long long base = b * sb + h * sh + t * st;
+    const uint4 xi4 = *reinterpret_cast<const uint4*>(x + base + d0);
+    const uint4 xr4 = *reinterpret_cast<const uint4*>(x + base + (d0 < half ? d0 + half : d0 - half));
+    const float sgn = d0 < half ? -1.f : 1.f;
+    const size_t cs = ((size_t)b * T + t) * D + d0;
+    const float4 c0 = *reinterpret_cast<const float4*>(cos + cs), c1 = *reinterpret_cast<const float4*>(cos + cs + 4);
+    const float4 s0 = *reinterpret_cast<const float4*>(sin + cs), s1 = *reinterpret_cast<const float4*>(sin + cs + 4);
+    const float cc[8] = {c0.x, c0.y, c0.z, c0.w, c1.x, c1.y, c1.z, c1.w};
+    const float ss[8] = {s0.x, s0.y, s0.z, s0.w, s1.x, s1.y, s1.z, s1.w};
+    const typename Half16<E>::T2* xi2 = reinterpret_cast<const typename Half16<E>::T2*>(&xi4);
+    const typename Half16<E>::T2* xr2 = reinterpret_cast<const typename Half16<E>::T2*>(&xr4);
+    uint4 o;
+    typename Half16<E>::T2* o2 = reinterpret_cast<typename Half16<E>::T2*>(&o);
+#pragma unroll
+    for (int j = 0; j < 4; j++) {
+        const float2 a = Half16<E>::f2(xi2[j]), r = Half16<E>::f2(xr2[j]);
+        // Same expression as rope_impl: xi * cos + (+-x_pair) * sin, one rounding to the output type.
+        o2[j] = Half16<E>::r2(a.x * cc[2 * j] + sgn * r.x * ss[2 * j], a.y * cc[2 * j + 1] + sgn * r.y * ss[2 * j + 1]);
+    }
+    *reinterpret_cast<uint4*>(out + (size_t)row * D + d0) = o;
+}
+extern "C" __global__ void rope8_bf16(const __nv_bfloat16* __restrict__ x, const float* __restrict__ cos, const float* __restrict__ sin, __nv_bfloat16* __restrict__ out, unsigned int B, unsigned int H, unsigned int T, unsigned int D, long long sb, long long sh, long long st, unsigned int token_major) { rope8_impl<__nv_bfloat16>(x, cos, sin, out, B, H, T, D, sb, sh, st, token_major); }
+extern "C" __global__ void rope8_f16(const __half* __restrict__ x, const float* __restrict__ cos, const float* __restrict__ sin, __half* __restrict__ out, unsigned int B, unsigned int H, unsigned int T, unsigned int D, long long sb, long long sh, long long st, unsigned int token_major) { rope8_impl<__half>(x, cos, sin, out, B, H, T, D, sb, sh, st, token_major); }
 extern "C" __global__ void rope_bf16(const __nv_bfloat16* __restrict__ x, const float* __restrict__ cos, const float* __restrict__ sin, __nv_bfloat16* __restrict__ out, unsigned int B, unsigned int H, unsigned int T, unsigned int D, long long sb, long long sh, long long st, long long sd, unsigned int token_major) { rope_impl<__nv_bfloat16>(x, cos, sin, out, B, H, T, D, sb, sh, st, sd, token_major); }
 extern "C" __global__ void rope_f16(const __half* __restrict__ x, const float* __restrict__ cos, const float* __restrict__ sin, __half* __restrict__ out, unsigned int B, unsigned int H, unsigned int T, unsigned int D, long long sb, long long sh, long long st, long long sd, unsigned int token_major) { rope_impl<__half>(x, cos, sin, out, B, H, T, D, sb, sh, st, sd, token_major); }
 

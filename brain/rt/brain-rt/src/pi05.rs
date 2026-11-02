@@ -83,6 +83,8 @@ pub struct StepTimes {
 #[cfg(feature = "cuda-graphs")]
 struct DenoiseGraph {
     graph: candle_core::cuda_backend::cudarc::driver::CudaGraph,
+    /// The fused attention's real-key count baked into the captured launches (None: the masked path).
+    kv_real: Option<usize>,
     x_in: Tensor,
     temb_in: Tensor,
     cache: Vec<(Tensor, Tensor)>,
@@ -304,6 +306,8 @@ impl Pi05 {
         // FlashInfer attention for the prefix (`flashinfer` feature, BRAIN_FLASHINFER=1): keys limited to the real
         // tokens, so no mask is needed; the padding rows' outputs are never read by a real token or the action expert.
         let fi_real = real_prefix.filter(|_| crate::fi::enabled() && matches!(self.dtype, DType::BF16 | DType::F16));
+        // Our fused attention (`BRAIN_ATTN=1`, kernels/attn.cu): same condition, bf16 only.
+        let own_real = real_prefix.filter(|_| crate::attn::enabled() && self.dtype == DType::BF16);
         device.synchronize()?;
         let images_ms = t0.elapsed().as_secs_f64() * 1e3;
         let n_prefix = x.dim(1)?;
@@ -338,9 +342,10 @@ impl Pi05 {
                 m.layers.push((p.k.clone(), p.v.clone()));
             }
             let k = Rope::apply(&p.k, &cos, &sin)?;
-            let att = match fi_real {
-                Some(n) => crate::fi::prefill(&Rope::apply_token_major(&p.q, &cos, &sin)?, &k, &p.v, n, scale)?,
-                None => attend(&p.q, &k, &p.v, (&cos, &sin), &prefix_mask, scale)?,
+            let att = match (own_real, fi_real) {
+                (Some(n), _) => crate::attn::attention(&Rope::apply_token_major(&p.q, &cos, &sin)?, &k, &p.v, n, scale)?,
+                (None, Some(n)) => crate::fi::prefill(&Rope::apply_token_major(&p.q, &cos, &sin)?, &k, &p.v, n, scale)?,
+                (None, None) => attend(&p.q, &k, &p.v, (&cos, &sin), &prefix_mask, scale, None)?,
             };
             x = layer.vlm.finish(&x, &att, p.gate.as_ref(), None)?;
             cache.push((k, p.v));
@@ -358,6 +363,9 @@ impl Pi05 {
         // and the attention length becomes a multiple of 64 (n_prefix is a multiple of 32), which cuBLAS handles with
         // its fast kernels (882 keys fell back to slow ones). BRAIN_KV_CONCAT=1 restores the per-step concatenation.
         let tail = if std::env::var_os("BRAIN_KV_CONCAT").is_some() { chunk } else { chunk.div_ceil(64) * 64 };
+        // Fused attention for the expert too: with every prefix token real the suffix mask is [ones | zero tail], so
+        // the kernel's `kv_real` = prefix + chunk says it all (and the keys stay row-major, the kernel's layout).
+        let expert_real = own_real.filter(|&n| n == n_prefix && tail != chunk).map(|n| n + chunk);
         if tail != chunk {
             cache = cache
                 .into_iter()
@@ -372,7 +380,7 @@ impl Pi05 {
                     // Keys kept transposed, (1, 1, D, S), so a denoising step writes only its new columns instead of
                     // every step re-transposing the whole key buffer (183 copies per chunk; denoise -3 ms on the 3060,
                     // same actions). BRAIN_EXPERT_KT=0 restores the copy.
-                    let k = if expert_kt() { k.transpose(2, 3)?.contiguous()? } else { k };
+                    let k = if expert_kt() && expert_real.is_none() { k.transpose(2, 3)?.contiguous()? } else { k };
                     Ok((k, full(&v)?))
                 })
                 .collect::<Result<_>>()?;
@@ -397,9 +405,9 @@ impl Pi05 {
                 None => self.time_embedding(t, device)?,
             };
             let v = if self.use_graph.get() {
-                self.velocity_graph(&x_t, &temb, &cache, &s_cos, &s_sin, &suffix_mask, scale, step == 0)?
+                self.velocity_graph(&x_t, &temb, &cache, &s_cos, &s_sin, &suffix_mask, scale, expert_real, step == 0)?
             } else {
-                self.velocity(&x_t, &temb, &cache, &s_cos, &s_sin, &suffix_mask, scale)?
+                self.velocity(&x_t, &temb, &cache, &s_cos, &s_sin, &suffix_mask, scale, expert_real)?
             };
             x_t = (x_t + (v * dt)?)?;
             if let Some(r) = &rtc {
@@ -468,7 +476,11 @@ fn expert_kt() -> bool {
     *ON.get_or_init(|| std::env::var("BRAIN_EXPERT_KT").map_or(true, |v| v != "0") && std::env::var_os("BRAIN_KV_CONCAT").is_none())
 }
 
-fn attend(q: &Tensor, k: &Tensor, v: &Tensor, (cos, sin): (&Tensor, &Tensor), mask: &Tensor, scale: f64) -> Result<Tensor> {
+fn attend(q: &Tensor, k: &Tensor, v: &Tensor, (cos, sin): (&Tensor, &Tensor), mask: &Tensor, scale: f64, kv_real: Option<usize>) -> Result<Tensor> {
+    if let Some(n) = kv_real.filter(|_| crate::attn::enabled() && q.dtype() == DType::BF16 && k.dim(1).is_ok_and(|h| h == 1)) {
+        // Fused: keys [0, n) are the real ones, the mask is implied (see `sample`).
+        return crate::attn::attention(&Rope::apply_token_major(q, cos, sin)?, k, v, n, scale);
+    }
     if crate::fused::half16(&q) && k.dim(1)? == 1 && std::env::var_os("BRAIN_HEAD_MAJOR").is_none() {
         return crate::gemma::attention_token_major(&Rope::apply_token_major(q, cos, sin)?, k, v, mask, scale);
     }
@@ -513,11 +525,12 @@ impl Pi05 {
         sin: &Tensor,
         mask: &Tensor,
         scale: f64,
+        kv_real: Option<usize>,
     ) -> Result<Tensor> {
         let cond = self.time_mlp_out.forward(&self.time_mlp_in.forward(temb)?.silu()?)?.silu()?;
         let mut h = self.action_in_proj.forward(x_t)?;
         for (layer, (k_prefix, v_prefix)) in self.layers.iter().zip(cache) {
-            h = expert_step(&layer.expert, &h, &cond, k_prefix, v_prefix, (cos, sin), mask, scale)?;
+            h = expert_step(&layer.expert, &h, &cond, k_prefix, v_prefix, (cos, sin), mask, scale, kv_real)?;
         }
         let (h, _) = self.expert_norm.forward(&h, &cond)?;
         self.action_out_proj.forward(&h)
@@ -537,21 +550,22 @@ impl Pi05 {
         sin: &Tensor,
         mask: &Tensor,
         scale: f64,
+        kv_real: Option<usize>,
         new_prefix: bool,
     ) -> Result<Tensor> {
         #[cfg(not(feature = "cuda-graphs"))]
         {
             let _ = new_prefix;
-            self.velocity(x_t, temb, cache, cos, sin, mask, scale)
+            self.velocity(x_t, temb, cache, cos, sin, mask, scale, kv_real)
         }
         #[cfg(feature = "cuda-graphs")]
         {
             use candle_core::cuda_backend::cudarc::driver::{result::set_block_pool, sys};
-            let Device::Cuda(dev) = &self.device else { return self.velocity(x_t, temb, cache, cos, sin, mask, scale) };
+            let Device::Cuda(dev) = &self.device else { return self.velocity(x_t, temb, cache, cos, sin, mask, scale, kv_real) };
             let mut slot = self.graph.borrow_mut();
             // Also the time embedding's shape: per-token (RTC, trained mode) or one row.
             let fits = slot.as_ref().is_some_and(|g| {
-                g.cache.first().map(|c| c.0.dims()) == cache.first().map(|c| c.0.dims()) && g.temb_in.dims() == temb.dims()
+                g.cache.first().map(|c| c.0.dims()) == cache.first().map(|c| c.0.dims()) && g.temb_in.dims() == temb.dims() && g.kv_real == kv_real
             });
             if !fits {
                 // Graph buffers: own, contiguous storage (refilled in place with slice_set on later calls).
@@ -563,7 +577,7 @@ impl Pi05 {
                 // host buffers. With this guard candle keeps device copies of them, filled by one warm-up run, and the
                 // capture reuses those (candle errors instead of capturing a host copy).
                 let _htod = dev.enable_cuda_graph_htod_cache();
-                self.velocity(&x_in, &temb_in, &g_cache, &g_cos, &g_sin, &g_mask, scale)?;
+                self.velocity(&x_in, &temb_in, &g_cache, &g_cos, &g_sin, &g_mask, scale, kv_real)?;
                 self.device.synchronize()?;
                 // Single stream: cudarc's cross-stream event tracking would record waits on pre-capture events.
                 // SAFETY: brain-rt uses one stream per device.
@@ -571,13 +585,13 @@ impl Pi05 {
                 // Everything allocated during capture goes to pool 1 and stays the graph's (see jetson-sync-alloc.sh).
                 set_block_pool(1);
                 stream.begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_RELAXED).map_err(|e| candle_core::Error::Msg(format!("{e:?}")))?;
-                let out = self.velocity(&x_in, &temb_in, &g_cache, &g_cos, &g_sin, &g_mask, scale);
+                let out = self.velocity(&x_in, &temb_in, &g_cache, &g_cos, &g_sin, &g_mask, scale, kv_real);
                 set_block_pool(0);
                 let graph = stream
                     .end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)
                     .map_err(|e| candle_core::Error::Msg(format!("{e:?}")))?
                     .ok_or_else(|| candle_core::Error::Msg("empty CUDA graph".into()))?;
-                *slot = Some(DenoiseGraph { graph, x_in, temb_in, cache: g_cache, cos: g_cos, sin: g_sin, mask: g_mask, out: out? });
+                *slot = Some(DenoiseGraph { graph, kv_real, x_in, temb_in, cache: g_cache, cos: g_cos, sin: g_sin, mask: g_mask, out: out? });
             } else {
                 let g = slot.as_ref().unwrap();
                 g.x_in.slice_set(&x_t.contiguous()?, 0, 0)?;
@@ -597,7 +611,7 @@ impl Pi05 {
             // `out` is overwritten by the next launch; hand back a copy.
             let out = g.out.copy()?;
             if std::env::var_os("BRAIN_GRAPH_CHECK").is_some() {
-                let eager = self.velocity(x_t, temb, cache, cos, sin, mask, scale)?;
+                let eager = self.velocity(x_t, temb, cache, cos, sin, mask, scale, kv_real)?;
                 let stat = |t: &Tensor| -> Result<f32> { t.to_dtype(DType::F32)?.abs()?.flatten_all()?.max(0)?.to_scalar() };
                 eprintln!(
                     "graph check: |graph| {} |eager| {} |diff| {}",
@@ -623,6 +637,7 @@ pub fn expert_step(
     (cos, sin): (&Tensor, &Tensor),
     mask: &Tensor,
     scale: f64,
+    kv_real: Option<usize>,
 ) -> Result<Tensor> {
     let p = expert.project(h, Some(cond))?;
     let k_new = Rope::apply(&p.k, cos, sin)?;
@@ -644,6 +659,7 @@ pub fn expert_step(
     } else {
         (Tensor::cat(&[k_prefix, &k_new], 2)?, Tensor::cat(&[v_prefix, &p.v], 2)?)
     };
-    let att = attend(&p.q, &k, &v, (cos, sin), mask, scale)?;
+    let prealloc = k_prefix.dim(2)? == s_all;
+    let att = attend(&p.q, &k, &v, (cos, sin), mask, scale, kv_real.filter(|_| prealloc))?;
     expert.finish(h, &att, p.gate.as_ref(), Some(cond))
 }

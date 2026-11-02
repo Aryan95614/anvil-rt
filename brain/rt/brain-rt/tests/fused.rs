@@ -120,6 +120,25 @@ fn attention_kernels_match_cpu() {
     assert!(d_rope <= 8e-3 && d_sm <= 8e-3);
 }
 
+/// The 8-wide rotary kernel (the default) and the one-element kernel (`BRAIN_ROPE1=1`) are bit-identical, in both
+/// output layouts.
+#[cfg(feature = "cuda")]
+#[test]
+fn rope8_is_bit_identical_to_rope1() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    let (q, cos, sin) = rope_inputs();
+    let on = |t: &Tensor| t.to_device(&dev).unwrap();
+    let q = on(&q.to_dtype(DType::BF16).unwrap());
+    let (cos, sin) = (on(&cos), on(&sin));
+    let fast = (rope_bf16(&q, &cos, &sin).unwrap(), brain_rt::fused::rope_bf16_token_major(&q, &cos, &sin).unwrap());
+    std::env::set_var("BRAIN_ROPE1", "1");
+    let slow = (rope_bf16(&q, &cos, &sin).unwrap(), brain_rt::fused::rope_bf16_token_major(&q, &cos, &sin).unwrap());
+    std::env::remove_var("BRAIN_ROPE1");
+    assert_eq!(to_vec(&fast.0), to_vec(&slow.0));
+    assert_eq!(to_vec(&fast.1), to_vec(&slow.1));
+    assert_eq!(fast.1.dims(), &[1, 37, 8, 256]);
+}
+
 fn rand_bf16(shape: (usize, usize), dev: &candle_core::Device) -> candle_core::Tensor {
     candle_core::Tensor::randn(0f32, 2f32, shape, &candle_core::Device::Cpu).unwrap().to_dtype(candle_core::DType::BF16).unwrap().to_device(dev).unwrap()
 }

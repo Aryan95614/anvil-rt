@@ -354,16 +354,36 @@ impl RopeOp {
         }
         // SAFETY: every element is written by the kernel.
         let out = unsafe { dev.alloc::<T>(n)? };
-        let func = dev.get_or_load_custom_func(&format!("rope{}", T::SFX), "brain_fused", PTX)?;
         let (bb, hh, tt, dd) = (b as u32, h as u32, t as u32, d as u32);
-        let mut bl = func.builder();
-        bl.arg(&x).arg(&cos).arg(&sin).arg(&out).arg(&bb).arg(&hh).arg(&tt).arg(&dd);
         let tm = self.token_major as u32;
-        bl.arg(&st[0]).arg(&st[1]).arg(&st[2]).arg(&st[3]).arg(&tm);
-        // SAFETY: argument types and order match the kernel signature.
-        // One block per output row, one thread per element of it (see the kernel).
-        let cfg = LaunchConfig { grid_dim: ((b * h * t) as u32, 1, 1), block_dim: (dd, 1, 1), shared_mem_bytes: 0 };
-        unsafe { bl.launch(cfg) }.w()?;
+        // 8 elements per thread when the rows are contiguous and 16-byte aligned (always for the projections);
+        // the one-element kernel otherwise. Same arithmetic, bit-identical.
+        let vec8 = d % 16 == 0
+            && st[3] == 1
+            && st[..3].iter().all(|s| s % 8 == 0)
+            && l1.start_offset() % 8 == 0
+            && l2.start_offset() % 4 == 0
+            && l3.start_offset() % 4 == 0
+            && std::env::var_os("BRAIN_ROPE1").is_none();
+        if vec8 {
+            let func = dev.get_or_load_custom_func(&format!("rope8{}", T::SFX), "brain_fused", PTX)?;
+            let mut bl = func.builder();
+            bl.arg(&x).arg(&cos).arg(&sin).arg(&out).arg(&bb).arg(&hh).arg(&tt).arg(&dd);
+            bl.arg(&st[0]).arg(&st[1]).arg(&st[2]).arg(&tm);
+            let threads = (n / 8) as u32;
+            // SAFETY: argument types and order match the kernel signature.
+            let cfg = LaunchConfig { grid_dim: (threads.div_ceil(256), 1, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
+            unsafe { bl.launch(cfg) }.w()?;
+        } else {
+            let func = dev.get_or_load_custom_func(&format!("rope{}", T::SFX), "brain_fused", PTX)?;
+            let mut bl = func.builder();
+            bl.arg(&x).arg(&cos).arg(&sin).arg(&out).arg(&bb).arg(&hh).arg(&tt).arg(&dd);
+            bl.arg(&st[0]).arg(&st[1]).arg(&st[2]).arg(&st[3]).arg(&tm);
+            // SAFETY: argument types and order match the kernel signature.
+            // One block per output row, one thread per element of it (see the kernel).
+            let cfg = LaunchConfig { grid_dim: ((b * h * t) as u32, 1, 1), block_dim: (dd, 1, 1), shared_mem_bytes: 0 };
+            unsafe { bl.launch(cfg) }.w()?;
+        }
         let shape = if self.token_major { Shape::from((b, t, h, d)) } else { Shape::from((b, h, t, d)) };
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), shape))
     }
