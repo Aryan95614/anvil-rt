@@ -106,3 +106,21 @@ issued per mma, 1,200 integer / address ops per 64 mma, tensor pipe 30 %; v3 com
 scales through shared memory and walks the grid in 2-row groups: 10.1 ms per layer-set, cuBLAS int8 10.5, bf16 13.0).
 TensorRT fp16 end to end on this board: 542-567 ms. `results/w8a8_jetson_2026-11-01/` has the ceilings, floors and the
 end-to-end bench (`jetson/w8a8_bench.sh`).
+
+## Nov 1 night: the fusion plan (step 24, in progress): TensorRT's chunk time without TensorRT and without the int8 loss
+
+Owner's call after the W8A8 result (578 ms at LIBERO 85 vs 91): "matched" means time *and* skill, so the next
+levers must not change the math. What TensorRT-Edge-LLM does that we do not is fusion, not tensor-core magic (it
+is fp16 only; our bf16 matmul already runs at 97 % of the tensor-core peak). Sizing from the only kernel trace we
+have (`results/nsys_rtx3060_2026-10-26/`, bf16 build, 3060 numbers x ~2.8 for the Orin): attention 15 ms vs
+TensorRT's 14 (so a fused attention kernel is worth ~10-15 ms on the Orin, not more); dequantize 22 (gone with
+W8A8); "norm + GELU + rope + elementwise + copies" 35 vs TensorRT's 7 (~80 ms on the Orin: the real target);
+2x the kernel launches. The int8 build's own breakdown is unknown until `jetson/profile_chunk.sh` runs on the board.
+
+Done off-board (board unreachable, nothing compiled yet; commit 72c6964): `kernels/attn.cu` + `src/attn.rs`
+(`BRAIN_ATTN=1`, prefix and expert, baked into the denoise graph), `rope8_bf16` (16-byte rope, bit-identical),
+`jetson/profile_chunk.sh`. Next on the board, in order: (1) `attn_test` harness + `cargo test --features cuda`
+(attn, fused); (2) the nsys breakdown of today / int8 / int8 + attn; (3) fuse whatever the breakdown names
+(candidates: residual adds into the GEMM epilogue, the packers' copies, cos/sin gathers); (4) a prefix-wide CUDA
+graph only if the trace shows launch gaps worth > 10 ms; (5) chunk time + frame error + one LIBERO run on the
+bf16 default build (the fusions are exact, so 91 is the expectation, to be shown not assumed).
