@@ -19,9 +19,12 @@ pub const GROUP: usize = 128;
 #[cfg(feature = "cuda")]
 const BM: usize = 128;
 const BN: usize = 128;
-/// Dynamic shared memory of `w8a8_gemm_bf16`: 3 stages x (128 + 128) rows x (128 + 16) bytes.
+/// The GEMM kernel (`kernels/w8a8.cu`, body v3): precomputed addressing, scales staged through shared memory, grouped
+/// block order for L2 reuse. Dynamic shared memory: 3 stages x ((128 + 128) rows x (128 + 16) bytes + 256 scales).
 #[cfg(feature = "cuda")]
-const GEMM_SMEM: u32 = 3 * (BM + BN) as u32 * (GROUP + 16) as u32;
+const GEMM_KERNEL: &str = "w8a8_gemm3_bf16_gm2";
+#[cfg(feature = "cuda")]
+const GEMM_SMEM: u32 = 3 * ((BM + BN) as u32 * (GROUP + 16) as u32 + (BM + BN) as u32 * 4);
 
 /// Whether the W8A8 path is on (built with `cuda` and `BRAIN_W8A8=1`).
 pub fn enabled() -> bool {
@@ -67,6 +70,51 @@ fn requantize_rotated(qt: &Tensor, st: &Tensor) -> Result<(Tensor, Tensor)> {
 /// x (M, K) bf16 -> packed u8: M * K int8 codes then M * K / 128 f32 scales. `rot`: rotate each 128-block first.
 pub fn quant(x: &Tensor, rot: bool) -> Result<Tensor> {
     x.contiguous()?.apply_op1_no_bwd(&Quant { rot })
+}
+
+/// Gemma RMSNorm fused with [`quant`]: x (..., K) bf16, w (K) bf16 -> packed (f32 norm straight into the codes, no
+/// bf16 round trip). CUDA, or the CPU twin.
+pub fn rms_norm_quant(x: &Tensor, w: &Tensor, eps: f32, rot: bool) -> Result<Tensor> {
+    x.contiguous()?.apply_op2_no_bwd(&w.contiguous()?, &NormQuant { eps, rot })
+}
+
+/// gelu_tanh(gate) * up fused with [`quant`]: gate, up (..., K) bf16 -> packed.
+pub fn geglu_quant(gate: &Tensor, up: &Tensor, rot: bool) -> Result<Tensor> {
+    gate.contiguous()?.apply_op2_no_bwd(&up.contiguous()?, &GegluQuant { rot, split: false })
+}
+
+/// The same on one fused [gate | up] projection y (..., 2 * K) -> packed (..., K).
+pub fn geglu_split_quant(y: &Tensor, rot: bool) -> Result<Tensor> {
+    let y = y.contiguous()?;
+    y.apply_op2_no_bwd(&y, &GegluQuant { rot, split: true })
+}
+
+/// Packs f32 rows (M, K) the way the kernels do: codes then scales. The CPU twin of every packing op.
+pub fn pack_rows(vals: &[f32], m: usize, k: usize, rot: bool) -> Vec<u8> {
+    let g = k / GROUP;
+    let mut out = vec![0u8; m * k + 4 * m * g];
+    let mut v = [0f32; GROUP];
+    for r in 0..m {
+        for gi in 0..g {
+            let base = r * k + gi * GROUP;
+            v.copy_from_slice(&vals[base..base + GROUP]);
+            if rot {
+                fwht128(&mut v);
+            }
+            let amax = v.iter().fold(0f32, |a, &b| a.max(b.abs()));
+            let sc = (amax / 127.0).max(1e-12);
+            let inv = 1.0 / sc;
+            for i in 0..GROUP {
+                out[base + i] = ((v[i] * inv).round_ties_even().clamp(-127.0, 127.0) as i8) as u8;
+            }
+            out[m * k + 4 * (r * g + gi)..m * k + 4 * (r * g + gi) + 4].copy_from_slice(&sc.to_le_bytes());
+        }
+    }
+    out
+}
+
+fn gelu_tanh(x: f32) -> f32 {
+    0.5 * x * (1.0 + (0.797_884_56_f32 * (x + 0.044715 * x * x * x)).tanh())
 }
 
 /// out (M, N) bf16 from the packed input of [`quant`] and the weight of [`prepare`].
@@ -124,29 +172,9 @@ impl CustomOp1 for Quant {
             candle_core::bail!("w8a8 quant: x {:?} (K must be a multiple of 128, contiguous)", l.dims());
         }
         let CpuStorage::BF16(x) = s else { candle_core::bail!("w8a8 quant: expects bf16") };
-        let x = &x[l.start_offset()..];
+        let vals: Vec<f32> = x[l.start_offset()..l.start_offset() + m * k].iter().map(|v| v.to_f32()).collect();
         let g = k / GROUP;
-        let mut out = vec![0u8; m * k + 4 * m * g];
-        let mut v = [0f32; GROUP];
-        for r in 0..m {
-            for gi in 0..g {
-                let base = r * k + gi * GROUP;
-                for i in 0..GROUP {
-                    v[i] = x[base + i].to_f32();
-                }
-                if self.rot {
-                    fwht128(&mut v);
-                }
-                let amax = v.iter().fold(0f32, |a, &b| a.max(b.abs()));
-                let sc = (amax / 127.0).max(1e-12);
-                let inv = 1.0 / sc;
-                for i in 0..GROUP {
-                    out[base + i] = ((v[i] * inv).round_ties_even().clamp(-127.0, 127.0) as i8) as u8;
-                }
-                out[m * k + 4 * (r * g + gi)..m * k + 4 * (r * g + gi) + 4].copy_from_slice(&sc.to_le_bytes());
-            }
-        }
-        Ok((CpuStorage::U8(out), Shape::from(m * k + 4 * m * g)))
+        Ok((CpuStorage::U8(pack_rows(&vals, m, k, self.rot)), Shape::from(m * k + 4 * m * g)))
     }
 
     #[cfg(feature = "cuda")]
@@ -171,6 +199,129 @@ impl CustomOp1 for Quant {
         let items = (m * g) as u32;
         let cfg = LaunchConfig { grid_dim: (items.div_ceil(8).min(1024), 1, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
         // SAFETY: argument types and order match the kernel signature (the scales slice is read as float*).
+        unsafe { b.launch(cfg) }.w()?;
+        drop((codes, scales));
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from(m * k + 4 * m * g)))
+    }
+}
+
+/// RMSNorm + pack (CustomOp2: x, w).
+struct NormQuant {
+    eps: f32,
+    rot: bool,
+}
+
+/// (rows, cols) of a (..., cols) input against a (cols) weight, both contiguous, cols % 128 == 0.
+fn norm_dims(l1: &Layout, l2: &Layout) -> Result<(usize, usize)> {
+    let cols = l2.shape().elem_count();
+    if !l1.is_contiguous() || !l2.is_contiguous() || l1.dims().last() != Some(&cols) || cols % GROUP != 0 {
+        candle_core::bail!("rmsnorm quant: x {:?} vs w {:?} (contiguous, cols a multiple of 128)", l1.dims(), l2.dims());
+    }
+    Ok((l1.shape().elem_count() / cols, cols))
+}
+
+impl candle_core::CustomOp2 for NormQuant {
+    fn name(&self) -> &'static str {
+        "w8a8-rmsnorm-quant"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout) -> Result<(CpuStorage, Shape)> {
+        let (m, k) = norm_dims(l1, l2)?;
+        let (CpuStorage::BF16(x), CpuStorage::BF16(w)) = (s1, s2) else { candle_core::bail!("rmsnorm quant: expects bf16") };
+        let (x, w) = (&x[l1.start_offset()..], &w[l2.start_offset()..]);
+        let mut vals = vec![0f32; m * k];
+        for r in 0..m {
+            let row = &x[r * k..(r + 1) * k];
+            let ss: f32 = row.iter().map(|v| v.to_f32() * v.to_f32()).sum();
+            let inv = 1.0 / (ss / k as f32 + self.eps).sqrt();
+            for c in 0..k {
+                vals[r * k + c] = row[c].to_f32() * inv * (1.0 + w[c].to_f32());
+            }
+        }
+        let g = k / GROUP;
+        Ok((CpuStorage::U8(pack_rows(&vals, m, k, self.rot)), Shape::from(m * k + 4 * m * g)))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(&self, s1: &candle_core::CudaStorage, l1: &Layout, s2: &candle_core::CudaStorage, l2: &Layout) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let (m, k) = norm_dims(l1, l2)?;
+        let g = k / GROUP;
+        let dev = &s1.device;
+        let x = s1.as_cuda_slice::<half::bf16>()?.slice(l1.start_offset()..);
+        let w = s2.as_cuda_slice::<half::bf16>()?.slice(l2.start_offset()..);
+        // SAFETY: every code and scale is written by the kernel.
+        let out = unsafe { dev.alloc::<u8>(m * k + 4 * m * g)? };
+        let (codes, scales) = (out.slice(..m * k), out.slice(m * k..));
+        let func = dev.get_or_load_custom_func("rmsnorm_a8_bf16", "brain_w8a8", PTX)?;
+        let (cols, eps, rot) = (k as u32, self.eps, self.rot as u32);
+        let mut b = func.builder();
+        b.arg(&x).arg(&w).arg(&codes).arg(&scales).arg(&cols).arg(&eps).arg(&rot);
+        let cfg = LaunchConfig { grid_dim: (m as u32, 1, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
+        // SAFETY: argument types and order match the kernel signature.
+        unsafe { b.launch(cfg) }.w()?;
+        drop((codes, scales));
+        Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from(m * k + 4 * m * g)))
+    }
+}
+
+/// gelu_tanh(gate) * up + pack (CustomOp2: gate, up; or y, y with `split`).
+struct GegluQuant {
+    rot: bool,
+    split: bool,
+}
+
+impl GegluQuant {
+    /// (rows, cols) of the packed output.
+    fn dims(&self, l1: &Layout, l2: &Layout) -> Result<(usize, usize)> {
+        let last = *l1.dims().last().unwrap_or(&0);
+        let cols = if self.split { last / 2 } else { last };
+        if !l1.is_contiguous() || !l2.is_contiguous() || cols % GROUP != 0 || (!self.split && l1.dims() != l2.dims()) || (self.split && last % 2 != 0) {
+            candle_core::bail!("geglu quant: gate {:?} up {:?} (contiguous, cols a multiple of 128)", l1.dims(), l2.dims());
+        }
+        Ok((l1.shape().elem_count() / last, cols))
+    }
+}
+
+impl candle_core::CustomOp2 for GegluQuant {
+    fn name(&self) -> &'static str {
+        "w8a8-geglu-quant"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout) -> Result<(CpuStorage, Shape)> {
+        let (m, k) = self.dims(l1, l2)?;
+        let (CpuStorage::BF16(ga), CpuStorage::BF16(ua)) = (s1, s2) else { candle_core::bail!("geglu quant: expects bf16") };
+        let (ga, ua) = (&ga[l1.start_offset()..], &ua[l2.start_offset()..]);
+        let mut vals = vec![0f32; m * k];
+        for r in 0..m {
+            for c in 0..k {
+                let (gv, uv) = if self.split { (ga[r * 2 * k + c], ga[r * 2 * k + k + c]) } else { (ga[r * k + c], ua[r * k + c]) };
+                vals[r * k + c] = gelu_tanh(gv.to_f32()) * uv.to_f32();
+            }
+        }
+        let g = k / GROUP;
+        Ok((CpuStorage::U8(pack_rows(&vals, m, k, self.rot)), Shape::from(m * k + 4 * m * g)))
+    }
+
+    #[cfg(feature = "cuda")]
+    fn cuda_fwd(&self, s1: &candle_core::CudaStorage, l1: &Layout, s2: &candle_core::CudaStorage, l2: &Layout) -> Result<(candle_core::CudaStorage, Shape)> {
+        use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
+        use candle_core::cuda_backend::WrapErr;
+        let (m, k) = self.dims(l1, l2)?;
+        let g = k / GROUP;
+        let dev = &s1.device;
+        let gate = s1.as_cuda_slice::<half::bf16>()?.slice(l1.start_offset()..);
+        let up = s2.as_cuda_slice::<half::bf16>()?.slice(l2.start_offset()..);
+        // SAFETY: every code and scale is written by the kernel.
+        let out = unsafe { dev.alloc::<u8>(m * k + 4 * m * g)? };
+        let (codes, scales) = (out.slice(..m * k), out.slice(m * k..));
+        let func = dev.get_or_load_custom_func("geglu_a8_bf16", "brain_w8a8", PTX)?;
+        let (cols, split, rot) = (k as u32, self.split as u32, self.rot as u32);
+        let mut b = func.builder();
+        b.arg(&gate).arg(&up).arg(&codes).arg(&scales).arg(&cols).arg(&split).arg(&rot);
+        let cfg = LaunchConfig { grid_dim: (m as u32, 1, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };
+        // SAFETY: argument types and order match the kernel signature.
         unsafe { b.launch(cfg) }.w()?;
         drop((codes, scales));
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from(m * k + 4 * m * g)))
@@ -240,13 +391,13 @@ impl CustomOp3 for Gemm {
         let sw = ss.as_cuda_slice::<f32>()?.slice(ls.start_offset()..);
         // SAFETY: every element is written by the kernel.
         let out = unsafe { dev.alloc::<half::bf16>(m * n)? };
-        let func = dev.get_or_load_custom_func("w8a8_gemm_bf16", "brain_w8a8", PTX)?;
+        let func = dev.get_or_load_custom_func(GEMM_KERNEL, "brain_w8a8", PTX)?;
         func.set_attribute(CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, GEMM_SMEM as i32)
             .map_err(|e| candle_core::Error::Msg(format!("w8a8 gemm: shared memory attribute: {e:?}")))?;
         let (mm, nn, kk) = (m as u32, n as u32, k as u32);
         let mut b = func.builder();
         b.arg(&codes).arg(&scales).arg(&w).arg(&sw).arg(&out).arg(&mm).arg(&nn).arg(&kk);
-        // M-fastest block order (blocks sharing a weight tile run back to back).
+        // Grid (M blocks, N blocks); the kernel walks it in 2-row groups so resident blocks share tiles through L2.
         let cfg = LaunchConfig { grid_dim: (mm.div_ceil(BM as u32), nn / BN as u32, 1), block_dim: (256, 1, 1), shared_mem_bytes: GEMM_SMEM };
         // SAFETY: argument types and order match the kernel signature.
         unsafe { b.launch(cfg) }.w()?;

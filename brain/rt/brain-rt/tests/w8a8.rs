@@ -112,3 +112,57 @@ fn kernels_match_the_cpu_twins() {
         assert_close_rel(&yg, &yc, 2e-2).unwrap();
     }
 }
+
+/// The packers fused into the norm and the GELU: what they stand for vs plain f32 candle math (within the int8
+/// step), and the kernels vs their CPU twins.
+#[test]
+fn fused_packers_match_f32_math_within_the_int8_step() {
+    let dev = Device::Cpu;
+    let x = Tensor::randn(0f32, 1f32, (3, 256), &dev).unwrap().to_dtype(DType::BF16).unwrap();
+    let w = Tensor::randn(0f32, 0.1f32, 256, &dev).unwrap().to_dtype(DType::BF16).unwrap();
+    let check = |packed: &Tensor, want: &Tensor| {
+        let got = dequant_packed(packed, 3, 256);
+        let step: f32 = (want.abs().unwrap().max_keepdim(1).unwrap() / 127.0).unwrap().max_all().unwrap().to_scalar().unwrap();
+        let err: f32 = (got - want).unwrap().abs().unwrap().max_all().unwrap().to_scalar().unwrap();
+        assert!(err <= step * 0.51 + 1e-6, "err {err} vs half step {}", step * 0.5);
+    };
+    // RMSNorm: x * rsqrt(mean(x^2) + eps) * (1 + w), f32.
+    let xf = x.to_dtype(DType::F32).unwrap();
+    let rms = (xf.sqr().unwrap().mean_keepdim(1).unwrap() + 1e-6).unwrap().sqrt().unwrap();
+    let normed = xf.broadcast_div(&rms).unwrap().broadcast_mul(&(w.to_dtype(DType::F32).unwrap() + 1.0).unwrap()).unwrap();
+    check(&w8a8::rms_norm_quant(&x, &w, 1e-6, false).unwrap(), &normed);
+    // gelu_tanh(gate) * up, two buffers and the fused [gate | up] layout.
+    let gate = Tensor::randn(0f32, 1f32, (3, 256), &dev).unwrap().to_dtype(DType::BF16).unwrap();
+    let up = Tensor::randn(0f32, 1f32, (3, 256), &dev).unwrap().to_dtype(DType::BF16).unwrap();
+    let want = (gate.to_dtype(DType::F32).unwrap().gelu().unwrap() * up.to_dtype(DType::F32).unwrap()).unwrap();
+    check(&w8a8::geglu_quant(&gate, &up, false).unwrap(), &want);
+    let y = Tensor::cat(&[&gate, &up], 1).unwrap();
+    check(&w8a8::geglu_split_quant(&y, false).unwrap(), &want);
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+fn fused_packer_kernels_match_the_cpu_twins() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    let g = |t: &Tensor| t.to_device(&dev).unwrap();
+    let x = Tensor::randn(0f32, 1f32, (7, 2048), &Device::Cpu).unwrap().to_dtype(DType::BF16).unwrap();
+    let w = Tensor::randn(0f32, 0.1f32, 2048, &Device::Cpu).unwrap().to_dtype(DType::BF16).unwrap();
+    let gate = Tensor::randn(0f32, 1f32, (7, 1024), &Device::Cpu).unwrap().to_dtype(DType::BF16).unwrap();
+    let up = Tensor::randn(0f32, 1f32, (7, 1024), &Device::Cpu).unwrap().to_dtype(DType::BF16).unwrap();
+    let y = Tensor::cat(&[&gate, &up], 1).unwrap();
+    let same = |pc: &Tensor, pg: &Tensor, m: usize, k: usize, what: &str| {
+        assert_close_rel(&w8a8::unpack_scales(pc, m, k).unwrap(), &w8a8::unpack_scales(pg, m, k).unwrap(), 1e-5).unwrap();
+        let (cc, cg): (Vec<f32>, Vec<f32>) = (
+            w8a8::unpack_codes(pc, m, k).unwrap().flatten_all().unwrap().to_vec1().unwrap(),
+            w8a8::unpack_codes(pg, m, k).unwrap().flatten_all().unwrap().to_vec1().unwrap(),
+        );
+        assert!(cc.iter().zip(&cg).all(|(a, b)| (a - b).abs() <= 1.0), "{what}: codes differ by more than 1");
+        let off = cc.iter().zip(&cg).filter(|(a, b)| a != b).count();
+        assert!(off < cc.len() / 200, "{what}: codes differ at {off} of {}", cc.len());
+    };
+    for rot in [false, true] {
+        same(&w8a8::rms_norm_quant(&x, &w, 1e-6, rot).unwrap(), &w8a8::rms_norm_quant(&g(&x), &g(&w), 1e-6, rot).unwrap(), 7, 2048, "rmsnorm");
+        same(&w8a8::geglu_quant(&gate, &up, rot).unwrap(), &w8a8::geglu_quant(&g(&gate), &g(&up), rot).unwrap(), 7, 1024, "geglu");
+        same(&w8a8::geglu_split_quant(&y, rot).unwrap(), &w8a8::geglu_split_quant(&g(&y), rot).unwrap(), 7, 1024, "geglu split");
+    }
+}

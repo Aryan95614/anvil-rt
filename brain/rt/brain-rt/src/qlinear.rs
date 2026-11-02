@@ -146,6 +146,21 @@ impl QLinear {
         }
     }
 
+    /// `Some(rot)` for a W8A8 layer: it can take a pre-packed input (`forward_packed`), rotated or not as `rot` says.
+    pub fn w8a8_rot(&self) -> Option<bool> {
+        match self { QLinear::W8A8 { rot, .. } => Some(*rot), _ => None }
+    }
+
+    /// A W8A8 layer on an input already packed by `w8a8::quant` (or the fused norm / GELU packers): `lead` are the
+    /// input's leading dims (the packed rows = their product); the output is (lead..., out).
+    pub fn forward_packed(&self, packed: &Tensor, lead: &[usize]) -> Result<Tensor> {
+        let QLinear::W8A8 { w, sw, .. } = self else { candle_core::bail!("forward_packed: not a W8A8 layer") };
+        let y = crate::w8a8::gemm(packed, w, sw)?;
+        let mut dims = lead.to_vec();
+        dims.push(w.dim(0)?);
+        y.reshape(dims)
+    }
+
     pub fn is_w8(&self) -> bool {
         matches!(self, QLinear::W8 { .. } | QLinear::W8T { .. } | QLinear::W8TL { .. } | QLinear::W8A8 { .. })
     }

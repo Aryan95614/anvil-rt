@@ -27,6 +27,11 @@ impl RmsNorm {
         let scale = (self.weight.to_dtype(candle_core::DType::F32)? + 1.0)?;
         x.broadcast_div(&rms)?.broadcast_mul(&scale)?.to_dtype(dtype)
     }
+
+    /// The norm packed straight into int8 codes + scales for a W8A8 layer (`w8a8::rms_norm_quant`).
+    pub fn forward_quant(&self, x: &Tensor, rot: bool) -> Result<Tensor> {
+        crate::w8a8::rms_norm_quant(&x.contiguous()?, &self.weight.to_dtype(x.dtype())?, self.eps as f32, rot)
+    }
 }
 
 /// `BRAIN_FUSE_PROJ=1`: each layer's q/k/v projections run as one matmul, and gate/up as one (concatenated weights,
@@ -49,6 +54,36 @@ impl Proj {
             }
         }
         Ok(Proj::Split(parts))
+    }
+
+    /// `Some(rot)` when every part is a W8A8 layer with the same input rotation: the input can be packed once.
+    fn w8a8_rot(&self) -> Option<bool> {
+        match self {
+            Proj::Split(p) => {
+                let r = p.first()?.w8a8_rot()?;
+                p.iter().all(|l| l.w8a8_rot() == Some(r)).then_some(r)
+            }
+            Proj::Fused(l, _) => l.w8a8_rot(),
+        }
+    }
+
+    /// `forward` on a packed input (see `QLinear::forward_packed`).
+    fn forward_packed(&self, packed: &Tensor, lead: &[usize]) -> Result<Vec<Tensor>> {
+        match self {
+            Proj::Split(p) => p.iter().map(|l| l.forward_packed(packed, lead)).collect(),
+            Proj::Fused(l, widths) => {
+                let y = l.forward_packed(packed, lead)?;
+                let mut at = 0;
+                widths
+                    .iter()
+                    .map(|&w| {
+                        let part = y.narrow(candle_core::D::Minus1, at, w);
+                        at += w;
+                        part
+                    })
+                    .collect()
+            }
+        }
     }
 
     /// The parts' outputs, in order (views into one buffer when fused).
@@ -104,6 +139,31 @@ impl GemmaMlp {
             (gate.gelu()? * up)?
         };
         self.down_proj.forward(&h)
+    }
+
+    /// `Some(rot)` when gate and up are W8A8 layers: the normed input can arrive packed.
+    fn w8a8_rot(&self) -> Option<bool> {
+        self.gate_up.w8a8_rot()
+    }
+
+    /// The MLP on a packed, normed input: gate/up on the int8 tensor cores, then gelu * up packed straight into
+    /// down_proj's input when that is W8A8 too (one fused pass each, no bf16 activations between the three).
+    fn forward_packed(&self, packed: &Tensor, lead: &[usize]) -> Result<Tensor> {
+        match (&self.gate_up, self.down_proj.w8a8_rot()) {
+            (Proj::Fused(l, _), Some(rot)) => {
+                let y = l.forward_packed(packed, lead)?;
+                self.down_proj.forward_packed(&crate::w8a8::geglu_split_quant(&y, rot)?, lead)
+            }
+            (Proj::Fused(l, _), None) => self.down_proj.forward(&crate::fused::geglu_split(&l.forward_packed(packed, lead)?)?),
+            (gu, down) => {
+                let mut parts = gu.forward_packed(packed, lead)?;
+                let (up, gate) = (parts.pop().unwrap(), parts.pop().unwrap());
+                match down {
+                    Some(rot) => self.down_proj.forward_packed(&crate::w8a8::geglu_quant(&gate, &up, rot)?, lead),
+                    None => self.down_proj.forward(&crate::fused::geglu_bf16(&gate, &up)?),
+                }
+            }
+        }
     }
 }
 
@@ -351,9 +411,15 @@ impl GemmaDecoderLayer {
 
     pub fn project(&self, x: &Tensor, cond: Option<&Tensor>) -> Result<Projected> {
         let (b, t, _) = x.dims3()?;
-        let (h, gate) = self.input_layernorm.forward(x, cond)?;
         let split = |y: Tensor, n: usize| y.reshape((b, t, n, self.head_dim))?.transpose(1, 2);
-        let mut qkv = self.qkv.forward(&h)?;
+        let (mut qkv, gate) = match (&self.input_layernorm, cond, self.qkv.w8a8_rot()) {
+            // W8A8: the norm packs its output straight into the int8 codes the projections take.
+            (Norm::Plain(n), None, Some(rot)) if crate::fused::half16(x) => (self.qkv.forward_packed(&n.forward_quant(x, rot)?, &[b, t])?, None),
+            _ => {
+                let (h, gate) = self.input_layernorm.forward(x, cond)?;
+                (self.qkv.forward(&h)?, gate)
+            }
+        };
         let (v, k, q) = (qkv.pop().unwrap(), qkv.pop().unwrap(), qkv.pop().unwrap());
         Ok(Projected { q: split(q, self.heads)?, k: split(k, self.kv_heads)?, v: split(v, self.kv_heads)?, gate })
     }
@@ -361,12 +427,21 @@ impl GemmaDecoderLayer {
     /// Keys and values only (before RoPE): what later layers' readers need from a layer whose own output is unused.
     pub fn project_kv(&self, x: &Tensor) -> Result<(Tensor, Tensor)> {
         let (b, t, _) = x.dims3()?;
-        let (h, _) = self.input_layernorm.forward(x, None)?;
         let split = |y: Tensor, n: usize| y.reshape((b, t, n, self.head_dim))?.transpose(1, 2);
-        let kv = match &self.qkv {
-            // Separate layers: skip q. Fused: q comes along (one layer per prefix; its K/V only are kept).
-            Proj::Split(p) => vec![p[1].forward(&h)?, p[2].forward(&h)?],
-            fused => fused.forward(&h)?.split_off(1),
+        let kv = match (&self.input_layernorm, &self.qkv, self.qkv.w8a8_rot()) {
+            (Norm::Plain(n), Proj::Split(p), Some(rot)) if crate::fused::half16(x) => {
+                let packed = n.forward_quant(x, rot)?;
+                vec![p[1].forward_packed(&packed, &[b, t])?, p[2].forward_packed(&packed, &[b, t])?]
+            }
+            (Norm::Plain(n), fused, Some(rot)) if crate::fused::half16(x) => fused.forward_packed(&n.forward_quant(x, rot)?, &[b, t])?.split_off(1),
+            _ => {
+                let (h, _) = self.input_layernorm.forward(x, None)?;
+                match &self.qkv {
+                    // Separate layers: skip q. Fused: q comes along (one layer per prefix; its K/V only are kept).
+                    Proj::Split(p) => vec![p[1].forward(&h)?, p[2].forward(&h)?],
+                    fused => fused.forward(&h)?.split_off(1),
+                }
+            }
         };
         Ok((split(kv[0].clone(), self.kv_heads)?, split(kv[1].clone(), self.kv_heads)?))
     }
@@ -374,6 +449,13 @@ impl GemmaDecoderLayer {
     /// Output projection, gated residual, post-attention norm, MLP, gated residual.
     pub fn finish(&self, x: &Tensor, att: &Tensor, gate: Option<&Tensor>, cond: Option<&Tensor>) -> Result<Tensor> {
         let x = gated_residual(x, &self.o_proj.forward(att)?, gate)?;
+        if let (Norm::Plain(n), None, Some(rot)) = (&self.post_attention_layernorm, cond, self.mlp.w8a8_rot()) {
+            if crate::fused::half16(&x) {
+                let (b, t, _) = x.dims3()?;
+                let y = self.mlp.forward_packed(&n.forward_quant(&x, rot)?, &[b, t])?;
+                return gated_residual(&x, &y, None);
+            }
+        }
         let (h, gate) = self.post_attention_layernorm.forward(&x, cond)?;
         gated_residual(&x, &self.mlp.forward(&h)?, gate.as_ref())
     }
