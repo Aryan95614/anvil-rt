@@ -124,3 +124,11 @@ Done off-board (board unreachable, nothing compiled yet; commit 72c6964): `kerne
 (candidates: residual adds into the GEMM epilogue, the packers' copies, cos/sin gathers); (4) a prefix-wide CUDA
 graph only if the trace shows launch gaps worth > 10 ms; (5) chunk time + frame error + one LIBERO run on the
 bf16 default build (the fusions are exact, so 91 is the expectation, to be shown not assumed).
+
+**Nov 3, on the board (`results/attn_jetson_2026-11-03/`):** fused attention passes (4/4 harness, 20/20 cargo) and
+buys 15.5 ms (757.8 -> 742.3 ms per chunk, error inside the bar). The nsys trace kills two of the three planned
+items: prefix launch gaps total 1.5 ms (no CUDA-graph win) and rope/norm folding is worth <= 9 ms. cuBLAS time doubles
+with the rows (6.5 -> 7.0 TFLOPS from M = 832 to 3328), so the VLM matmuls are compute-bound and int8 weight streaming
+cannot halve them; the expert at M = 50 is bandwidth-bound (75 GB/s). Floor for a fully fused bf16 build ~628 ms vs
+TensorRT 542-567; tying needs a dequant-fused own GEMM (-76), glue fusion (-40) and int8 expert weights (-55..-70).
+Paused Nov 3 for the add-ons (owner's call).
