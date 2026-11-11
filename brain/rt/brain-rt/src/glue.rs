@@ -17,13 +17,20 @@ const MAX_W: usize = 8 * 256;
 /// `BRAIN_FUSE_GLUE=1`.
 pub fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("BRAIN_FUSE_GLUE").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| on(std::env::var_os("BRAIN_FUSE_GLUE").as_deref()))
 }
 
-/// Whether `gated_residual_ada_rms_norm_bf16` takes these: bf16 x, y (B,T,W) and gate (B,1,W), W even, W <= 2048.
+/// Exactly "1" turns the flag on; unset, empty, "0" or anything else leaves the unfused pair.
+fn on(v: Option<&std::ffi::OsStr>) -> bool {
+    v.is_some_and(|v| v == "1")
+}
+
+/// Whether `gated_residual_ada_rms_norm_bf16` takes these: bf16 x, y (B,T,W) and gate (B,1,W), not empty, W even,
+/// W <= 2048.
 pub fn fits(x: &Tensor, y: &Tensor, gate: &Tensor) -> bool {
     let Ok((b, _, w)) = x.dims3() else { return false };
     [x, y, gate].iter().all(|t| t.dtype() == DType::BF16 && t.device().same_device(x.device()))
+        && x.elem_count() > 0
         && y.dims() == x.dims()
         && gate.dims() == [b, 1, w]
         && w % 2 == 0
@@ -107,4 +114,20 @@ pub fn gated_residual_ada_rms_norm_cpu(x: &[bf16], y: &[bf16], g: &[bf16], m: &[
         out.extend((0..w).map(|c| r(row[c].to_f32() / rms * (mb[c].to_f32() + 1.0) + mb[w + c].to_f32())));
     }
     (sum, out)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    // Catches the flag switching on when unset or set to anything but "1" (e.g. a lapse to the `is_some()` convention
+    // of the BRAIN_UNFUSED_* switches, which would turn it on for BRAIN_FUSE_GLUE=0).
+    #[test]
+    fn only_exactly_1_turns_the_flag_on() {
+        assert!(!super::on(None));
+        for v in ["", "0", "true", "1 ", "01"] {
+            assert!(!super::on(Some(OsStr::new(v))), "{v:?}");
+        }
+        assert!(super::on(Some(OsStr::new("1"))));
+    }
 }
