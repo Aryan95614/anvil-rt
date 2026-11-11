@@ -311,6 +311,18 @@ impl AdaRmsNorm {
         let normed = x.broadcast_div(&rms)?.broadcast_mul(&(scale + 1.0)?)?.broadcast_add(&shift)?;
         Ok((normed.to_dtype(dtype)?, gate.to_dtype(dtype)?))
     }
+
+    /// `gated_residual(x, y, Some(gate))` then `forward` of the sum, as one kernel (`crate::glue`): (sum, normed, gate),
+    /// byte-identical to the pair; None where the fused kernel does not apply.
+    pub fn forward_residual(&self, x: &Tensor, y: &Tensor, gate: &Tensor, cond: &Tensor) -> Result<Option<(Tensor, Tensor, Tensor)>> {
+        if cond.rank() != 2 || !crate::glue::fits(x, y, gate) || std::env::var_os("BRAIN_UNFUSED_ADARMS").is_some() {
+            return Ok(None);
+        }
+        let m = self.dense.forward(cond)?.contiguous()?;
+        let next_gate = m.narrow(D::Minus1, 2 * self.dim, self.dim)?.unsqueeze(1)?.contiguous()?;
+        let (sum, normed) = crate::glue::gated_residual_ada_rms_norm_bf16(x, y, gate, &m, self.eps as f32)?;
+        Ok(Some((sum, normed, next_gate)))
+    }
 }
 
 /// A Gemma norm, plain (PaliGemma) or adaptive (action expert).
@@ -448,7 +460,13 @@ impl GemmaDecoderLayer {
 
     /// Output projection, gated residual, post-attention norm, MLP, gated residual.
     pub fn finish(&self, x: &Tensor, att: &Tensor, gate: Option<&Tensor>, cond: Option<&Tensor>) -> Result<Tensor> {
-        let x = gated_residual(x, &self.o_proj.forward(att)?, gate)?;
+        let y = self.o_proj.forward(att)?;
+        if let (true, Norm::Ada(n), Some(g), Some(c)) = (crate::glue::enabled(), &self.post_attention_layernorm, gate, cond) {
+            if let Some((x, h, g)) = n.forward_residual(x, &y, g, c)? {
+                return gated_residual(&x, &self.mlp.forward(&h)?, Some(&g));
+            }
+        }
+        let x = gated_residual(x, &y, gate)?;
         if let (Norm::Plain(n), None, Some(rot)) = (&self.post_attention_layernorm, cond, self.mlp.w8a8_rot()) {
             if crate::fused::half16(&x) {
                 let (b, t, _) = x.dims3()?;
