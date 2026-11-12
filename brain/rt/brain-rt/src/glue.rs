@@ -53,8 +53,8 @@ pub fn gated_residual_ada_rms_norm_bf16(x: &Tensor, y: &Tensor, gate: &Tensor, m
         candle_core::bail!("glue: x {:?} y {:?} gate {:?} m {:?} (bf16)", x.dims(), y.dims(), gate.dims(), m.dims());
     }
     let (b, t, w) = x.dims3()?;
-    if m.elem_count() != b * 3 * w {
-        candle_core::bail!("glue: x {:?} vs m {:?}", x.dims(), m.dims());
+    if m.dims() != [b, 3 * w] {
+        candle_core::bail!("glue: x {:?} vs m {:?} (B, 3W)", x.dims(), m.dims());
     }
     let (x, y, gate, m) = (x.contiguous()?, y.contiguous()?, gate.contiguous()?, m.contiguous()?);
     let n = b * t * w;

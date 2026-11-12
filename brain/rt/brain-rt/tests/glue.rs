@@ -268,7 +268,7 @@ fn fused_glue_fits_exactly_what_the_kernel_covers() {
 }
 
 // Catches a panic (e.g. `chunks(0)` for W = 0, an out-of-bounds slice for a short m) or a silent wrong result where
-// the op must return an error.
+// the op must return an error, including an m with the right element count but not (B, 3W).
 #[test]
 fn fused_glue_rejects_bad_input_with_an_error() {
     let dev = Device::Cpu;
@@ -279,13 +279,15 @@ fn fused_glue_rejects_bad_input_with_an_error() {
     assert!(op(&x, &y, &g, &f(&m)).is_err(), "f32 m");
     assert!(op(&x, &y, &g, &m.narrow(1, 0, 4).unwrap()).is_err(), "m (B, 2W)");
     assert!(op(&x, &y, &g, &m.narrow(0, 0, 1).unwrap()).is_err(), "m for one batch of two");
+    assert!(op(&x, &y, &g, &m.reshape((1, 12)).unwrap()).is_err(), "m (1, 6W): right count, wrong shape");
     let e = |s: &[usize]| Tensor::zeros(s, DType::BF16, &dev).unwrap();
     assert!(op(&e(&[1, 4, 0]), &e(&[1, 4, 0]), &e(&[1, 1, 0]), &e(&[1, 0])).is_err(), "W = 0");
     assert!(op(&e(&[1, 0, 2]), &e(&[1, 0, 2]), &e(&[1, 1, 2]), &e(&[1, 6])).is_err(), "no rows");
 }
 
 // Catches `forward_residual` going on to the fused kernel for inputs it does not cover: a per-token cond (real-time
-// chunking) or non-bf16 activations must give None (the unfused pair runs). On the CPU, going on would reach the bf16 dense matmul and return an error instead.
+// chunking), non-bf16 activations, or a cond whose batch is not x's must give None (the unfused pair runs, and does
+// whatever it does with them). On the CPU, going on would reach the bf16 dense matmul and return an error instead.
 #[test]
 fn forward_residual_declines_what_the_fused_kernel_does_not_cover() {
     let dev = Device::Cpu;
@@ -294,6 +296,7 @@ fn forward_residual_declines_what_the_fused_kernel_does_not_cover() {
     assert!(norm.forward_residual(&x, &y, &g, &rand(&[1, 4, 64], 1.0, &dev)).unwrap().is_none(), "per-token cond");
     let f = |t: &Tensor| t.to_dtype(DType::F32).unwrap();
     assert!(norm.forward_residual(&f(&x), &f(&y), &f(&g), &rand(&[1, 64], 1.0, &dev)).unwrap().is_none(), "f32");
+    assert!(norm.forward_residual(&x, &y, &g, &rand(&[2, 64], 1.0, &dev)).unwrap().is_none(), "cond batch 2, x batch 1");
 }
 
 // Catches the GPU kernel diverging from the hand-worked values, from the unfused pair (same device, raw bits), or from
