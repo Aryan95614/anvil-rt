@@ -313,7 +313,7 @@ impl AdaRmsNorm {
     }
 
     /// `gated_residual(x, y, Some(gate))` then `forward` of the sum, as one kernel (`crate::glue`): (sum, normed, gate),
-    /// byte-identical to the pair; None where the fused kernel does not apply.
+    /// meant to be byte-identical to the pair on the GPU (CUDA test); None where the fused kernel does not apply.
     pub fn forward_residual(&self, x: &Tensor, y: &Tensor, gate: &Tensor, cond: &Tensor) -> Result<Option<(Tensor, Tensor, Tensor)>> {
         if cond.rank() != 2 || !crate::glue::fits(x, y, gate) || std::env::var_os("BRAIN_UNFUSED_ADARMS").is_some() {
             return Ok(None);
