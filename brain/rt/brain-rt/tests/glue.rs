@@ -3,13 +3,16 @@
 //! What runs where:
 //! - CPU (no GPU): hand-worked values (one with exact arithmetic, one where the order of the sum of squares shows,
 //!   one where the fused multiply-add shows), offset/strided inputs, the op against the CPU twins of the unfused pair
-//!   (`fused.rs`, separate code: the sum's bits, the norm within the bound of their different summation order), and
-//!   what `fits` / the op / `forward_residual` must decline.
-//! - CUDA (`--features cuda`, not run yet): the kernel against the unfused GPU pair, raw bits (the claim); and the
-//!   kernel against its CPU twin, raw bits.
+//!   (`fused.rs`, separate code: the sum's bits, the norm within the bound of their different summation order), what
+//!   `fits` / the op / `forward_residual` must decline, and `GemmaDecoderLayer::finish_with` with the glue on for
+//!   inputs it declines (f32).
+//! - CUDA (`--features cuda`, not run yet): the kernel against the unfused GPU pair, raw bits (the claim), including
+//!   a whole expert layer's `finish` with the glue on vs off; and the kernel against its CPU twin, raw bits.
 
 use std::collections::HashMap;
 
+use brain_rt::config::GemmaConfig;
+use brain_rt::gemma::GemmaDecoderLayer;
 use brain_rt::{fused, glue};
 use candle_core::{DType, Device, Tensor};
 
@@ -188,6 +191,44 @@ fn compare_op(b: usize, t: usize, w: usize, dev: &Device) {
     eprintln!("({b},{t},{w}): CPU op vs CPU pair, {differ} of {} norm outputs differ in bits", s.len());
 }
 
+/// An adaptive-norm (action expert) layer with random weights in `dtype` on `dev`.
+fn ada_layer(c: &GemmaConfig, dtype: DType, dev: &Device) -> GemmaDecoderLayer {
+    let (w, q, kv) = (c.width, c.heads * c.head_dim, c.kv_heads * c.head_dim);
+    let mut ts = HashMap::new();
+    for n in ["input_layernorm", "post_attention_layernorm"] {
+        ts.insert(format!("{n}.dense.weight"), randt(&[3 * w, w], 0.05, dtype, dev));
+        ts.insert(format!("{n}.dense.bias"), randt(&[3 * w], 0.5, dtype, dev));
+    }
+    for (name, shape) in [
+        ("self_attn.q_proj", [q, w]),
+        ("self_attn.k_proj", [kv, w]),
+        ("self_attn.v_proj", [kv, w]),
+        ("self_attn.o_proj", [w, q]),
+        ("mlp.gate_proj", [c.mlp, w]),
+        ("mlp.up_proj", [c.mlp, w]),
+        ("mlp.down_proj", [w, c.mlp]),
+    ] {
+        ts.insert(format!("{name}.weight"), randt(&shape, 0.05, dtype, dev));
+    }
+    GemmaDecoderLayer::new(c, candle_nn::VarBuilder::from_tensors(ts, dtype, dev)).unwrap()
+}
+
+/// `finish_with` glue on vs off, raw bits, for a per-batch cond (the fused branch where it applies) and a per-token
+/// cond (real-time chunking: declined, so the unfused pair either way); and `finish` (the flag) = one of them.
+fn compare_finish(c: &GemmaConfig, b: usize, t: usize, dtype: DType, dev: &Device) {
+    let layer = ada_layer(c, dtype, dev);
+    let w = c.width;
+    let r = |s: &[usize], k: f64| randt(s, k, dtype, dev);
+    let (x, att) = (r(&[b, t, w], 1.0), r(&[b, t, c.heads * c.head_dim], 1.0));
+    for (gate, cond, what) in [(r(&[b, 1, w], 0.7), r(&[b, w], 1.0), "per-batch cond"), (r(&[b, t, w], 0.7), r(&[b, t, w], 1.0), "per-token cond")] {
+        let on = layer.finish_with(&x, &att, Some(&gate), Some(&cond), true).unwrap();
+        let off = layer.finish_with(&x, &att, Some(&gate), Some(&cond), false).unwrap();
+        assert_eq!(on.dims(), x.dims());
+        assert_eq!(bits(&on), bits(&off), "{what} ({b},{t},{w}) {dtype:?}");
+        assert_eq!(bits(&layer.finish(&x, &att, Some(&gate), Some(&cond)).unwrap()), bits(&off), "finish, {what}");
+    }
+}
+
 /// The layer hook `AdaRmsNorm::forward_residual` against `gated_residual` -> `AdaRmsNorm::forward` (bf16 dense
 /// matmul: CUDA only, candle's CPU matmul has no bf16).
 #[cfg(feature = "cuda")]
@@ -299,9 +340,18 @@ fn forward_residual_declines_what_the_fused_kernel_does_not_cover() {
     assert!(norm.forward_residual(&x, &y, &g, &rand(&[2, 64], 1.0, &dev)).unwrap().is_none(), "cond batch 2, x batch 1");
 }
 
+// Catches the glue branch of `finish_with` taking (and failing on, or changing) inputs it must leave to the unfused
+// path: f32 activations with a per-batch or per-token cond must give the same bits with the glue on as off.
+#[test]
+fn finish_with_glue_on_leaves_what_it_declines_unchanged() {
+    let c = GemmaConfig { width: 64, depth: 1, mlp: 128, heads: 2, kv_heads: 1, head_dim: 32, adarms: true, dequant_once: true };
+    compare_finish(&c, 2, 3, DType::F32, &Device::Cpu);
+}
+
 // Catches the GPU kernel diverging from the hand-worked values, from the unfused pair (same device, raw bits), or from
 // its own launch bounds (offset/strided inputs, W = 258 and 2048); `forward_residual` diverging from the norm it
-// replaces; and a CPU tensor slipping into the CUDA launch.
+// replaces; the fused branch of `finish` (MLP fed from the fused norm, last residual with the next gate) diverging
+// from the unfused one in a whole expert layer; and a CPU tensor slipping into the CUDA launch.
 #[cfg(feature = "cuda")]
 #[test]
 fn fused_glue_cuda_matches_hand_worked_values_and_the_unfused_pair() {
@@ -311,6 +361,10 @@ fn fused_glue_cuda_matches_hand_worked_values_and_the_unfused_pair() {
     for (b, t, w) in SHAPES {
         compare_op(b, t, w, &dev);
         compare_layer(b, t, w, &dev);
+    }
+    let expert = brain_rt::config::Pi05Config::base().expert;
+    for (b, t) in [(1, 50), (2, 3)] {
+        compare_finish(&expert, b, t, DType::BF16, &dev);
     }
     let (x, y, g, m) = kat().inputs(&dev);
     assert!(!glue::fits(&x, &y, &g.to_device(&Device::Cpu).unwrap()), "gate on the CPU");

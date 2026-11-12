@@ -465,8 +465,17 @@ impl GemmaDecoderLayer {
 
     /// Output projection, gated residual, post-attention norm, MLP, gated residual.
     pub fn finish(&self, x: &Tensor, att: &Tensor, gate: Option<&Tensor>, cond: Option<&Tensor>) -> Result<Tensor> {
+        self.finish_with(x, att, gate, cond, crate::glue::enabled())
+    }
+
+    /// `finish` with the glue fusion (`crate::glue`, `BRAIN_FUSE_GLUE`) on or off as `glue` says, so one process can
+    /// run both (the flag itself is read once per process).
+    pub fn finish_with(&self, x: &Tensor, att: &Tensor, gate: Option<&Tensor>, cond: Option<&Tensor>, glue: bool) -> Result<Tensor> {
         let y = self.o_proj.forward(att)?;
-        if let (true, Norm::Ada(n), Some(g), Some(c)) = (crate::glue::enabled(), &self.post_attention_layernorm, gate, cond) {
+        // Glue only for a dense MLP. A W8A8 MLP (#98's `BRAIN_EXPERT_A8=1`; or `BRAIN_EXPERT_DEQUANT_ONCE=0` with
+        // `BRAIN_W8A8=1`) is left to the unfused path, where #98's norm packs its int8 input: that path wins, whichever
+        // PR merges first.
+        if let (true, Norm::Ada(n), Some(g), Some(c), None) = (glue, &self.post_attention_layernorm, gate, cond, self.mlp.w8a8_rot()) {
             if let Some((x, h, g)) = n.forward_residual(x, &y, g, c)? {
                 return gated_residual(&x, &self.mlp.forward(&h)?, Some(&g));
             }
