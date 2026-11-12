@@ -22,15 +22,31 @@ const THREADS: usize = 256;
 /// Widest row the kernel takes: threads times the columns each keeps in registers (`GLUE_PER` = 8).
 const MAX_W: usize = 8 * THREADS;
 
-/// `BRAIN_FUSE_GLUE=1`.
+/// `BRAIN_FUSE_GLUE=1`. Read once per process; says on stderr, once, when the flag is set (see [`note`]).
 pub fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| on(std::env::var_os("BRAIN_FUSE_GLUE").as_deref()))
+    *ON.get_or_init(|| {
+        let v = std::env::var_os("BRAIN_FUSE_GLUE");
+        if let Some(line) = note(v.as_deref()) {
+            eprintln!("{line}");
+        }
+        on(v.as_deref())
+    })
 }
 
 /// Exactly "1" turns the flag on; unset, empty, "0" or anything else leaves the unfused pair.
 fn on(v: Option<&std::ffi::OsStr>) -> bool {
     v.is_some_and(|v| v == "1")
+}
+
+/// The stderr line for a set flag: on, or set to something that leaves it off (`true`, `yes`, ...), so a bench run
+/// cannot think it measured the fused kernel when it did not. Nothing when unset, empty or "0".
+fn note(v: Option<&std::ffi::OsStr>) -> Option<String> {
+    match v {
+        _ if on(v) => Some("BRAIN_FUSE_GLUE=1: fused gated residual + adaptive norm on (action expert)".into()),
+        Some(v) if !v.is_empty() && v != "0" => Some(format!("BRAIN_FUSE_GLUE={v:?} ignored: only 1 turns it on; unfused pair")),
+        _ => None,
+    }
 }
 
 /// Whether `gated_residual_ada_rms_norm_bf16` takes these: bf16 x, y (B,T,W) and gate (B,1,W), not empty, W even,
@@ -171,6 +187,20 @@ mod tests {
             assert!(!super::on(Some(OsStr::new(v))), "{v:?}");
         }
         assert!(super::on(Some(OsStr::new("1"))));
+    }
+
+    // Catches a silent flag: BRAIN_FUSE_GLUE=true (off) must say it was ignored, =1 must say it is on, and the
+    // default (unset / empty / 0) must print nothing.
+    #[test]
+    fn a_set_flag_is_reported_once_as_on_or_ignored() {
+        let n = |v: Option<&str>| super::note(v.map(OsStr::new));
+        assert!(n(Some("1")).is_some_and(|l| l.contains(" on ")));
+        for v in ["true", "yes", "1 "] {
+            assert!(n(Some(v)).is_some_and(|l| l.contains("ignored")), "{v:?}");
+        }
+        for v in [None, Some(""), Some("0")] {
+            assert_eq!(n(v), None, "{v:?}");
+        }
     }
 
     // Catches the CPU twin's sum of squares drifting from the kernel's order (thread i takes columns i, i + 256, ...;
