@@ -83,6 +83,9 @@ enum Cmd {
     },
     /// Keep the model loaded and answer requests: each stdin line is the path of an obs file (the `run --obs` format,
     /// with `noise`); writes `<path>.out.safetensors` with `actions` (1,50,32) and prints `ok` (or `err <why>`).
+    /// With BRAIN_DUMP_MEMORY set it also writes Anvil's prefix memory there (`k_LL` before RoPE, `v_LL`, bf16;
+    /// `prefix_pad`), for the C2C link (issue #33). Real-time chunking: an obs file with `rtc_prefix` (1,d,A) (and
+    /// `rtc_trained` = 1 for a training-time-RTC checkpoint) gets a chunk that continues those committed actions.
     Serve {
         #[arg(long)]
         weights: PathBuf,
@@ -97,11 +100,67 @@ fn serve(weights: PathBuf, device: &str, dtype: &str) -> Result<(), Box<dyn std:
     use std::io::{BufRead, Write};
     let device = parse_device(device)?;
     let model = Pi05::load(&weights, &config_for(&device), parse_dtype(dtype)?, &device)?;
-    let answer = |path: &str| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let dump_memory = std::env::var("BRAIN_DUMP_MEMORY").is_ok_and(|v| !v.is_empty());
+    // Meta pack: BRAIN_VJEPA=<safetensors> loads V-JEPA 2.1 ViT-B and adds the stuck check (`vjepa.rs`) to every
+    // answer; BRAIN_VJEPA_TAU is its threshold: a number, or the json of addons/vjepa_done/calibrate_stuck.py (tau and
+    // center). Unset: nothing is loaded.
+    let vjepa = match std::env::var_os("BRAIN_VJEPA") {
+        Some(p) => Some(brain_rt::vjepa::Vjepa::load(std::path::Path::new(&p), parse_dtype(dtype)?, &device)?),
+        None => None,
+    };
+    // The threshold is read only when the Rust V-JEPA is on: the Python sim path (brain_ref.vjepa_retry) uses the same
+    // variable, including the value `record`, for its own detector.
+    let mut stuck = match (&vjepa, std::env::var("BRAIN_VJEPA_TAU")) {
+        (Some(_), Ok(spec)) => brain_rt::vjepa::StuckDetector::from_spec(&spec)?,
+        _ => brain_rt::vjepa::StuckDetector::new(f32::INFINITY), // no threshold: embeddings and cosines only
+    };
+    let (mut chunks, mut last_step): (i64, i64) = (0, -1);
+    let mut answer = |path: &str| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let inputs = candle_core::safetensors::load(path, &candle_core::Device::Cpu)?;
         let noise = inputs.get("noise").ok_or("obs file lacks `noise`")?;
-        let actions = model.sample_actions(&Observation::from_tensors(&inputs)?, noise)?;
-        let out = std::collections::HashMap::from([("actions".to_string(), actions.to_dtype(candle_core::DType::F32)?.to_device(&candle_core::Device::Cpu)?)]);
+        let obs = Observation::from_tensors(&inputs)?;
+        let cpu = |t: &candle_core::Tensor| t.to_dtype(candle_core::DType::F32)?.to_device(&candle_core::Device::Cpu);
+        let mut out = std::collections::HashMap::new();
+        if let Some(v) = &vjepa {
+            // The agent camera (image_0) through the simulator's frame path; `step` (control steps into the episode)
+            // may come in the obs file, else chunks are counted at 50 steps each. A `step` that goes backwards
+            // starts a new episode.
+            let z = v.embed_sim_frame(&obs.images[0].to_device(&device)?)?;
+            let step = match inputs.get("step") {
+                Some(t) => t.flatten_all()?.to_dtype(candle_core::DType::F32)?.to_vec1::<f32>()?[0] as i64,
+                None => chunks * 50,
+            };
+            if step < last_step {
+                stuck.reset();
+            }
+            (chunks, last_step) = (chunks + 1, step);
+            let fire = stuck.update(&z.flatten_all()?.to_vec1::<f32>()?, step);
+            out.insert("vjepa_embedding".to_string(), cpu(&z)?);
+            out.insert("vjepa_cos".to_string(), candle_core::Tensor::new(&[stuck.last_cos.unwrap_or(f32::NAN)], &candle_core::Device::Cpu)?);
+            out.insert("vjepa_stuck".to_string(), candle_core::Tensor::new(&[fire as u8 as f32], &candle_core::Device::Cpu)?);
+        }
+        if dump_memory {
+            // Issue #33: Anvil's prefix memory next to the actions, for training the C2C link.
+            let (actions, memory) = model.sample_actions_with_memory(&obs, noise)?;
+            out.insert("actions".to_string(), cpu(&actions)?);
+            out.insert("prefix_pad".to_string(), cpu(&memory.pad)?);
+            for (i, (k, v)) in memory.layers.iter().enumerate() {
+                out.insert(format!("k_{i:02}"), k.to_dtype(candle_core::DType::BF16)?.to_device(&candle_core::Device::Cpu)?);
+                out.insert(format!("v_{i:02}"), v.to_dtype(candle_core::DType::BF16)?.to_device(&candle_core::Device::Cpu)?);
+            }
+        } else if let Some(prefix) = inputs.get("rtc_prefix") {
+            // Real-time chunking: `rtc_prefix` (1,d,A) committed actions; `rtc_trained` = 1 for a checkpoint fine-tuned
+            // with training-time RTC, else stock-weight inpainting (`pi05::RtcMode`).
+            let trained = match inputs.get("rtc_trained") {
+                Some(t) => t.flatten_all()?.to_dtype(candle_core::DType::F32)?.to_vec1::<f32>()?.first().is_some_and(|&v| v > 0.5),
+                None => false,
+            };
+            let mode = if trained { brain_rt::pi05::RtcMode::Trained } else { brain_rt::pi05::RtcMode::Inpaint };
+            let rtc = brain_rt::pi05::RtcPrefix { actions: prefix.to_dtype(candle_core::DType::F32)?, mode };
+            out.insert("actions".to_string(), cpu(&model.sample_actions_rtc(&obs, noise, &rtc)?.0)?);
+        } else {
+            out.insert("actions".to_string(), cpu(&model.sample_actions(&obs, noise)?)?);
+        }
         candle_core::safetensors::save(&out, format!("{path}.out.safetensors"))?;
         Ok(())
     };
@@ -225,6 +284,14 @@ fn run(
 }
 
 fn main() -> ExitCode {
+    // Before anything reads the switches (single-threaded here).
+    if let Err(e) = brain_rt::config::apply_profile() {
+        eprintln!("error: {e}");
+        return ExitCode::from(2);
+    }
+    // f16 matmuls accumulate in f16 (cuBLAS CUBLAS_COMPUTE_16F), as TensorRT does: 1.83x on a VLM layer's matmuls on
+    // the 3060 (results/nsys_rtx3060_2026-10-26). Only affects --dtype f16. BRAIN_F16_ACC32=1 keeps f32 accumulation.
+    candle_core::cuda::set_gemm_reduced_precision_f16(std::env::var("BRAIN_F16_ACC32").map_or(true, |v| v != "1"));
     match Cli::parse().cmd {
         Cmd::Inspect { dir, inventory } => {
             let (w, inv) = match (Weights::open(&dir), Inventory::load(&inventory)) {

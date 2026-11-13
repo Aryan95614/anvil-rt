@@ -3,7 +3,7 @@
 use candle_core::{Result, Tensor};
 use candle_nn::{conv2d, layer_norm, Conv2d, Conv2dConfig, LayerNorm, Module, VarBuilder};
 
-use crate::qlinear::QLinear;
+use crate::qlinear::{Epilogue, QLinear};
 
 fn linear(i: usize, o: usize, vb: VarBuilder, dequant_once: bool) -> Result<QLinear> {
     QLinear::load(i, o, true, vb, dequant_once)
@@ -48,17 +48,35 @@ impl EncoderLayer {
     fn forward(&self, x: &Tensor) -> Result<Tensor> {
         let (b, t, _) = x.dims3()?;
         let hd = HIDDEN / HEADS;
-        let h = self.layer_norm1.forward(x)?;
-        let split = |y: Tensor| y.reshape((b, t, HEADS, hd))?.transpose(1, 2)?.contiguous();
-        let q = split(self.q_proj.forward(&h)?)?;
-        let k = split(self.k_proj.forward(&h)?)?;
-        let v = split(self.v_proj.forward(&h)?)?;
-        let probs = candle_nn::ops::softmax_last_dim(&(q.matmul(&k.t()?)? * (hd as f64).powf(-0.5))?)?;
-        let att = probs.matmul(&v)?.transpose(1, 2)?.reshape((b, t, HIDDEN))?;
-        let x = (x + self.out_proj.forward(&att)?)?;
-        let h = self.layer_norm2.forward(&x)?;
-        x + self.fc2.forward(&self.fc1.forward(&h)?.gelu()?)?
+        let h = norm(&self.layer_norm1, x)?;
+        let att = if crate::fused::half16(&h) && std::env::var_os("BRAIN_UNFUSED_SIGLIP_ATTN").is_none() {
+            // Fused kernel on the projections' own layout: no head split/merge copies (`fused::siglip_attention_bf16`).
+            let (q, k, v) = (self.q_proj.forward(&h)?, self.k_proj.forward(&h)?, self.v_proj.forward(&h)?);
+            crate::fused::siglip_attention_bf16(&q, &k, &v, HEADS, (hd as f32).powf(-0.5))?
+        } else {
+            let split = |y: Tensor| y.reshape((b, t, HEADS, hd))?.transpose(1, 2)?.contiguous();
+            let q = split(self.q_proj.forward(&h)?)?;
+            let k = split(self.k_proj.forward(&h)?)?;
+            let v = split(self.v_proj.forward(&h)?)?;
+            let probs = candle_nn::ops::softmax_last_dim(&(q.matmul(&k.t()?)? * (hd as f64).powf(-0.5))?)?;
+            probs.matmul(&v)?.transpose(1, 2)?.reshape((b, t, HIDDEN))?
+        };
+        let x = self.out_proj.forward_epilogue(&att, Epilogue::Residual(x))?;
+        let h = norm(&self.layer_norm2, &x)?;
+        self.fc2.forward_epilogue(&self.fc1.forward_epilogue(&h, Epilogue::Gelu)?, Epilogue::Residual(&x))
     }
+}
+
+/// LayerNorm: candle's, or with `BRAIN_FAST_LAYERNORM=1` (bf16, CUDA) our one-read kernel (`fused::layer_norm_bf16`):
+/// ~13 ms faster per chunk on the Orin, but its different f32 sum order moves the error vs stock on LIBERO frames
+/// 0.0046 / 0.047 -> 0.0052 / 0.057, past stock bf16's own worst case (0.052), so it is opt-in.
+fn norm(ln: &LayerNorm, x: &Tensor) -> Result<Tensor> {
+    if let Some(b) = ln.bias() {
+        if crate::fused::half16(&x) && x.device().is_cuda() && std::env::var("BRAIN_FAST_LAYERNORM").is_ok_and(|v| v == "1") {
+            return crate::fused::layer_norm_bf16(&x.contiguous()?, ln.weight(), b, EPS as f32);
+        }
+    }
+    ln.forward(x)
 }
 
 pub struct Siglip {
@@ -91,7 +109,7 @@ impl Siglip {
         for layer in &self.layers {
             x = layer.forward(&x)?;
         }
-        self.projector.forward(&self.post_layernorm.forward(&x)?)
+        self.projector.forward(&norm(&self.post_layernorm, &x)?)
     }
 
 }

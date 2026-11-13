@@ -6,8 +6,8 @@ pi0.5 in full precision (f32); actions reach about 0.9.
 
 | # | Step | Chunk time | Error vs stock (mean / max) | Lossless? |
 |---|---|---|---|---|
-| 0 | Stock PyTorch pi0.5 on the board | **does not fit** (7.2 GB even in bf16) | — | — |
-| — | Stock PyTorch, per-part estimate if it fitted (bf16) | 2.13 s | (bf16 alone: max 0.006 / 0.008) | — |
+| 0 | **Stock PyTorch pi0.5, measured end to end** (LeRobot, its bf16 mode, layers that do not fit offloaded to the SSD with accelerate) | **81 s** median (best 66 s, worst 103 s; 6 chunks, 2 sessions) | 0.0011 / 0.011 | — |
+| — | Stock PyTorch, per-part estimate if it fitted in memory (bf16) | 2.13 s | (bf16 alone: max 0.006 / 0.008) | — |
 | 1 | Our Rust + candle port, f32 (Mac CPU) | — | max 0.0000025 | yes: same model |
 | 2 | 8-bit weights so it fits (one scale per 128 weights) | 7.04 s | 0.0016 / 0.037 | **the one lossy step** |
 | 3 | Fused int8 -> bf16 dequantize kernel | 4.09 s | identical to step 2 (0.0 difference) | yes |
@@ -18,15 +18,57 @@ pi0.5 in full precision (f32); actions reach about 0.9.
 | 8 | Action expert kept unquantized (no extra memory) | 1.52 s | 0.0016 / 0.045 | improves accuracy |
 | 9 | CUDA Graph replay of the denoising step | 1.48 s | bit-identical to step 8 | yes |
 | 10 | 8-bit weights stored pre-transposed: dequantize is a streaming pass, no transpose | 1.29 s | bit-identical to step 9 | yes |
-| 11 | Masked cameras and prompt padding dropped from the prefix (968 -> 800 tokens here) | **1.21 s** | f32: exact (4e-6); bf16: 0.0051 / 0.074 on LIBERO frames (step 9: 0.0044 / 0.045) | yes (bf16 rounding only) |
+| 11 | Masked cameras and prompt padding dropped from the prefix (968 -> 800 tokens here) | 1.21 s | f32: exact (4e-6); bf16: 0.0051 / 0.074 on LIBERO frames (step 9: 0.0044 / 0.045) | yes (bf16 rounding only) |
+| 12 | Fused bias / bias+gelu / bias+residual epilogues (candle's generic add ran at ~10 GB/s) | 1.10 s | bit-identical to step 11 | yes |
+| 13 | 16-byte vectorized gelu x up and 8-bit dequantize | 1.077 s | bit-identical | yes |
+| 14 | SigLIP attention as one tensor-core kernel (flash-style; no head split/merge copies) | 1.052 s | 0.0046 / 0.045 on LIBERO frames (stock bf16: 0.0042 / 0.052) | yes (more accurate than step 11) |
+| 15 | That kernel without shared-memory bank conflicts, 16-byte loads | 1.013 s | bit-identical to step 14 | yes |
+| 16 | One-KV-head attention token-major (RoPE writes (T,H,D); no transpose back), prefix and denoising | 0.995 s | bit-identical to step 15 | yes |
+| 17 | Last VLM layer computes only keys/values (its output feeds nothing) | 0.965 s | bit-identical | yes |
+| 18 | Action expert: adaptive RMSNorm in one kernel (was ~8 small f32 kernels), gated residual fused | 0.899 s | 0.0046 / 0.049 (stock bf16 0.0042 / 0.052) | yes (f32 sum order only) |
+| 19 | Denoising keys/values in preallocated [prefix + 64] buffers: no per-step concat, attention length a multiple of 64 | **0.847 s** | 0.0046 / 0.047 | yes (masked padding, bf16 rounding only) |
+| 20 | Borrowed from TensorRT's profile (nsys): rotary embedding one block per row (no per-element 64-bit division), attention softmax from registers (one read instead of three), vectorized residual add | **0.826 s** | 0.0046 / 0.047 | **bit-identical** actions to step 19 |
+| 21 (opt-in) | Hybrid: SigLIP as a TensorRT 10.3 fp16 engine called from Rust on candle's stream (`--features trt`, `BRAIN_TRT_SIGLIP=<engine dir>`); only the engine for the camera count in use is loaded, plan memory-mapped | **0.744 s** (SigLIP 160 -> 78 ms) | 0.0053 / 0.045 (worst case better, mean worse) | **LIBERO 91 / 100** (stock 85, Rust build 88; p = 0.34 / 0.73): no loss. RAM +65 MB steady, +457 MB peak at load; beside Gemma 4 (memory-mapped) peak 6.79 / 7.61 GB, chunk 0.750 s (`jetson/trt/both_trt.sh`); 3 LIBERO tasks first ran out of GPU memory beside the simulator and passed on an idle board (logs kept) |
+| 22 (opt-in) | Memory for speed: `BRAIN_VLM_DEQUANT_ONCE=N` keeps the first N VLM layers dequantized (bf16, +110 MB each) instead of dequantizing every chunk | N = 6: **-36 ms**; N = 18: **-81 ms** (0.755 s, +2 GB) | same | **bit-identical** actions. Measured beside Gemma 4 with TensorRT SigLIP (`jetson/trt/robot_config.sh`): N = 0 0.745 s at 6.88 / 7.61 GB peak; N = 4 0.734 s at 7.38 GB (too tight); N = 6 out of memory. So with the agent on board: N = 0 |
 
 With two cameras (LIBERO, prefix 968 -> ~560 tokens) step 11 is 1.17 -> 0.93 s per chunk.
+
+**Against stock PyTorch, measured (Oct 25):** same board, same input, same session: stock LeRobot pi0.5 takes
+**66-103 s per chunk** (median 81 s; it only fits by swapping layers in from the SSD, and bigger GPU budgets
+either thrash or crash), Anvil-1 took **1.21 s** then: **55x faster than stock's best run, 67x its median**; at step 19 (**0.847 s**) that is **78x / 96x**, at error
+0.0017 / 0.045 vs stock's own bf16 0.0011 / 0.011 against full precision. `results/stock_pytorch_jetson_2026-10-25/`.
 
 **Task success (LIBERO simulator, Oct 25):** LIBERO-fine-tuned pi0.5 (`lerobot/pi05_libero_finetuned`), stock LeRobot vs
 ours (8-bit, Rust), same scenes and seeds, 100 episodes each: **85 / 100 vs 85 / 100**. LIBERO-Spatial 42 vs 45 / 50,
 LIBERO-10 43 vs 40 / 50; every disagreement is a single episode either way (exact McNemar p = 0.25 per suite). No
 measurable loss in task success. (Ours ran on CPU in f32 there, so this tests the 8-bit step; the GPU kernels differ
-from it only by bf16 rounding.)
+from it only by bf16 rounding.) **On the Jetson GPU build** (step 19: W8, bf16, all custom kernels, CUDA graphs), same
+100 episodes: **88 / 100** vs stock's 85. LIBERO-Spatial 46 vs 42, LIBERO-10 42 vs 43; McNemar p = 0.29 and 1.0, so
+no measurable difference either way. One task first hit a CUDA out-of-memory and was re-run (log kept).
+`results/libero_jetson_2026-10-25/`.
+
+**Against TensorRT 10.3, measured (Oct 25), per part at the same shapes:** TensorRT fp16 is faster on every part it
+can build: SigLIP (3 images) 75.8 vs 159 ms, one VLM layer 20.6 vs 32.2 ms, one expert layer-step 0.80 vs 1.31 ms.
+A single engine for the whole 18-layer VLM cannot be built on the board (killed out of memory, even with a capped
+workspace), but per-layer engines can: **a full fp16 TensorRT pipeline fits on its own (~1 GB left) and runs a
+3-camera chunk in 542-567 ms**, vs Anvil-1's 826 ms (744 ms with TensorRT SigLIP). So TensorRT end to end is
+~1.4-1.5x faster here. Anvil-1's edge is memory: 8-bit weights leave room for Gemma 4 beside it, the fp16 pipeline
+does not. Not yet measured: TensorRT with 8-bit weights, and NVIDIA's own pi0.5 port (TensorRT-Edge-LLM).
+`TENSORRT-AUDIT.md`, `results/trt_fair_2026-10-25/`. `results/trt_jetson_2026-10-25/`.
+
+**Where the time goes (nsys, one 3-camera chunk at step 19):** the matmuls run at about the GPU's peak (cuBLAS
+`ampere_bf16_s16816gemm`, ~8.5 TFLOPS, 440 ms), like TensorRT's; the gap is around them: 8-bit weight dequantize 90 ms
+(at memory bandwidth), and glue kernels at 9-23 GB/s (bias + GELU 32 ms, LayerNorm 18, softmax 17, rotary 16). Step 20
+fixed the ones that could stay bit-identical. Tried and kept opt-in because they are not lossless: bias/GELU/residual
+inside the matmul (cuBLASLt epilogue, `BRAIN_LT=1`, -16 ms, error 0.0050 / 0.049) and a faster LayerNorm
+(`BRAIN_FAST_LAYERNORM=1`, about -13 ms, error 0.0052 / 0.057, past stock bf16's 0.052); both together 0.797 s at
+0.0059 / 0.060. Tried, slower (kept opt-in for later): fused 8-bit matmul that turns int8 weights into mma fragments in registers
+(TensorRT-LLM's weight-only idea; `BRAIN_W8_GEMM=2` 0.928 s, `=3` with no duplicated dequantize 0.870 s, vs 0.826 s);
+correct (tests pass) but limited by shared-memory reads of the input tile and the per-element conversion. Matching
+cuBLAS needs TensorRT-LLM's interleaved weight layout and fast int8->bf16 conversion: a real kernel project.
+Tried, no effect: fat LTO + one codegen unit + `-C target-cpu=native` (826.5 vs 826.6 ms, actions identical; the
+GPU is the bottleneck, not the CPU code). Tried and dropped: dequantizing the next layer on a second stream (+11 ms, +376 MB: the matmuls
+already use the memory bandwidth).
 
 **The point:** after making it fit (step 2), every speedup is lossless. The mean error stays at 0.0016 from 7.04 s down
 to 1.48 s (4.8x), and each step is either bit-identical or differs only by bf16 rounding (checked against Rust CPU twins
@@ -41,3 +83,52 @@ own randomness. (Fidelity to stock, not task success: that is the LIBERO simulat
 How to defend each number: every kernel has a CPU twin and a test (`brain/rt/brain-rt/tests/`); the end-to-end checks
 compare against stock LeRobot outputs saved from Python (`brain/py/src/brain_ref/dump_e2e.py`); full log in
 `brain/BENCH-JETSON-2026-10-24.md`.
+
+## Nov 1: int8 tensor cores (W8A8): step 23, opt-in
+
+Aryan asked for the Jetson's int8 tensor cores the way the M5's neural accelerators were used. Measured on the board
+(pinned clocks): int8 mma peak **32 TOPS = 2.0x bf16** (16 TFLOPS); cuBLAS bf16 in Anvil's layout already runs at 97 % of
+the bf16 peak, cuBLAS int8 at only 42 % of the int8 peak. The accuracy-passing W8A8 configuration (Oct 25: rotated
+weights + per-128 activation scales, 0.0055 / 0.038 emulated) needs group scales on both operands, so it needs our own
+kernel: `kernels/w8a8.cu` (rotation + quantization fused into one pass, mma.sync s8 GEMM with per-group int32 -> f32
+fold, exact against a CPU reference; `w8a8.rs`, `QLinear::W8A8`, `BRAIN_W8A8=1`). Best of ~40 configurations:
+**12.7 ms per layer-set vs 13.0 ms for the bf16 matmul it replaces** (cuBLAS int8 10.5, int8 peak ~5.6); the inner loop
+alone runs at 37 % of peak (a microbenchmark puts the group fold at 22 % and 64 x 32 warp tiles leave shared memory at
+76 %, and the exact dual accumulator cannot afford the 64 x 64 tiles cuBLAS uses).
+
+| # | Step | Chunk time | Error vs stock (mean / max) | Lossless? |
+|---|---|---|---|---|
+| 23 (opt-in) | `BRAIN_W8A8=1`: VLM matmuls on the int8 tensor cores, no dequantize pass (rotation + int8 packing fused into the norm / GELU kernels), GEMM v3 (every address precomputed, group scales staged through shared memory, grouped block order for L2); weights: `brain_ref.export_rotmix2` | **578 ms** (today's build 745-766; prefix 609 -> 420) | frames 0.0028 / 0.056 on LIBERO (today 0.0031 / 0.048); **LIBERO 85-87 / 100 over three runs vs 91** (Spatial tied, LIBERO-10 -4 to -6) | no: the int8-activation step costs ~5 / 100 on LIBERO-10; stays opt-in until the add-ons or a finer quantizer recover it |
+
+End to end: 766 -> 661 ms with the first kernel (the dequantize pass and its traffic go away on top of the matmul),
+-> 655 with the packers fused into the norm / GELU, -> **578 ms with GEMM v3** (Nsight Compute showed ~12 instructions
+issued per mma, 1,200 integer / address ops per 64 mma, tensor pipe 30 %; v3 computes every address once, stages the
+scales through shared memory and walks the grid in 2-row groups: 10.1 ms per layer-set, cuBLAS int8 10.5, bf16 13.0).
+TensorRT fp16 end to end on this board: 542-567 ms. `results/w8a8_jetson_2026-11-01/` has the ceilings, floors and the
+end-to-end bench (`jetson/w8a8_bench.sh`).
+
+## Nov 1 night: the fusion plan (step 24, in progress): TensorRT's chunk time without TensorRT and without the int8 loss
+
+Owner's call after the W8A8 result (578 ms at LIBERO 85 vs 91): "matched" means time *and* skill, so the next
+levers must not change the math. What TensorRT-Edge-LLM does that we do not is fusion, not tensor-core magic (it
+is fp16 only; our bf16 matmul already runs at 97 % of the tensor-core peak). Sizing from the only kernel trace we
+have (`results/nsys_rtx3060_2026-10-26/`, bf16 build, 3060 numbers x ~2.8 for the Orin): attention 15 ms vs
+TensorRT's 14 (so a fused attention kernel is worth ~10-15 ms on the Orin, not more); dequantize 22 (gone with
+W8A8); "norm + GELU + rope + elementwise + copies" 35 vs TensorRT's 7 (~80 ms on the Orin: the real target);
+2x the kernel launches. The int8 build's own breakdown is unknown until `jetson/profile_chunk.sh` runs on the board.
+
+Done off-board (board unreachable, nothing compiled yet; commit 72c6964): `kernels/attn.cu` + `src/attn.rs`
+(`BRAIN_ATTN=1`, prefix and expert, baked into the denoise graph), `rope8_bf16` (16-byte rope, bit-identical),
+`jetson/profile_chunk.sh`. Next on the board, in order: (1) `attn_test` harness + `cargo test --features cuda`
+(attn, fused); (2) the nsys breakdown of today / int8 / int8 + attn; (3) fuse whatever the breakdown names
+(candidates: residual adds into the GEMM epilogue, the packers' copies, cos/sin gathers); (4) a prefix-wide CUDA
+graph only if the trace shows launch gaps worth > 10 ms; (5) chunk time + frame error + one LIBERO run on the
+bf16 default build (the fusions are exact, so 91 is the expectation, to be shown not assumed).
+
+**Nov 3, on the board (`results/attn_jetson_2026-11-03/`):** fused attention passes (4/4 harness, 20/20 cargo) and
+buys 15.5 ms (757.8 -> 742.3 ms per chunk, error inside the bar). The nsys trace kills two of the three planned
+items: prefix launch gaps total 1.5 ms (no CUDA-graph win) and rope/norm folding is worth <= 9 ms. cuBLAS time doubles
+with the rows (6.5 -> 7.0 TFLOPS from M = 832 to 3328), so the VLM matmuls are compute-bound and int8 weight streaming
+cannot halve them; the expert at M = 50 is bandwidth-bound (75 GB/s). Floor for a fully fused bf16 build ~628 ms vs
+TensorRT 542-567; tying needs a dequant-fused own GEMM (-76), glue fusion (-40) and int8 expert weights (-55..-70).
+Paused Nov 3 for the add-ons (owner's call).

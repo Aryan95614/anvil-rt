@@ -129,3 +129,26 @@ def test_rotation_preserves_products_and_shrinks_outlier_error():
     plain = (x @ dequantize(*quantize(w)).T - x @ w.T).abs().mean()
     rotated = (xr @ dequantize(*quantize(wr)).T - x @ w.T).abs().mean()
     assert rotated < plain
+
+
+def test_pack4_roundtrip_and_layout():
+    from brain_ref.w8 import pack4, quantize, transpose_for_runtime, unpack4
+
+    torch.manual_seed(0)
+    qt, _ = transpose_for_runtime(*quantize(torch.randn(48, 256), bits=4))
+
+    p = pack4(qt)
+
+    assert p.shape == (128, 48) and p.dtype == torch.uint8
+    assert torch.equal(unpack4(p), qt)
+    assert int(p[0, 0]) & 0xF == int(qt[0, 0]) - 120 and int(p[0, 0]) >> 4 == int(qt[1, 0]) - 120
+
+
+def test_pack4_rejects_8bit_weights():
+    import pytest
+
+    from brain_ref.w8 import pack4, quantize, transpose_for_runtime
+
+    qt, _ = transpose_for_runtime(*quantize(torch.randn(48, 256)))
+    with pytest.raises(ValueError):
+        pack4(qt)

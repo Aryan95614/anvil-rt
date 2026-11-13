@@ -41,11 +41,14 @@ def is_linear_weight(name: str, shape) -> bool:
     )
 
 
-def quantize_rows(w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+def quantize_rows(w: torch.Tensor, bits: int = 8) -> tuple[torch.Tensor, torch.Tensor]:
+    """Symmetric per-row quantization. bits < 8 (the 4-bit study, QUANT-4BIT.md) uses the integer levels -7..7 inside
+    the same u8 storage, so brain-rt runs the exact 4-bit weights with its 8-bit kernels (same memory as 8-bit)."""
+    qmax = 2 ** (bits - 1) - 1
     w = w.float()
-    scale = w.abs().amax(dim=1) / 127.0
+    scale = w.abs().amax(dim=1) / qmax
     scale = torch.where(scale == 0, torch.ones_like(scale), scale)
-    q = torch.clamp(torch.round(w / scale[:, None]), -127, 127) + 128
+    q = torch.clamp(torch.round(w / scale[:, None]), -qmax, qmax) + 128
     return q.to(torch.uint8), scale
 
 
@@ -56,11 +59,11 @@ def dequantize_rows(q: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
 GROUP = 128
 
 
-def quantize(w: torch.Tensor, group: int = GROUP) -> tuple[torch.Tensor, torch.Tensor]:
+def quantize(w: torch.Tensor, group: int = GROUP, bits: int = 8) -> tuple[torch.Tensor, torch.Tensor]:
     out_dim, in_dim = w.shape
     if in_dim % group:
-        return quantize_rows(w)
-    q, scale = quantize_rows(w.reshape(out_dim * in_dim // group, group))
+        return quantize_rows(w, bits)
+    q, scale = quantize_rows(w.reshape(out_dim * in_dim // group, group), bits)
     return q.reshape(out_dim, in_dim), scale.reshape(out_dim, in_dim // group)
 
 
@@ -98,7 +101,11 @@ def rotate_input(w: torch.Tensor) -> torch.Tensor:
     return (w.float().reshape(out_dim, in_dim // b, b) @ hadamard(b)).reshape(out_dim, in_dim)
 
 
-def convert(src: Path, out: Path, source: str = "lerobot/pi05_base", rotate: bool = False) -> None:
+def convert(src: Path, out: Path, source: str = "lerobot/pi05_base", rotate: bool = False, bits: dict | None = None,
+            expert_bits: int | None = None) -> None:
+    """`bits`: {name prefix: bits} for the 4-bit study (default 8 everywhere). `expert_bits`: quantize the action expert
+    too (normally kept in bf16); brain-rt dequantizes it once at load, so only the rounding changes, not the speed."""
+    bits = bits or {}
     tensors = {}
     with safe_open(str(src / "model.safetensors"), framework="pt") as f:
         for key in f.keys():
@@ -106,8 +113,13 @@ def convert(src: Path, out: Path, source: str = "lerobot/pi05_base", rotate: boo
             if name in DROPPED:
                 continue
             t = f.get_tensor(key)
-            if name == EMBEDDING or (keep_unquantized(name) and is_linear_weight(name, t.shape)):
+            nbits = next((b for p, b in bits.items() if name.startswith(p)), 8)
+            if expert_bits and keep_unquantized(name) and is_linear_weight(name, t.shape):
+                tensors[name + ".qt"], tensors[name + ".scale_t"] = transpose_for_runtime(*quantize(t, bits=expert_bits))
+            elif name == EMBEDDING or (keep_unquantized(name) and is_linear_weight(name, t.shape)):
                 tensors[name] = t.to(torch.bfloat16)
+            elif nbits != 8 and is_linear_weight(name, t.shape):
+                tensors[name + ".qt"], tensors[name + ".scale_t"] = transpose_for_runtime(*quantize(t, bits=nbits))
             elif is_linear_weight(name, t.shape):
                 if rotate:
                     tensors[name + ".rqt"], tensors[name + ".rscale_t"] = transpose_for_runtime(*quantize(rotate_input(t)))
@@ -136,6 +148,40 @@ def relayout(src_file: Path, out_file: Path) -> None:
     print(f"{len(tensors)} tensors -> {out_file}")
 
 
+LANGUAGE_MODEL = "paligemma_with_expert.paligemma.model.language_model."
+
+
+def pack4(qt: torch.Tensor) -> torch.Tensor:
+    """4-bit weight in the 8-bit pre-transposed layout (qt (in, out) u8 = 128 + q, q in -7..7) -> packed (in / 2, out):
+    input row 2p in the low nibble, 2p + 1 in the high one, each as q + 8 (brain-rt `QLinear::W4T`)."""
+    if qt.shape[0] % 2 or qt.min() < 121 or qt.max() > 135:
+        raise ValueError(f"not a 4-bit weight: shape {tuple(qt.shape)}, values {int(qt.min())}..{int(qt.max())}")
+    n = qt.to(torch.int16) - 120
+    return (n[0::2] | (n[1::2] << 4)).to(torch.uint8)
+
+
+def unpack4(q4t: torch.Tensor) -> torch.Tensor:
+    lo, hi = (q4t & 0xF).to(torch.uint8) + 120, (q4t >> 4).to(torch.uint8) + 120
+    return torch.stack([lo, hi], 1).reshape(-1, q4t.shape[1])
+
+
+def pack4_file(src_file: Path, out_file: Path, prefix: str = LANGUAGE_MODEL) -> None:
+    """Rewrite the 4-bit study file (`--study vlm4`) with the `prefix` layers packed (`.qt` -> `.q4t`): the same
+    weights, bit for bit, in half the bytes."""
+    tensors = {}
+    with safe_open(str(src_file), framework="pt") as f:
+        meta = f.metadata() or {}
+        for k in f.keys():
+            t = f.get_tensor(k)
+            if k.startswith(prefix) and k.endswith(".qt"):
+                tensors[k[: -len(".qt")] + ".q4t"] = pack4(t)
+            else:
+                tensors[k] = t
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    save_file(tensors, str(out_file), metadata={**meta, "format": "brain-w8t", "w4": prefix})
+    print(f"{sum(k.endswith('.q4t') for k in tensors)} packed, {out_file.stat().st_size / 1e9:.2f} GB -> {out_file}")
+
+
 def write_linear_golden(path: Path) -> None:
     torch.manual_seed(0)
     w, x = torch.randn(96, 256), torch.randn(2, 5, 256)
@@ -153,6 +199,15 @@ if __name__ == "__main__":
     if sys.argv[1] == "--rotate":  # python -m brain_ref.w8 --rotate <out_file> [checkpoint_dir]
         src = Path(sys.argv[3]) if len(sys.argv) > 3 else checkpoint_dir()
         convert(src, Path(sys.argv[2]), str(src) if len(sys.argv) > 3 else "lerobot/pi05_base", rotate=True)
+        sys.exit()
+    if sys.argv[1] == "--study":  # python -m brain_ref.w8 --study <vlm4|expert4|expert8> <out_file> <checkpoint_dir>
+        kind, out_file, src = sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4])
+        vlm = "paligemma_with_expert.paligemma.model.language_model."
+        args = {"vlm4": ({vlm: 4}, None), "expert4": ({}, 4), "expert8": ({}, 8)}[kind]
+        convert(src, out_file, str(src), bits=args[0], expert_bits=args[1])
+        sys.exit(0)
+    if sys.argv[1] == "--pack4":  # python -m brain_ref.w8 --pack4 <study_vlm4_file> <out_file>
+        pack4_file(Path(sys.argv[2]), Path(sys.argv[3]))
         sys.exit()
     if sys.argv[1] == "--relayout":  # python -m brain_ref.w8 --relayout <old_w8_file> <out_file>
         relayout(Path(sys.argv[2]), Path(sys.argv[3]))

@@ -11,5 +11,15 @@ pub mod qlinear;
 pub mod embedding;
 pub mod device;
 pub mod fused;
+pub mod lt;
+pub mod ltune;
+pub mod fi;
+pub mod w8tl;
+pub mod w8a8;
+pub mod attn;
+pub mod glue;
+#[cfg(feature = "trt")]
+pub mod trt;
 pub mod prompt;
 pub mod eval;
+pub mod vjepa;

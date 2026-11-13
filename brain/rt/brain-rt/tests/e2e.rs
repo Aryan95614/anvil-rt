@@ -106,3 +106,28 @@ fn cuda_graph_is_bit_identical() {
     assert_eq!(captured, eager, "capture changed the result");
     assert_eq!(replayed, eager, "replay changed the result");
 }
+
+// Real-time chunking against LeRobot (python -m brain_ref.dump_rtc): the trained mode is LeRobot's own training-time RTC
+// path (per-token timesteps); inpainting is written on LeRobot's denoise_step. The committed prefix must come back
+// bit-exact; the rest within the f32 tolerance of the plain e2e test.
+#[test]
+fn rtc_matches_pytorch_trained_and_inpaint() {
+    use brain_rt::pi05::{RtcMode, RtcPrefix};
+    let golden = |name: &str| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../golden/local/{name}.safetensors"));
+    let (Some(dir), true) = (default_checkpoint_dir(), golden("rtc_trained").exists() && golden("rtc_inpaint").exists()) else {
+        eprintln!("skipped: needs the checkpoint and golden/local/rtc_*.safetensors (python -m brain_ref.dump_rtc)");
+        return;
+    };
+    let model = Pi05::load(&dir, &Pi05Config::base(), DType::F32, &Device::Cpu).unwrap();
+    for (name, mode) in [("rtc_trained", RtcMode::Trained), ("rtc_inpaint", RtcMode::Inpaint)] {
+        let g = load_golden(&golden(name)).unwrap();
+        let prefix = g.tensors["rtc_prefix"].clone();
+        let d = prefix.dim(1).unwrap();
+        let rtc = RtcPrefix { actions: prefix.clone(), mode };
+        let (actions, _) = model.sample_actions_rtc(&Observation::from_tensors(&g.tensors).unwrap(), &g.tensors["noise"], &rtc).unwrap();
+        let head = actions.narrow(1, 0, d).unwrap().to_vec3::<f32>().unwrap();
+        assert_eq!(head, prefix.to_vec3::<f32>().unwrap(), "{name}: the committed prefix must come back unchanged");
+        let diff = assert_close(&actions, &g.tensors["output"], 1e-3).unwrap();
+        println!("{name}: max abs diff {diff:e}");
+    }
+}

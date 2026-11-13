@@ -21,7 +21,7 @@ fn main() -> Result<()> {
     let pos = Tensor::arange(p as u32, (p + c) as u32, &dev)?.unsqueeze(0)?;
     let (cos, sin) = vlm.rope.cos_sin(&pos)?;
     let mask = Tensor::ones((1, c, p + c), DType::F32, &dev)?;
-    let step = || expert_step(&expert, &h, &cond, &kp, &vp, (&cos, &sin), &mask, 1.0 / 16.0);
+    let step = || expert_step(&expert, &h, &cond, &kp, &vp, (&cos, &sin), &mask, 1.0 / 16.0, None);
     for _ in 0..5 {
         step()?;
     }

@@ -180,3 +180,85 @@ fn hadamard_rotation_is_exact_in_f32() {
 
     assert_close_rel(&y, &x.matmul(&w.t().unwrap()).unwrap(), 1e-5).unwrap();
 }
+
+#[test]
+fn w8_gemm_cpu_matches_dequant_matmul() {
+    let (q, scale) = random_w8(&Device::Cpu); // (96, 256): out 96, in 256
+    let (qt, st) = to_t(&q, &scale);
+    let x = candle_core::Tensor::randn(0f32, 1f32, (5, 256), &Device::Cpu).unwrap().to_dtype(DType::BF16).unwrap();
+
+    let y = brain_rt::qlinear::w8_gemm_bf16(&x, &qt, &st).unwrap();
+
+    let wt = brain_rt::qlinear::dequant_t_bf16(&qt, &st).unwrap().to_dtype(DType::F32).unwrap();
+    let want = x.to_dtype(DType::F32).unwrap().matmul(&wt).unwrap();
+    assert_close_rel(&y.to_dtype(DType::F32).unwrap(), &want, 1e-2).unwrap();
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+fn w8_gemm_kernel_matches_cpu() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    // 200 rows (not a multiple of 128), K 1024, N 384, group 128.
+    let q = (candle_core::Tensor::rand(0f32, 255.99, (384, 1024), &Device::Cpu).unwrap()).to_dtype(DType::U8).unwrap();
+    let s = candle_core::Tensor::rand(1e-3f32, 2e-2, (384, 8), &Device::Cpu).unwrap();
+    let (qt, st) = to_t(&q, &s);
+    let x = candle_core::Tensor::randn(0f32, 1f32, (200, 1024), &Device::Cpu).unwrap().to_dtype(DType::BF16).unwrap();
+    let g = |t: &candle_core::Tensor| t.to_device(&dev).unwrap();
+
+    let gpu = brain_rt::qlinear::w8_gemm_bf16(&g(&x), &g(&qt), &g(&st)).unwrap();
+    let cpu = brain_rt::qlinear::w8_gemm_bf16(&x, &qt, &st).unwrap();
+
+    assert_close_rel(&gpu.to_device(&Device::Cpu).unwrap().to_dtype(DType::F32).unwrap(), &cpu.to_dtype(DType::F32).unwrap(), 1e-2).unwrap();
+}
+
+/// A random 4-bit weight in the 8-bit pre-transposed layout (qt = 128 + q, q in -7..7) and its packed form.
+fn random_w4(rows: usize, cols: usize) -> (candle_core::Tensor, candle_core::Tensor, candle_core::Tensor) {
+    let q: Vec<u8> = (0..rows * cols).map(|i| (121 + (i * 7919 + i / cols * 31) % 15) as u8).collect();
+    let packed: Vec<u8> = (0..rows / 2 * cols)
+        .map(|i| {
+            let (p, c) = (i / cols, i % cols);
+            (q[2 * p * cols + c] - 120) | ((q[(2 * p + 1) * cols + c] - 120) << 4)
+        })
+        .collect();
+    let st = candle_core::Tensor::rand(1e-4f32, 1e-2, (rows / 128, cols), &Device::Cpu).unwrap();
+    (
+        candle_core::Tensor::from_vec(q, (rows, cols), &Device::Cpu).unwrap(),
+        candle_core::Tensor::from_vec(packed, (rows / 2, cols), &Device::Cpu).unwrap(),
+        st,
+    )
+}
+
+#[test]
+fn packed_4bit_unpacks_to_the_8bit_layout() {
+    let (qt, q4t, _) = random_w4(256, 96);
+    assert_eq!(brain_rt::qlinear::unpack_w4t(&q4t).unwrap().to_vec2::<u8>().unwrap(), qt.to_vec2::<u8>().unwrap());
+}
+
+#[test]
+fn packed_4bit_layer_matches_8bit_storage() {
+    let (qt, q4t, st) = random_w4(256, 96);
+    let x = candle_core::Tensor::randn(0f32, 1., (2, 5, 256), &Device::Cpu).unwrap();
+    let w8 = std::collections::HashMap::from([("weight.qt".to_string(), qt), ("weight.scale_t".to_string(), st.clone())]);
+    let w4 = std::collections::HashMap::from([("weight.q4t".to_string(), q4t), ("weight.scale_t".to_string(), st)]);
+    for dtype in [DType::F32] {  // CPU candle has no bf16 matmul; bf16 is covered on CUDA below
+        let a = QLinear::load(256, 96, false, VarBuilder::from_tensors(w8.clone(), dtype, &Device::Cpu), false).unwrap();
+        let b = QLinear::load(256, 96, false, VarBuilder::from_tensors(w4.clone(), dtype, &Device::Cpu), false).unwrap();
+        assert!(b.is_w4());
+        let x = x.to_dtype(dtype).unwrap();
+        assert_eq!(bits(&a.forward(&x).unwrap()), bits(&b.forward(&x).unwrap()));
+    }
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+fn packed_4bit_kernel_is_bit_identical() {
+    let dev = brain_rt::device::cuda(0).unwrap();
+    for (rows, cols) in [(2048, 2048), (16384, 2048), (2048, 32768)] {
+        let (qt, q4t, st) = random_w4(rows, cols);
+        let (gq4t, gst) = (q4t.to_device(&dev).unwrap(), st.to_device(&dev).unwrap());
+        let want = brain_rt::qlinear::dequant_t_bf16(&qt, &st).unwrap();
+        assert_eq!(bits(&brain_rt::qlinear::dequant_w4t_bf16(&gq4t, &gst).unwrap()), bits(&want));
+        let want16 = brain_rt::qlinear::dequant_t_f16(&qt.to_device(&dev).unwrap(), &gst).unwrap();
+        assert_eq!(bits(&brain_rt::qlinear::dequant_w4t_f16(&gq4t, &gst).unwrap()), bits(&want16));
+    }
+}
