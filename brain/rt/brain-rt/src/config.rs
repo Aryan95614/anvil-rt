@@ -101,6 +101,56 @@ pub fn apply_profile() -> Result<(), String> {
     Ok(())
 }
 
+/// `BRAIN_FAST=1`: the measured fast mode in one switch (Orin Nano Super, `results/gemm_v4_2026-11-12`): int8
+/// activations (`BRAIN_W8A8=1`), fused attention (`BRAIN_ATTN=1`), int8 GEMM v4 (`BRAIN_GEMM_V4=1`) and 5 denoising
+/// steps (`BRAIN_DENOISE_STEPS=5`, lossy). A switch already set in the environment wins, so `BRAIN_FAST=1
+/// BRAIN_DENOISE_STEPS=10` keeps 10 steps. Unset (or any value but `1`): nothing is set. W8A8 and the fused attention
+/// only act in a `cuda` build with `--dtype bf16` (W8A8 also needs a W8T checkpoint); elsewhere they do nothing.
+pub const FAST: &[(&str, &str)] = &[("BRAIN_W8A8", "1"), ("BRAIN_ATTN", "1"), ("BRAIN_GEMM_V4", "1"), ("BRAIN_DENOISE_STEPS", "5")];
+
+/// The switches `BRAIN_FAST` would set, given the environment `get`: the `FAST` entries not already set, none unless
+/// `BRAIN_FAST=1`.
+pub fn fast_env(get: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, &'static str)> {
+    if get("BRAIN_FAST").as_deref() != Some("1") {
+        return Vec::new();
+    }
+    FAST.iter().copied().filter(|(k, _)| get(k).is_none()).collect()
+}
+
+/// One line naming each `FAST` switch's value and where it came from (`fast`, `env`, or `off` when unset), for
+/// `BRAIN_LOG`. `get` is the environment before `fast_env` is applied.
+pub fn fast_summary(get: impl Fn(&str) -> Option<String>) -> String {
+    let set = fast_env(&get);
+    let on = get("BRAIN_FAST").as_deref() == Some("1");
+    let mut line = format!("speed: BRAIN_FAST={}", get("BRAIN_FAST").unwrap_or_default());
+    for (k, _) in FAST {
+        match (set.iter().find(|(s, _)| s == k), get(k)) {
+            (Some((_, v)), _) => line += &format!(" {k}={v} (fast)"),
+            (None, Some(v)) => line += &format!(" {k}={v} (env)"),
+            (None, None) => line += &format!(" {k} unset"),
+        }
+    }
+    if on && !cfg!(feature = "cuda") {
+        line += "; not a cuda build: W8A8, fused attention and GEMM v4 do nothing";
+    } else if on {
+        line += "; W8A8 and fused attention need --dtype bf16";
+    }
+    line
+}
+
+/// Applies `BRAIN_FAST` to this process's environment (before any model loads or threads start, before
+/// `apply_profile`, so switches set by `BRAIN_FAST` also win over the profile's). Logs the active settings once on
+/// stderr when `BRAIN_LOG` and `BRAIN_FAST` are both set.
+pub fn apply_fast() {
+    let get = |k: &str| std::env::var_os(k).map(|v| v.to_string_lossy().into_owned());
+    if std::env::var_os("BRAIN_LOG").is_some() && std::env::var_os("BRAIN_FAST").is_some() {
+        eprintln!("{}", fast_summary(get));
+    }
+    for (k, v) in fast_env(get) {
+        std::env::set_var(k, v);
+    }
+}
+
 /// Features a profile's switches need that this build lacks.
 fn missing_features(vars: &[(&str, &str)]) -> Vec<&'static str> {
     let need = |k: &str| match k {
@@ -132,5 +182,57 @@ mod profile_tests {
         let missing = super::missing_features(profile_env("fast").unwrap());
         assert_eq!(missing.contains(&"w8tl"), !cfg!(feature = "w8tl"));
         assert_eq!(missing.contains(&"flashinfer"), !cfg!(feature = "flashinfer"));
+    }
+}
+
+#[cfg(test)]
+mod fast_tests {
+    use super::{fast_env, fast_summary, FAST};
+    use std::collections::HashMap;
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        let m: HashMap<&str, &str> = pairs.iter().copied().collect();
+        move |k| m.get(k).map(|v| v.to_string())
+    }
+
+    #[test]
+    fn fast_sets_all_four_switches() {
+        let got = fast_env(env(&[("BRAIN_FAST", "1")]));
+        assert_eq!(got, vec![("BRAIN_W8A8", "1"), ("BRAIN_ATTN", "1"), ("BRAIN_GEMM_V4", "1"), ("BRAIN_DENOISE_STEPS", "5")]);
+    }
+
+    #[test]
+    fn each_switch_set_in_the_environment_wins() {
+        let got = fast_env(env(&[("BRAIN_FAST", "1"), ("BRAIN_DENOISE_STEPS", "10")]));
+        assert_eq!(got, vec![("BRAIN_W8A8", "1"), ("BRAIN_ATTN", "1"), ("BRAIN_GEMM_V4", "1")]);
+        for (k, _) in FAST {
+            for v in ["0", "1", "", "7"] {
+                let got = fast_env(env(&[("BRAIN_FAST", "1"), (k, v)]));
+                assert!(!got.iter().any(|(s, _)| s == k), "{k}={v:?} must win over BRAIN_FAST");
+                assert_eq!(got.len(), FAST.len() - 1);
+            }
+        }
+        let all: Vec<(&str, &str)> = std::iter::once(("BRAIN_FAST", "1")).chain(FAST.iter().map(|(k, _)| (*k, "0"))).collect();
+        assert!(fast_env(env(&all)).is_empty());
+    }
+
+    #[test]
+    fn without_brain_fast_1_nothing_is_set() {
+        // Every combination of the four switches set / unset, with BRAIN_FAST unset or not "1".
+        for fast in [None, Some(""), Some("0"), Some("true"), Some("2")] {
+            for mask in 0..1u32 << FAST.len() {
+                let mut pairs: Vec<(&str, &str)> = FAST.iter().enumerate().filter(|(i, _)| mask >> i & 1 == 1).map(|(_, kv)| *kv).collect();
+                pairs.extend(fast.map(|v| ("BRAIN_FAST", v)));
+                assert!(fast_env(env(&pairs)).is_empty(), "BRAIN_FAST={fast:?} mask {mask:#b}");
+            }
+        }
+    }
+
+    #[test]
+    fn summary_names_each_source() {
+        let s = fast_summary(env(&[("BRAIN_FAST", "1"), ("BRAIN_DENOISE_STEPS", "10")]));
+        assert!(s.starts_with("speed: BRAIN_FAST=1 BRAIN_W8A8=1 (fast) BRAIN_ATTN=1 (fast) BRAIN_GEMM_V4=1 (fast) BRAIN_DENOISE_STEPS=10 (env)"), "{s}");
+        let s = fast_summary(env(&[("BRAIN_FAST", "0"), ("BRAIN_ATTN", "1")]));
+        assert_eq!(s, "speed: BRAIN_FAST=0 BRAIN_W8A8 unset BRAIN_ATTN=1 (env) BRAIN_GEMM_V4 unset BRAIN_DENOISE_STEPS unset");
     }
 }

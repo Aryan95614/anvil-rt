@@ -284,7 +284,8 @@ fn run(
 }
 
 fn main() -> ExitCode {
-    // Before anything reads the switches (single-threaded here).
+    // Before anything reads the switches (single-threaded here). BRAIN_FAST first: its switches win over the profile's.
+    brain_rt::config::apply_fast();
     if let Err(e) = brain_rt::config::apply_profile() {
         eprintln!("error: {e}");
         return ExitCode::from(2);
