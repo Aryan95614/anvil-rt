@@ -760,6 +760,270 @@ W8A8_INST3(w8a8_gemm3_bf16_gm4, 3, 128, 0, 4)  // grouped order, 4 x 2 patches
 W8A8_INST3(w8a8_gemm3_bf16_gm8, 3, 128, 0, 8)  // grouped order, 8 x 1 (= all M blocks of one N column, then the next)
 W8A8_INST3(w8a8_gemm3_bf16_tc, 3, 128, 2, 1)   // no global loads (floor)
 
+// ---------------------------------------------------------------------------------------------------------------------
+// GEMM body v4 (Nov 12, issue #112; measurements in `results/gemm_v4_2026-11-12/`). Same tiles and fold as v3. What
+// Nsight Compute and `mma_occ.cu` showed on the board, and the switch that answers each:
+//   - One warp per sub-core already fills the int8 tensor pipe (97 % of peak at 4 warps per SM), so occupancy is not
+//     the limit; every other instruction a warp issues costs ~0.6 cycle of tensor time, and so does every stall.
+//   - v3 warps spend 24-26 % of their cycles throttled on the load queues (lg_throttle + mio_throttle): each thread
+//     issues the 9 cp.async of a stage back to back. cuBLAS's int8 kernel (CUTLASS) has ~2 % there.
+//     SPREAD: 1 = the 9 copies go out 2-3 per k32 step, between the mma runs; 2 = in the first 3 of the 4 k32 steps.
+//   - PRELOAD 1 = v3's fragment preload across the stage boundary (a stage must be complete one barrier before it is
+//     read); 0 = a stage is first read after its own barrier, so with SPREAD it has a whole step to land.
+//   - SKIP: warps whose 64 rows are all >= M (the last block at M = 832) only issue their copies and keep the
+//     barriers; no fragment loads, mma or fold.
+//   - MAGIC: the first mma of a group starts from 0x4B400000 instead of 0, so int -> float is a reinterpret and one
+//     subtract (see i2f_fast); the integer adds leave the fold, where the tensor pipe idles.
+//   - PAIR: one barrier per two stages (4 stage buffers, 152 KB): the barrier costs 11 % with one per stage.
+//     Needs K % 256 == 0.
+// Tried and dropped (slower): one cp.async per 7 mma; the fold of group g interleaved tile by tile into the first k32
+// step of group g + 1.
+__device__ __forceinline__ void mma_s8_from(int* d, const unsigned* a, const unsigned* b, int c) {
+    asm("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%10,%10,%10};\n"
+        : "=r"(d[0]), "=r"(d[1]), "=r"(d[2]), "=r"(d[3])
+        : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b[0]), "r"(b[1]), "r"(c));
+}
+template <int STAGES, int GROUPK, int DBG, int GROUP_M, int SPREAD, int PRELOAD, int SKIP, int MAGIC, int PAIR>
+__device__ __forceinline__ void w8a8_gemm_body4(const int8_t* __restrict__ A, const float* __restrict__ sa,
+                                                const int8_t* __restrict__ W, const float* __restrict__ sw,
+                                                __nv_bfloat16* __restrict__ out, unsigned int M, unsigned int N, unsigned int K) {
+    constexpr int BM_ = 128, BN_ = 128, BK_ = GROUPK, THREADS = 256;
+    constexpr int LD = BK_ + 16;
+    constexpr int WM = 2, WN = 4, TM = BM_ / WM, TN = BN_ / WN, MI = TM / 16, NJ = TN / 8;  // 4 x 4 tiles per warp
+    constexpr int CPR = BK_ / 16, A_CHUNKS = BM_ * CPR / THREADS, W_CHUNKS = BN_ * CPR / THREADS;
+    constexpr int TILE_BYTES = (BM_ + BN_) * LD, SCALE_BYTES = (BM_ + BN_) * 4;
+    constexpr int STAGE_BYTES = TILE_BYTES + SCALE_BYTES, RING_BYTES = STAGES * STAGE_BYTES;
+    constexpr int KSTEPS = BK_ / 32;                          // mma k-steps per stage
+    constexpr int PARTS = SPREAD == 2 ? KSTEPS - 1 : KSTEPS;  // k-steps a stage's copies are spread over
+    constexpr int SPB = PAIR ? 2 : 1;                         // stages per barrier
+    constexpr int AHEAD = PAIR ? 2 : STAGES - 1;              // a stage is issued AHEAD steps before it is read
+    constexpr int WAITN = PAIR ? 0 : (PRELOAD ? STAGES - 3 : STAGES - 2);  // copy groups that may be in flight at a barrier
+    static_assert(!PAIR || (STAGES == 4 && !PRELOAD), "PAIR: 4 stage buffers, fragments read after the pair's barrier");
+    extern __shared__ __align__(16) int8_t smem[];
+
+    const unsigned int tid = threadIdx.x, warp = tid / 32, lane = tid % 32;
+    const unsigned int wm = warp / WN, wn = warp % WN;
+    unsigned int bm, bn;
+    if (GROUP_M == 1) {
+        bm = blockIdx.x; bn = blockIdx.y;
+    } else {
+        const unsigned int num_m = gridDim.x, num_n = gridDim.y, pid = blockIdx.x + blockIdx.y * gridDim.x;
+        const unsigned int per_group = GROUP_M * num_n, group = pid / per_group, first_m = group * GROUP_M;
+        const unsigned int size_m = (num_m - first_m) < GROUP_M ? (num_m - first_m) : GROUP_M;
+        bm = first_m + (pid % per_group) % size_m;
+        bn = (pid % per_group) / size_m;
+    }
+    const unsigned int m0 = bm * BM_, n0 = bn * BN_;
+    const unsigned int g = lane / 4, t = lane % 4;
+    const unsigned int G = K / GROUPK;
+    const unsigned int smem_base = (unsigned int)__cvta_generic_to_shared(smem);
+
+    const int8_t* a_src[A_CHUNKS];
+    const int8_t* w_src[W_CHUNKS];
+    bool a_valid[A_CHUNKS];
+    unsigned int a_dst[A_CHUNKS], w_dst[W_CHUNKS];
+#pragma unroll
+    for (int i = 0; i < A_CHUNKS; i++) {
+        const unsigned int c = tid + i * THREADS, r = c / CPR, cc = c % CPR;
+        a_valid[i] = m0 + r < M;
+        a_src[i] = A + (size_t)(a_valid[i] ? m0 + r : 0) * K + cc * 16;
+        a_dst[i] = smem_base + r * LD + cc * 16;
+    }
+#pragma unroll
+    for (int i = 0; i < W_CHUNKS; i++) {
+        const unsigned int c = tid + i * THREADS, r = c / CPR, cc = c % CPR;
+        w_src[i] = W + (size_t)(n0 + r) * K + cc * 16;
+        w_dst[i] = smem_base + BM_ * LD + r * LD + cc * 16;
+    }
+    const bool scale_row = tid < BM_;
+    const unsigned int srow = scale_row ? (m0 + tid < M ? m0 + tid : M - 1) : n0 + (tid - BM_);
+    const float* scale_src = (scale_row ? sa + (size_t)srow * G : sw + (size_t)srow * G);
+    const unsigned int scale_dst = smem_base + TILE_BYTES + tid * 4;
+
+    // Part q of a stage's copies (q = 0 .. PARTS - 1): chunk i of each tile with i % PARTS == q, the scale with part 0,
+    // the commit with the last part.
+    auto issue_part = [&](unsigned int off, int q) {
+#pragma unroll
+        for (int i = 0; i < A_CHUNKS; i++)
+            if (i % PARTS == q) {
+                const int n = a_valid[i] ? 16 : 0;
+                asm volatile("cp.async.cg.shared.global [%0], [%1], 16, %2;\n" ::"r"(a_dst[i] + off), "l"(a_src[i]), "r"(n));
+                a_src[i] += BK_;
+            }
+#pragma unroll
+        for (int i = 0; i < W_CHUNKS; i++)
+            if (i % PARTS == q) {
+                asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" ::"r"(w_dst[i] + off), "l"(w_src[i]));
+                w_src[i] += BK_;
+            }
+        if (q == 0) {
+            asm volatile("cp.async.ca.shared.global [%0], [%1], 4;\n" ::"r"(scale_dst + off), "l"(scale_src));
+            scale_src += 1;
+        }
+        if (q == PARTS - 1) cp_async_commit();
+    };
+    auto issue_stage = [&](unsigned int off) {
+#pragma unroll
+        for (int q = 0; q < PARTS; q++) issue_part(off, q);
+    };
+    auto barrier = [&] {
+        asm volatile("cp.async.wait_group %0;\n" ::"n"(WAITN));
+        if (DBG != 3) __syncthreads();  // DBG 3: no barrier (wrong results; sizes the barrier)
+    };
+
+    const unsigned int steps = K / BK_;
+#pragma unroll
+    for (int s = 0; s < AHEAD; s++) {
+        if (s < (int)steps) issue_stage(s * STAGE_BYTES);
+        else cp_async_commit();
+    }
+    unsigned int iss_off = (AHEAD % STAGES) * STAGE_BYTES;  // buffer of the stage issued next (stage step + AHEAD)
+
+    if (SKIP && m0 + wm * TM >= M) {  // no real row in this warp: its copies and the barriers only
+        if (PRELOAD) barrier();
+        for (unsigned int s = 0; s < steps; s += SPB) {
+            if (!PRELOAD || s > 0) barrier();
+#pragma unroll
+            for (int u = 0; u < SPB; u++) {
+                if (DBG < 2 && s + u + AHEAD < steps) issue_stage(iss_off);
+                else cp_async_commit();
+                iss_off = iss_off + STAGE_BYTES == RING_BYTES ? 0 : iss_off + STAGE_BYTES;
+            }
+        }
+        return;
+    }
+
+    // ldmatrix shared addresses (k = 0) per fragment, and the scale slots this thread folds with.
+    unsigned int a_frag[MI], w_frag[NJ / 2];
+#pragma unroll
+    for (int i = 0; i < MI; i++) a_frag[i] = smem_base + (wm * TM + i * 16 + (lane % 16)) * LD + (lane / 16) * 16;
+#pragma unroll
+    for (int j = 0; j < NJ / 2; j++)
+        w_frag[j] = smem_base + BM_ * LD + (wn * TN + j * 16 + (lane % 8) + 8 * (lane / 16)) * LD + ((lane / 8) % 2) * 16;
+    unsigned int sr_addr[MI], sc_addr[NJ];
+#pragma unroll
+    for (int i = 0; i < MI; i++) sr_addr[i] = smem_base + TILE_BYTES + (wm * TM + i * 16 + g) * 4;
+#pragma unroll
+    for (int j = 0; j < NJ; j++) sc_addr[j] = smem_base + TILE_BYTES + BM_ * 4 + (wn * TN + j * 8 + 2 * t) * 4;
+
+    const int acc0 = MAGIC ? 0x4B400000 : 0;
+    int acc[MI][NJ][4];
+    float accf[MI][NJ][4];
+#pragma unroll
+    for (int i = 0; i < MI; i++)
+#pragma unroll
+        for (int j = 0; j < NJ; j++)
+#pragma unroll
+            for (int e = 0; e < 4; e++) accf[i][j][e] = 0.f;
+
+    unsigned int a[2][MI][4], b[2][NJ][2];
+    auto load_frags = [&](int buf, unsigned int off, int kk) {
+#pragma unroll
+        for (int i = 0; i < MI; i++)
+            asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];\n"
+                         : "=r"(a[buf][i][0]), "=r"(a[buf][i][1]), "=r"(a[buf][i][2]), "=r"(a[buf][i][3]) : "r"(a_frag[i] + off + kk) : "memory");
+#pragma unroll
+        for (int j = 0; j < NJ / 2; j++)
+            asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];\n"
+                         : "=r"(b[buf][2 * j][0]), "=r"(b[buf][2 * j][1]), "=r"(b[buf][2 * j + 1][0]), "=r"(b[buf][2 * j + 1][1]) : "r"(w_frag[j] + off + kk) : "memory");
+    };
+
+    if (PRELOAD) {
+        barrier();
+        load_frags(0, 0, 0);
+    }
+    unsigned int cur_off = 0;
+    for (unsigned int s = 0; s < steps; s += SPB) {
+        if (!PRELOAD || s > 0) barrier();
+        if (!PRELOAD) load_frags(0, cur_off, 0);
+#pragma unroll
+        for (int u = 0; u < SPB; u++) {
+            const bool issue = DBG < 2 && s + u + AHEAD < steps;
+            const unsigned int nxt_off = cur_off + STAGE_BYTES == RING_BYTES ? 0 : cur_off + STAGE_BYTES;
+            if (!SPREAD) {
+                if (issue) issue_stage(iss_off);
+                else cp_async_commit();
+            }
+#pragma unroll
+            for (int kk = 0; kk < BK_; kk += 32) {
+                if (SPREAD && kk / 32 < PARTS) {
+                    if (issue) issue_part(iss_off, kk / 32);
+                    else if (kk / 32 == PARTS - 1) cp_async_commit();
+                }
+                const int buf = (kk / 32) & 1;  // KSTEPS is even: the first k-step of a stage always reads buffer 0
+                if (kk + 32 < BK_) load_frags(buf ^ 1, cur_off, kk + 32);
+                else if (PRELOAD ? s + 1 < steps : u + 1 < SPB) load_frags(buf ^ 1, nxt_off, 0);
+#pragma unroll
+                for (int i = 0; i < MI; i++)
+#pragma unroll
+                    for (int j = 0; j < NJ; j++) {
+                        if (kk == 0) mma_s8_from(acc[i][j], a[buf][i], b[buf][j], acc0);
+                        else mma_s8(acc[i][j], a[buf][i], b[buf][j]);
+                    }
+            }
+            // Fold this group's exact int32 sums with its scales, read from shared memory.
+            float sr[MI][2], sc[NJ][2];
+#pragma unroll
+            for (int i = 0; i < MI; i++) {
+                asm volatile("ld.shared.f32 %0, [%1];\n" : "=f"(sr[i][0]) : "r"(sr_addr[i] + cur_off));
+                asm volatile("ld.shared.f32 %0, [%1];\n" : "=f"(sr[i][1]) : "r"(sr_addr[i] + cur_off + 32));
+            }
+#pragma unroll
+            for (int j = 0; j < NJ; j++)
+                asm volatile("ld.shared.v2.f32 {%0,%1}, [%2];\n" : "=f"(sc[j][0]), "=f"(sc[j][1]) : "r"(sc_addr[j] + cur_off));
+#pragma unroll
+            for (int i = 0; i < MI; i++)
+#pragma unroll
+                for (int j = 0; j < NJ; j++) {
+                    const float s00 = sr[i][0] * sc[j][0], s01 = sr[i][0] * sc[j][1], s10 = sr[i][1] * sc[j][0], s11 = sr[i][1] * sc[j][1];
+                    if (MAGIC) {
+                        accf[i][j][0] = fmaf(__int_as_float(acc[i][j][0]) - 12582912.f, s00, accf[i][j][0]);
+                        accf[i][j][1] = fmaf(__int_as_float(acc[i][j][1]) - 12582912.f, s01, accf[i][j][1]);
+                        accf[i][j][2] = fmaf(__int_as_float(acc[i][j][2]) - 12582912.f, s10, accf[i][j][2]);
+                        accf[i][j][3] = fmaf(__int_as_float(acc[i][j][3]) - 12582912.f, s11, accf[i][j][3]);
+                    } else {
+                        accf[i][j][0] = fmaf(i2f_fast(acc[i][j][0]), s00, accf[i][j][0]);
+                        accf[i][j][1] = fmaf(i2f_fast(acc[i][j][1]), s01, accf[i][j][1]);
+                        accf[i][j][2] = fmaf(i2f_fast(acc[i][j][2]), s10, accf[i][j][2]);
+                        accf[i][j][3] = fmaf(i2f_fast(acc[i][j][3]), s11, accf[i][j][3]);
+                    }
+                }
+            cur_off = nxt_off;
+            iss_off = iss_off + STAGE_BYTES == RING_BYTES ? 0 : iss_off + STAGE_BYTES;
+        }
+    }
+
+#pragma unroll
+    for (int i = 0; i < MI; i++)
+#pragma unroll
+        for (int j = 0; j < NJ; j++) {
+            const unsigned int row = m0 + wm * TM + i * 16 + g, col = n0 + wn * TN + j * 8 + 2 * t;
+            if (row < M)
+                *reinterpret_cast<__nv_bfloat162*>(&out[(size_t)row * N + col]) = __floats2bfloat162_rn(accf[i][j][0], accf[i][j][1]);
+            if (row + 8 < M)
+                *reinterpret_cast<__nv_bfloat162*>(&out[(size_t)(row + 8) * N + col]) = __floats2bfloat162_rn(accf[i][j][2], accf[i][j][3]);
+        }
+}
+// Dynamic shared memory: W8A8_SMEM3(STAGES, 128). Launch as v3 (gm2): grid (ceil(M / 128), N / 128), block 256.
+#define W8A8_INST4(name, STAGES, DBG, SPREAD, PRELOAD, SKIP, MAGIC, PAIR)                                                 \
+    extern "C" __global__ void __launch_bounds__(256, 1) name(const int8_t* __restrict__ A, const float* __restrict__ sa, \
+                                                              const int8_t* __restrict__ W, const float* __restrict__ sw, \
+                                                              __nv_bfloat16* __restrict__ out, unsigned int M,         \
+                                                              unsigned int N, unsigned int K) {                        \
+        w8a8_gemm_body4<STAGES, 128, DBG, 2, SPREAD, PRELOAD, SKIP, MAGIC, PAIR>(A, sa, W, sw, out, M, N, K);            \
+    }
+#ifdef W8A8_V4_STUDY  // study slots for kernels/w8a8_test.cu (results/gemm_v4_2026-11-12/README.md)
+W8A8_INST4(w8a8_gemm4_a, 4, 0, 1, 0, 1, 1, 1)  // pair
+W8A8_INST4(w8a8_gemm4_b, 4, 0, 2, 0, 1, 1, 1)  // pair, copies in the first 3 k-steps
+W8A8_INST4(w8a8_gemm4_c, 4, 0, 1, 0, 0, 1, 1)  // pair without SKIP
+W8A8_INST4(w8a8_gemm4_d, 3, 0, 1, 0, 0, 1, 0)  // v4 without SKIP
+W8A8_INST4(w8a8_gemm4_e, 4, 2, 1, 0, 1, 1, 1)  // pair without global loads (floor)
+W8A8_INST4(w8a8_gemm4_f, 3, 2, 1, 0, 1, 1, 0)  // v4 without global loads (floor)
+W8A8_INST4(w8a8_gemm4_g, 4, 3, 1, 0, 1, 1, 1)  // pair without loads and barrier (floor)
+W8A8_INST4(w8a8_gemm4_h, 3, 0, 2, 0, 1, 1, 0)  // v4, copies in the first 3 k-steps
+#endif
+W8A8_INST4(w8a8_gemm4_bf16, 3, 0, 1, 0, 1, 1, 0)  // spread, own-barrier read, skip, magic; 3 stages (113 KB)
+
 // Instantiations. Launch: grid (N / BN, ceil(M / BM)) (RASTM: grid (ceil(M / BM), N / BN)), block WM * WN * 32, dynamic shared
 // memory STAGES * (BM + BN) * (BK + 16) bytes (set the max-dynamic-shared-memory attribute when above 48 KB). N % BN == 0, K % 128 == 0.
 #define W8A8_SMEM(BM_, BN_, BK_, STAGES) ((STAGES) * ((BM_) + (BN_)) * ((BK_) + 16))

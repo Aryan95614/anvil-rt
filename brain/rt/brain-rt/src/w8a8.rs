@@ -21,8 +21,18 @@ const BM: usize = 128;
 const BN: usize = 128;
 /// The GEMM kernel (`kernels/w8a8.cu`, body v3): precomputed addressing, scales staged through shared memory, grouped
 /// block order for L2 reuse. Dynamic shared memory: 3 stages x ((128 + 128) rows x (128 + 16) bytes + 256 scales).
+/// `BRAIN_GEMM_V4=1` selects body v4 instead (issue #112): the same grid, tiles and shared memory, with a stage's
+/// copies spread over the k32 steps so the load queues stop throttling the tensor cores, warps past M skipping the
+/// math, and the int-to-float fold folded into the accumulator start value. Opt-in until the whole chunk is measured.
 #[cfg(feature = "cuda")]
-const GEMM_KERNEL: &str = "w8a8_gemm3_bf16_gm2";
+fn gemm_kernel() -> &'static str {
+    static V4: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *V4.get_or_init(|| std::env::var("BRAIN_GEMM_V4").is_ok_and(|v| v == "1")) {
+        "w8a8_gemm4_bf16"
+    } else {
+        "w8a8_gemm3_bf16_gm2"
+    }
+}
 #[cfg(feature = "cuda")]
 const GEMM_SMEM: u32 = 3 * ((BM + BN) as u32 * (GROUP + 16) as u32 + (BM + BN) as u32 * 4);
 
@@ -391,7 +401,7 @@ impl CustomOp3 for Gemm {
         let sw = ss.as_cuda_slice::<f32>()?.slice(ls.start_offset()..);
         // SAFETY: every element is written by the kernel.
         let out = unsafe { dev.alloc::<half::bf16>(m * n)? };
-        let func = dev.get_or_load_custom_func(GEMM_KERNEL, "brain_w8a8", PTX)?;
+        let func = dev.get_or_load_custom_func(gemm_kernel(), "brain_w8a8", PTX)?;
         func.set_attribute(CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, GEMM_SMEM as i32)
             .map_err(|e| candle_core::Error::Msg(format!("w8a8 gemm: shared memory attribute: {e:?}")))?;
         let (mm, nn, kk) = (m as u32, n as u32, k as u32);

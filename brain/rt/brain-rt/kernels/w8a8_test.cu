@@ -20,8 +20,26 @@ extern "C" __global__ void w8a8_gemm3_bf16_gm2(const int8_t*, const float*, cons
 extern "C" __global__ void w8a8_gemm3b_bf16_gm2(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
 extern "C" __global__ void w8a8_gemm3_bf16_tc(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
 extern "C" __global__ void w8a8_gemm3b_bf16_tc(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
+#define GEMM_DECL(n) extern "C" __global__ void n(const int8_t*, const float*, const int8_t*, const float*, __nv_bfloat16*, unsigned, unsigned, unsigned);
+GEMM_DECL(w8a8_gemm4_bf16)
+#ifdef W8A8_V4_STUDY
+GEMM_DECL(w8a8_gemm4_a) GEMM_DECL(w8a8_gemm4_b) GEMM_DECL(w8a8_gemm4_c) GEMM_DECL(w8a8_gemm4_d)
+GEMM_DECL(w8a8_gemm4_e) GEMM_DECL(w8a8_gemm4_f) GEMM_DECL(w8a8_gemm4_g) GEMM_DECL(w8a8_gemm4_h)
+#endif
 struct Variant { const char* name; gemm_fn fn; int bm, bn, threads, rastm, smem; bool checked; int wcol; int group; };
-static const Variant VARIANTS[] = {{"v2", w8a8_gemm_bf16, 128, 128, 256, 1, 110592, true, 0, 128}, {"v3", w8a8_gemm3_bf16_gm2, 128, 128, 256, 1, 113664, true, 0, 128}, {"v3b", w8a8_gemm3b_bf16_gm2, 128, 128, 256, 1, 113664, true, 0, 128}, {"v3_tc", w8a8_gemm3_bf16_tc, 128, 128, 256, 1, 113664, false, 0, 128}, {"v3b_tc", w8a8_gemm3b_bf16_tc, 128, 128, 256, 1, 113664, false, 0, 128}};
+static const Variant VARIANTS[] = {{"v2", w8a8_gemm_bf16, 128, 128, 256, 1, 110592, true, 0, 128}, {"v3", w8a8_gemm3_bf16_gm2, 128, 128, 256, 1, 113664, true, 0, 128}, {"v3b", w8a8_gemm3b_bf16_gm2, 128, 128, 256, 1, 113664, true, 0, 128}, {"v3_tc", w8a8_gemm3_bf16_tc, 128, 128, 256, 1, 113664, false, 0, 128}, {"v3b_tc", w8a8_gemm3b_bf16_tc, 128, 128, 256, 1, 113664, false, 0, 128},
+    {"v4", w8a8_gemm4_bf16, 128, 128, 256, 1, 113664, true, 0, 128},
+#ifdef W8A8_V4_STUDY
+    {"v4a", w8a8_gemm4_a, 128, 128, 256, 1, 151552, true, 0, 128},
+    {"v4b", w8a8_gemm4_b, 128, 128, 256, 1, 151552, true, 0, 128},
+    {"v4c", w8a8_gemm4_c, 128, 128, 256, 1, 151552, true, 0, 128},
+    {"v4d", w8a8_gemm4_d, 128, 128, 256, 1, 113664, true, 0, 128},
+    {"v4e", w8a8_gemm4_e, 128, 128, 256, 1, 151552, false, 0, 128},
+    {"v4f", w8a8_gemm4_f, 128, 128, 256, 1, 113664, false, 0, 128},
+    {"v4g", w8a8_gemm4_g, 128, 128, 256, 1, 151552, false, 0, 128},
+    {"v4h", w8a8_gemm4_h, 128, 128, 256, 1, 113664, true, 0, 128},
+#endif
+};
 extern "C" __global__ void w8t_to_s8(const uint8_t*, int8_t*, unsigned, unsigned);
 
 #define CK(x) do { cudaError_t e = (x); if (e != cudaSuccess) { printf("CUDA error %s at %d\n", cudaGetErrorString(e), __LINE__); return 1; } } while (0)
@@ -164,7 +182,7 @@ int main(int argc, char** argv) {
             }
             refs[s] = ref; refsc[s] = refc; refs2[s] = ref2;
         }
-        char vbuf[512]; vbuf[0] = 0;
+        char vbuf[4096]; vbuf[0] = 0;
         for (const Variant& v : VARIANTS) {
             cudaMemset(dout, 0, (size_t)M * N * 2);
             cudaFuncSetAttribute((const void*)v.fn, cudaFuncAttributeMaxDynamicSharedMemorySize, v.smem);
