@@ -311,6 +311,23 @@ impl AdaRmsNorm {
         let normed = x.broadcast_div(&rms)?.broadcast_mul(&(scale + 1.0)?)?.broadcast_add(&shift)?;
         Ok((normed.to_dtype(dtype)?, gate.to_dtype(dtype)?))
     }
+
+    /// `gated_residual(x, y, Some(gate))` then `forward` of the sum, as one kernel (`crate::glue`): (sum, normed, gate),
+    /// meant to be byte-identical to the pair on the GPU (CUDA test); None where the fused kernel does not apply, and
+    /// then the caller runs the pair, whatever it does with the input.
+    pub fn forward_residual(&self, x: &Tensor, y: &Tensor, gate: &Tensor, cond: &Tensor) -> Result<Option<(Tensor, Tensor, Tensor)>> {
+        if cond.rank() != 2
+            || !crate::glue::fits(x, y, gate)
+            || cond.dim(0)? != x.dim(0)?
+            || std::env::var_os("BRAIN_UNFUSED_ADARMS").is_some()
+        {
+            return Ok(None);
+        }
+        let m = self.dense.forward(cond)?.contiguous()?;
+        let next_gate = m.narrow(D::Minus1, 2 * self.dim, self.dim)?.unsqueeze(1)?.contiguous()?;
+        let (sum, normed) = crate::glue::gated_residual_ada_rms_norm_bf16(x, y, gate, &m, self.eps as f32)?;
+        Ok(Some((sum, normed, next_gate)))
+    }
 }
 
 /// A Gemma norm, plain (PaliGemma) or adaptive (action expert).
@@ -448,7 +465,22 @@ impl GemmaDecoderLayer {
 
     /// Output projection, gated residual, post-attention norm, MLP, gated residual.
     pub fn finish(&self, x: &Tensor, att: &Tensor, gate: Option<&Tensor>, cond: Option<&Tensor>) -> Result<Tensor> {
-        let x = gated_residual(x, &self.o_proj.forward(att)?, gate)?;
+        self.finish_with(x, att, gate, cond, crate::glue::enabled())
+    }
+
+    /// `finish` with the glue fusion (`crate::glue`, `BRAIN_FUSE_GLUE`) on or off as `glue` says, so one process can
+    /// run both (the flag itself is read once per process).
+    pub fn finish_with(&self, x: &Tensor, att: &Tensor, gate: Option<&Tensor>, cond: Option<&Tensor>, glue: bool) -> Result<Tensor> {
+        let y = self.o_proj.forward(att)?;
+        // Glue only for a dense MLP. A W8A8 MLP (#98's `BRAIN_EXPERT_A8=1`; or `BRAIN_EXPERT_DEQUANT_ONCE=0` with
+        // `BRAIN_W8A8=1`) is left to the unfused path, where #98's norm packs its int8 input: that path wins, whichever
+        // PR merges first.
+        if let (true, Norm::Ada(n), Some(g), Some(c), None) = (glue, &self.post_attention_layernorm, gate, cond, self.mlp.w8a8_rot()) {
+            if let Some((x, h, g)) = n.forward_residual(x, &y, g, c)? {
+                return gated_residual(&x, &self.mlp.forward(&h)?, Some(&g));
+            }
+        }
+        let x = gated_residual(x, &y, gate)?;
         if let (Norm::Plain(n), None, Some(rot)) = (&self.post_attention_layernorm, cond, self.mlp.w8a8_rot()) {
             if crate::fused::half16(&x) {
                 let (b, t, _) = x.dims3()?;
