@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+runs/
+train_data/
+suites/
+*.mp4
+*.mkv
+*.avi
+*.pt
+*.pth
+*.safetensors
+*.onnx
+*.hdf5
+*.h5
+*.parquet

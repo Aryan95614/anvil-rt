@@ -1,0 +1,1001 @@
+case_id,set,category,suite,sub_suite,task_id,task,change,layout,chore,question_type,seen_before,status,runnable_today
+behavior1k:dev:slot000,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot001,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot002,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot003,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot004,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot005,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot006,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot007,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot008,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot009,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot010,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot011,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot012,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot013,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot014,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot015,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot016,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot017,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot018,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot019,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot020,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot021,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot022,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot023,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot024,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot025,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot026,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot027,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot028,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot029,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot030,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot031,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot032,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot033,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot034,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot035,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot036,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot037,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot038,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot039,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot040,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot041,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot042,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot043,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot044,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot045,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot046,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot047,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot048,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot049,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot050,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot051,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot052,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot053,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot054,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot055,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot056,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot057,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot058,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot059,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot060,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot061,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot062,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot063,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot064,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot065,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot066,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot067,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot068,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot069,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot070,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot071,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot072,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot073,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot074,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot075,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot076,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot077,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot078,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot079,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot080,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot081,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot082,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot083,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot084,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot085,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot086,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot087,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot088,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot089,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot090,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot091,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot092,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot093,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot094,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot095,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot096,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot097,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot098,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+behavior1k:dev:slot099,anvilbench_dev,cross_robot_and_whole_home,behavior1k,PENDING,,PENDING,PENDING,,unsorted,different robot body / whole-home,unknown,reserved,no
+libero:dev:libero_10-t0-none-l0,anvilbench_dev,core_and_long,libero,libero_10,0,put both the alphabet soup and the tomato sauce in the basket,none,0,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t0-none-l1,anvilbench_dev,core_and_long,libero,libero_10,0,put both the alphabet soup and the tomato sauce in the basket,none,1,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t0-none-l2,anvilbench_dev,core_and_long,libero,libero_10,0,put both the alphabet soup and the tomato sauce in the basket,none,2,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t0-none-l3,anvilbench_dev,core_and_long,libero,libero_10,0,put both the alphabet soup and the tomato sauce in the basket,none,3,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t0-none-l4,anvilbench_dev,core_and_long,libero,libero_10,0,put both the alphabet soup and the tomato sauce in the basket,none,4,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t1-none-l0,anvilbench_dev,core_and_long,libero,libero_10,1,put both the cream cheese box and the butter in the basket,none,0,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t1-none-l1,anvilbench_dev,core_and_long,libero,libero_10,1,put both the cream cheese box and the butter in the basket,none,1,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t1-none-l2,anvilbench_dev,core_and_long,libero,libero_10,1,put both the cream cheese box and the butter in the basket,none,2,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t1-none-l3,anvilbench_dev,core_and_long,libero,libero_10,1,put both the cream cheese box and the butter in the basket,none,3,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t1-none-l4,anvilbench_dev,core_and_long,libero,libero_10,1,put both the cream cheese box and the butter in the basket,none,4,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t2-none-l0,anvilbench_dev,core_and_long,libero,libero_10,2,turn on the stove and put the moka pot on it,none,0,coffee and cooking,long jobs,yes,picked,yes
+libero:dev:libero_10-t2-none-l1,anvilbench_dev,core_and_long,libero,libero_10,2,turn on the stove and put the moka pot on it,none,1,coffee and cooking,long jobs,yes,picked,yes
+libero:dev:libero_10-t2-none-l2,anvilbench_dev,core_and_long,libero,libero_10,2,turn on the stove and put the moka pot on it,none,2,coffee and cooking,long jobs,yes,picked,yes
+libero:dev:libero_10-t2-none-l3,anvilbench_dev,core_and_long,libero,libero_10,2,turn on the stove and put the moka pot on it,none,3,coffee and cooking,long jobs,yes,picked,yes
+libero:dev:libero_10-t2-none-l4,anvilbench_dev,core_and_long,libero,libero_10,2,turn on the stove and put the moka pot on it,none,4,coffee and cooking,long jobs,yes,picked,yes
+libero:dev:libero_10-t3-none-l0,anvilbench_dev,core_and_long,libero,libero_10,3,put the black bowl in the bottom drawer of the cabinet and close it,none,0,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t3-none-l1,anvilbench_dev,core_and_long,libero,libero_10,3,put the black bowl in the bottom drawer of the cabinet and close it,none,1,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t3-none-l2,anvilbench_dev,core_and_long,libero,libero_10,3,put the black bowl in the bottom drawer of the cabinet and close it,none,2,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t3-none-l3,anvilbench_dev,core_and_long,libero,libero_10,3,put the black bowl in the bottom drawer of the cabinet and close it,none,3,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t3-none-l4,anvilbench_dev,core_and_long,libero,libero_10,3,put the black bowl in the bottom drawer of the cabinet and close it,none,4,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t4-none-l0,anvilbench_dev,core_and_long,libero,libero_10,4,put the white mug on the left plate and put the yellow and white mug on the right plate,none,0,table setting and bussing,long jobs,yes,picked,yes
+libero:dev:libero_10-t4-none-l1,anvilbench_dev,core_and_long,libero,libero_10,4,put the white mug on the left plate and put the yellow and white mug on the right plate,none,1,table setting and bussing,long jobs,yes,picked,yes
+libero:dev:libero_10-t4-none-l2,anvilbench_dev,core_and_long,libero,libero_10,4,put the white mug on the left plate and put the yellow and white mug on the right plate,none,2,table setting and bussing,long jobs,yes,picked,yes
+libero:dev:libero_10-t4-none-l3,anvilbench_dev,core_and_long,libero,libero_10,4,put the white mug on the left plate and put the yellow and white mug on the right plate,none,3,table setting and bussing,long jobs,yes,picked,yes
+libero:dev:libero_10-t4-none-l4,anvilbench_dev,core_and_long,libero,libero_10,4,put the white mug on the left plate and put the yellow and white mug on the right plate,none,4,table setting and bussing,long jobs,yes,picked,yes
+libero:dev:libero_10-t5-none-l0,anvilbench_dev,core_and_long,libero,libero_10,5,pick up the book and place it in the back compartment of the caddy,none,0,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t5-none-l1,anvilbench_dev,core_and_long,libero,libero_10,5,pick up the book and place it in the back compartment of the caddy,none,1,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t5-none-l2,anvilbench_dev,core_and_long,libero,libero_10,5,pick up the book and place it in the back compartment of the caddy,none,2,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t5-none-l3,anvilbench_dev,core_and_long,libero,libero_10,5,pick up the book and place it in the back compartment of the caddy,none,3,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t5-none-l4,anvilbench_dev,core_and_long,libero,libero_10,5,pick up the book and place it in the back compartment of the caddy,none,4,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t6-none-l0,anvilbench_dev,core_and_long,libero,libero_10,6,put the white mug on the plate and put the chocolate pudding to the right of the plate,none,0,table setting and bussing,long jobs,yes,picked,yes
+libero:dev:libero_10-t6-none-l1,anvilbench_dev,core_and_long,libero,libero_10,6,put the white mug on the plate and put the chocolate pudding to the right of the plate,none,1,table setting and bussing,long jobs,yes,picked,yes
+libero:dev:libero_10-t6-none-l2,anvilbench_dev,core_and_long,libero,libero_10,6,put the white mug on the plate and put the chocolate pudding to the right of the plate,none,2,table setting and bussing,long jobs,yes,picked,yes
+libero:dev:libero_10-t6-none-l3,anvilbench_dev,core_and_long,libero,libero_10,6,put the white mug on the plate and put the chocolate pudding to the right of the plate,none,3,table setting and bussing,long jobs,yes,picked,yes
+libero:dev:libero_10-t6-none-l4,anvilbench_dev,core_and_long,libero,libero_10,6,put the white mug on the plate and put the chocolate pudding to the right of the plate,none,4,table setting and bussing,long jobs,yes,picked,yes
+libero:dev:libero_10-t7-none-l0,anvilbench_dev,core_and_long,libero,libero_10,7,put both the alphabet soup and the cream cheese box in the basket,none,0,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t7-none-l1,anvilbench_dev,core_and_long,libero,libero_10,7,put both the alphabet soup and the cream cheese box in the basket,none,1,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t7-none-l2,anvilbench_dev,core_and_long,libero,libero_10,7,put both the alphabet soup and the cream cheese box in the basket,none,2,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t7-none-l3,anvilbench_dev,core_and_long,libero,libero_10,7,put both the alphabet soup and the cream cheese box in the basket,none,3,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t7-none-l4,anvilbench_dev,core_and_long,libero,libero_10,7,put both the alphabet soup and the cream cheese box in the basket,none,4,bagging groceries,long jobs,yes,picked,yes
+libero:dev:libero_10-t8-none-l0,anvilbench_dev,core_and_long,libero,libero_10,8,put both moka pots on the stove,none,0,coffee and cooking,long jobs,yes,picked,yes
+libero:dev:libero_10-t8-none-l1,anvilbench_dev,core_and_long,libero,libero_10,8,put both moka pots on the stove,none,1,coffee and cooking,long jobs,yes,picked,yes
+libero:dev:libero_10-t8-none-l2,anvilbench_dev,core_and_long,libero,libero_10,8,put both moka pots on the stove,none,2,coffee and cooking,long jobs,yes,picked,yes
+libero:dev:libero_10-t8-none-l3,anvilbench_dev,core_and_long,libero,libero_10,8,put both moka pots on the stove,none,3,coffee and cooking,long jobs,yes,picked,yes
+libero:dev:libero_10-t8-none-l4,anvilbench_dev,core_and_long,libero,libero_10,8,put both moka pots on the stove,none,4,coffee and cooking,long jobs,yes,picked,yes
+libero:dev:libero_10-t9-none-l0,anvilbench_dev,core_and_long,libero,libero_10,9,put the yellow and white mug in the microwave and close it,none,0,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t9-none-l1,anvilbench_dev,core_and_long,libero,libero_10,9,put the yellow and white mug in the microwave and close it,none,1,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t9-none-l2,anvilbench_dev,core_and_long,libero,libero_10,9,put the yellow and white mug in the microwave and close it,none,2,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t9-none-l3,anvilbench_dev,core_and_long,libero,libero_10,9,put the yellow and white mug in the microwave and close it,none,3,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_10-t9-none-l4,anvilbench_dev,core_and_long,libero,libero_10,9,put the yellow and white mug in the microwave and close it,none,4,putting things away,long jobs,yes,picked,yes
+libero:dev:libero_goal-t0-none-l0,anvilbench_dev,core_and_long,libero,libero_goal,0,open the middle drawer of the cabinet,none,0,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t0-none-l1,anvilbench_dev,core_and_long,libero,libero_goal,0,open the middle drawer of the cabinet,none,1,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t0-none-l2,anvilbench_dev,core_and_long,libero,libero_goal,0,open the middle drawer of the cabinet,none,2,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t0-none-l3,anvilbench_dev,core_and_long,libero,libero_goal,0,open the middle drawer of the cabinet,none,3,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t0-none-l4,anvilbench_dev,core_and_long,libero,libero_goal,0,open the middle drawer of the cabinet,none,4,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t1-none-l0,anvilbench_dev,core_and_long,libero,libero_goal,1,put the bowl on the stove,none,0,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t1-none-l1,anvilbench_dev,core_and_long,libero,libero_goal,1,put the bowl on the stove,none,1,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t1-none-l2,anvilbench_dev,core_and_long,libero,libero_goal,1,put the bowl on the stove,none,2,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t1-none-l3,anvilbench_dev,core_and_long,libero,libero_goal,1,put the bowl on the stove,none,3,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t1-none-l4,anvilbench_dev,core_and_long,libero,libero_goal,1,put the bowl on the stove,none,4,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t2-none-l0,anvilbench_dev,core_and_long,libero,libero_goal,2,put the wine bottle on top of the cabinet,none,0,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t2-none-l1,anvilbench_dev,core_and_long,libero,libero_goal,2,put the wine bottle on top of the cabinet,none,1,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t2-none-l2,anvilbench_dev,core_and_long,libero,libero_goal,2,put the wine bottle on top of the cabinet,none,2,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t2-none-l3,anvilbench_dev,core_and_long,libero,libero_goal,2,put the wine bottle on top of the cabinet,none,3,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t2-none-l4,anvilbench_dev,core_and_long,libero,libero_goal,2,put the wine bottle on top of the cabinet,none,4,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t3-none-l0,anvilbench_dev,core_and_long,libero,libero_goal,3,open the top drawer and put the bowl inside,none,0,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t3-none-l1,anvilbench_dev,core_and_long,libero,libero_goal,3,open the top drawer and put the bowl inside,none,1,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t3-none-l2,anvilbench_dev,core_and_long,libero,libero_goal,3,open the top drawer and put the bowl inside,none,2,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t3-none-l3,anvilbench_dev,core_and_long,libero,libero_goal,3,open the top drawer and put the bowl inside,none,3,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t3-none-l4,anvilbench_dev,core_and_long,libero,libero_goal,3,open the top drawer and put the bowl inside,none,4,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t4-none-l0,anvilbench_dev,core_and_long,libero,libero_goal,4,put the bowl on top of the cabinet,none,0,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t4-none-l1,anvilbench_dev,core_and_long,libero,libero_goal,4,put the bowl on top of the cabinet,none,1,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t4-none-l2,anvilbench_dev,core_and_long,libero,libero_goal,4,put the bowl on top of the cabinet,none,2,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t4-none-l3,anvilbench_dev,core_and_long,libero,libero_goal,4,put the bowl on top of the cabinet,none,3,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t4-none-l4,anvilbench_dev,core_and_long,libero,libero_goal,4,put the bowl on top of the cabinet,none,4,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t5-none-l0,anvilbench_dev,core_and_long,libero,libero_goal,5,push the plate to the front of the stove,none,0,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t5-none-l1,anvilbench_dev,core_and_long,libero,libero_goal,5,push the plate to the front of the stove,none,1,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t5-none-l2,anvilbench_dev,core_and_long,libero,libero_goal,5,push the plate to the front of the stove,none,2,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t5-none-l3,anvilbench_dev,core_and_long,libero,libero_goal,5,push the plate to the front of the stove,none,3,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t5-none-l4,anvilbench_dev,core_and_long,libero,libero_goal,5,push the plate to the front of the stove,none,4,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t6-none-l0,anvilbench_dev,core_and_long,libero,libero_goal,6,put the cream cheese in the bowl,none,0,table setting and bussing,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t6-none-l1,anvilbench_dev,core_and_long,libero,libero_goal,6,put the cream cheese in the bowl,none,1,table setting and bussing,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t6-none-l2,anvilbench_dev,core_and_long,libero,libero_goal,6,put the cream cheese in the bowl,none,2,table setting and bussing,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t6-none-l3,anvilbench_dev,core_and_long,libero,libero_goal,6,put the cream cheese in the bowl,none,3,table setting and bussing,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t6-none-l4,anvilbench_dev,core_and_long,libero,libero_goal,6,put the cream cheese in the bowl,none,4,table setting and bussing,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t7-none-l0,anvilbench_dev,core_and_long,libero,libero_goal,7,turn on the stove,none,0,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t7-none-l1,anvilbench_dev,core_and_long,libero,libero_goal,7,turn on the stove,none,1,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t7-none-l2,anvilbench_dev,core_and_long,libero,libero_goal,7,turn on the stove,none,2,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t7-none-l3,anvilbench_dev,core_and_long,libero,libero_goal,7,turn on the stove,none,3,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t7-none-l4,anvilbench_dev,core_and_long,libero,libero_goal,7,turn on the stove,none,4,coffee and cooking,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t8-none-l0,anvilbench_dev,core_and_long,libero,libero_goal,8,put the bowl on the plate,none,0,table setting and bussing,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t8-none-l1,anvilbench_dev,core_and_long,libero,libero_goal,8,put the bowl on the plate,none,1,table setting and bussing,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t8-none-l2,anvilbench_dev,core_and_long,libero,libero_goal,8,put the bowl on the plate,none,2,table setting and bussing,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t8-none-l3,anvilbench_dev,core_and_long,libero,libero_goal,8,put the bowl on the plate,none,3,table setting and bussing,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t8-none-l4,anvilbench_dev,core_and_long,libero,libero_goal,8,put the bowl on the plate,none,4,table setting and bussing,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t9-none-l0,anvilbench_dev,core_and_long,libero,libero_goal,9,put the wine bottle on the rack,none,0,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t9-none-l1,anvilbench_dev,core_and_long,libero,libero_goal,9,put the wine bottle on the rack,none,1,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t9-none-l2,anvilbench_dev,core_and_long,libero,libero_goal,9,put the wine bottle on the rack,none,2,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t9-none-l3,anvilbench_dev,core_and_long,libero,libero_goal,9,put the wine bottle on the rack,none,3,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_goal-t9-none-l4,anvilbench_dev,core_and_long,libero,libero_goal,9,put the wine bottle on the rack,none,4,putting things away,"trained task, normal scene; follows instructions",no,picked,yes
+libero:dev:libero_object-t0-none-l0,anvilbench_dev,core_and_long,libero,libero_object,0,pick up the alphabet soup and place it in the basket,none,0,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t0-none-l1,anvilbench_dev,core_and_long,libero,libero_object,0,pick up the alphabet soup and place it in the basket,none,1,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t0-none-l2,anvilbench_dev,core_and_long,libero,libero_object,0,pick up the alphabet soup and place it in the basket,none,2,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t0-none-l3,anvilbench_dev,core_and_long,libero,libero_object,0,pick up the alphabet soup and place it in the basket,none,3,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t0-none-l4,anvilbench_dev,core_and_long,libero,libero_object,0,pick up the alphabet soup and place it in the basket,none,4,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t1-none-l0,anvilbench_dev,core_and_long,libero,libero_object,1,pick up the cream cheese and place it in the basket,none,0,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t1-none-l1,anvilbench_dev,core_and_long,libero,libero_object,1,pick up the cream cheese and place it in the basket,none,1,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t1-none-l2,anvilbench_dev,core_and_long,libero,libero_object,1,pick up the cream cheese and place it in the basket,none,2,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t1-none-l3,anvilbench_dev,core_and_long,libero,libero_object,1,pick up the cream cheese and place it in the basket,none,3,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t1-none-l4,anvilbench_dev,core_and_long,libero,libero_object,1,pick up the cream cheese and place it in the basket,none,4,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t2-none-l0,anvilbench_dev,core_and_long,libero,libero_object,2,pick up the salad dressing and place it in the basket,none,0,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t2-none-l1,anvilbench_dev,core_and_long,libero,libero_object,2,pick up the salad dressing and place it in the basket,none,1,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t2-none-l2,anvilbench_dev,core_and_long,libero,libero_object,2,pick up the salad dressing and place it in the basket,none,2,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t2-none-l3,anvilbench_dev,core_and_long,libero,libero_object,2,pick up the salad dressing and place it in the basket,none,3,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t2-none-l4,anvilbench_dev,core_and_long,libero,libero_object,2,pick up the salad dressing and place it in the basket,none,4,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t3-none-l0,anvilbench_dev,core_and_long,libero,libero_object,3,pick up the bbq sauce and place it in the basket,none,0,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t3-none-l1,anvilbench_dev,core_and_long,libero,libero_object,3,pick up the bbq sauce and place it in the basket,none,1,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t3-none-l2,anvilbench_dev,core_and_long,libero,libero_object,3,pick up the bbq sauce and place it in the basket,none,2,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t3-none-l3,anvilbench_dev,core_and_long,libero,libero_object,3,pick up the bbq sauce and place it in the basket,none,3,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t3-none-l4,anvilbench_dev,core_and_long,libero,libero_object,3,pick up the bbq sauce and place it in the basket,none,4,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t4-none-l0,anvilbench_dev,core_and_long,libero,libero_object,4,pick up the ketchup and place it in the basket,none,0,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t4-none-l1,anvilbench_dev,core_and_long,libero,libero_object,4,pick up the ketchup and place it in the basket,none,1,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t4-none-l2,anvilbench_dev,core_and_long,libero,libero_object,4,pick up the ketchup and place it in the basket,none,2,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t4-none-l3,anvilbench_dev,core_and_long,libero,libero_object,4,pick up the ketchup and place it in the basket,none,3,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t4-none-l4,anvilbench_dev,core_and_long,libero,libero_object,4,pick up the ketchup and place it in the basket,none,4,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t5-none-l0,anvilbench_dev,core_and_long,libero,libero_object,5,pick up the tomato sauce and place it in the basket,none,0,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t5-none-l1,anvilbench_dev,core_and_long,libero,libero_object,5,pick up the tomato sauce and place it in the basket,none,1,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t5-none-l2,anvilbench_dev,core_and_long,libero,libero_object,5,pick up the tomato sauce and place it in the basket,none,2,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t5-none-l3,anvilbench_dev,core_and_long,libero,libero_object,5,pick up the tomato sauce and place it in the basket,none,3,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t5-none-l4,anvilbench_dev,core_and_long,libero,libero_object,5,pick up the tomato sauce and place it in the basket,none,4,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t6-none-l0,anvilbench_dev,core_and_long,libero,libero_object,6,pick up the butter and place it in the basket,none,0,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t6-none-l1,anvilbench_dev,core_and_long,libero,libero_object,6,pick up the butter and place it in the basket,none,1,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t6-none-l2,anvilbench_dev,core_and_long,libero,libero_object,6,pick up the butter and place it in the basket,none,2,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t6-none-l3,anvilbench_dev,core_and_long,libero,libero_object,6,pick up the butter and place it in the basket,none,3,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t6-none-l4,anvilbench_dev,core_and_long,libero,libero_object,6,pick up the butter and place it in the basket,none,4,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t7-none-l0,anvilbench_dev,core_and_long,libero,libero_object,7,pick up the milk and place it in the basket,none,0,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t7-none-l1,anvilbench_dev,core_and_long,libero,libero_object,7,pick up the milk and place it in the basket,none,1,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t7-none-l2,anvilbench_dev,core_and_long,libero,libero_object,7,pick up the milk and place it in the basket,none,2,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t7-none-l3,anvilbench_dev,core_and_long,libero,libero_object,7,pick up the milk and place it in the basket,none,3,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t7-none-l4,anvilbench_dev,core_and_long,libero,libero_object,7,pick up the milk and place it in the basket,none,4,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t8-none-l0,anvilbench_dev,core_and_long,libero,libero_object,8,pick up the chocolate pudding and place it in the basket,none,0,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t8-none-l1,anvilbench_dev,core_and_long,libero,libero_object,8,pick up the chocolate pudding and place it in the basket,none,1,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t8-none-l2,anvilbench_dev,core_and_long,libero,libero_object,8,pick up the chocolate pudding and place it in the basket,none,2,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t8-none-l3,anvilbench_dev,core_and_long,libero,libero_object,8,pick up the chocolate pudding and place it in the basket,none,3,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t8-none-l4,anvilbench_dev,core_and_long,libero,libero_object,8,pick up the chocolate pudding and place it in the basket,none,4,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t9-none-l0,anvilbench_dev,core_and_long,libero,libero_object,9,pick up the orange juice and place it in the basket,none,0,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t9-none-l1,anvilbench_dev,core_and_long,libero,libero_object,9,pick up the orange juice and place it in the basket,none,1,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t9-none-l2,anvilbench_dev,core_and_long,libero,libero_object,9,pick up the orange juice and place it in the basket,none,2,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t9-none-l3,anvilbench_dev,core_and_long,libero,libero_object,9,pick up the orange juice and place it in the basket,none,3,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_object-t9-none-l4,anvilbench_dev,core_and_long,libero,libero_object,9,pick up the orange juice and place it in the basket,none,4,bagging groceries,"trained task, normal scene",no,picked,yes
+libero:dev:libero_spatial-t0-none-l0,anvilbench_dev,core_and_long,libero,libero_spatial,0,pick up the black bowl between the plate and the ramekin and place it on the plate,none,0,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t0-none-l1,anvilbench_dev,core_and_long,libero,libero_spatial,0,pick up the black bowl between the plate and the ramekin and place it on the plate,none,1,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t0-none-l2,anvilbench_dev,core_and_long,libero,libero_spatial,0,pick up the black bowl between the plate and the ramekin and place it on the plate,none,2,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t0-none-l3,anvilbench_dev,core_and_long,libero,libero_spatial,0,pick up the black bowl between the plate and the ramekin and place it on the plate,none,3,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t0-none-l4,anvilbench_dev,core_and_long,libero,libero_spatial,0,pick up the black bowl between the plate and the ramekin and place it on the plate,none,4,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t1-none-l0,anvilbench_dev,core_and_long,libero,libero_spatial,1,pick up the black bowl next to the ramekin and place it on the plate,none,0,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t1-none-l1,anvilbench_dev,core_and_long,libero,libero_spatial,1,pick up the black bowl next to the ramekin and place it on the plate,none,1,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t1-none-l2,anvilbench_dev,core_and_long,libero,libero_spatial,1,pick up the black bowl next to the ramekin and place it on the plate,none,2,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t1-none-l3,anvilbench_dev,core_and_long,libero,libero_spatial,1,pick up the black bowl next to the ramekin and place it on the plate,none,3,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t1-none-l4,anvilbench_dev,core_and_long,libero,libero_spatial,1,pick up the black bowl next to the ramekin and place it on the plate,none,4,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t2-none-l0,anvilbench_dev,core_and_long,libero,libero_spatial,2,pick up the black bowl from table center and place it on the plate,none,0,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t2-none-l1,anvilbench_dev,core_and_long,libero,libero_spatial,2,pick up the black bowl from table center and place it on the plate,none,1,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t2-none-l2,anvilbench_dev,core_and_long,libero,libero_spatial,2,pick up the black bowl from table center and place it on the plate,none,2,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t2-none-l3,anvilbench_dev,core_and_long,libero,libero_spatial,2,pick up the black bowl from table center and place it on the plate,none,3,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t2-none-l4,anvilbench_dev,core_and_long,libero,libero_spatial,2,pick up the black bowl from table center and place it on the plate,none,4,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t3-none-l0,anvilbench_dev,core_and_long,libero,libero_spatial,3,pick up the black bowl on the cookie box and place it on the plate,none,0,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t3-none-l1,anvilbench_dev,core_and_long,libero,libero_spatial,3,pick up the black bowl on the cookie box and place it on the plate,none,1,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t3-none-l2,anvilbench_dev,core_and_long,libero,libero_spatial,3,pick up the black bowl on the cookie box and place it on the plate,none,2,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t3-none-l3,anvilbench_dev,core_and_long,libero,libero_spatial,3,pick up the black bowl on the cookie box and place it on the plate,none,3,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t3-none-l4,anvilbench_dev,core_and_long,libero,libero_spatial,3,pick up the black bowl on the cookie box and place it on the plate,none,4,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t4-none-l0,anvilbench_dev,core_and_long,libero,libero_spatial,4,pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate,none,0,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t4-none-l1,anvilbench_dev,core_and_long,libero,libero_spatial,4,pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate,none,1,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t4-none-l2,anvilbench_dev,core_and_long,libero,libero_spatial,4,pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate,none,2,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t4-none-l3,anvilbench_dev,core_and_long,libero,libero_spatial,4,pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate,none,3,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t4-none-l4,anvilbench_dev,core_and_long,libero,libero_spatial,4,pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate,none,4,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t5-none-l0,anvilbench_dev,core_and_long,libero,libero_spatial,5,pick up the black bowl on the ramekin and place it on the plate,none,0,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t5-none-l1,anvilbench_dev,core_and_long,libero,libero_spatial,5,pick up the black bowl on the ramekin and place it on the plate,none,1,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t5-none-l2,anvilbench_dev,core_and_long,libero,libero_spatial,5,pick up the black bowl on the ramekin and place it on the plate,none,2,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t5-none-l3,anvilbench_dev,core_and_long,libero,libero_spatial,5,pick up the black bowl on the ramekin and place it on the plate,none,3,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t5-none-l4,anvilbench_dev,core_and_long,libero,libero_spatial,5,pick up the black bowl on the ramekin and place it on the plate,none,4,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t6-none-l0,anvilbench_dev,core_and_long,libero,libero_spatial,6,pick up the black bowl next to the cookie box and place it on the plate,none,0,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t6-none-l1,anvilbench_dev,core_and_long,libero,libero_spatial,6,pick up the black bowl next to the cookie box and place it on the plate,none,1,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t6-none-l2,anvilbench_dev,core_and_long,libero,libero_spatial,6,pick up the black bowl next to the cookie box and place it on the plate,none,2,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t6-none-l3,anvilbench_dev,core_and_long,libero,libero_spatial,6,pick up the black bowl next to the cookie box and place it on the plate,none,3,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t6-none-l4,anvilbench_dev,core_and_long,libero,libero_spatial,6,pick up the black bowl next to the cookie box and place it on the plate,none,4,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t7-none-l0,anvilbench_dev,core_and_long,libero,libero_spatial,7,pick up the black bowl on the stove and place it on the plate,none,0,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t7-none-l1,anvilbench_dev,core_and_long,libero,libero_spatial,7,pick up the black bowl on the stove and place it on the plate,none,1,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t7-none-l2,anvilbench_dev,core_and_long,libero,libero_spatial,7,pick up the black bowl on the stove and place it on the plate,none,2,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t7-none-l3,anvilbench_dev,core_and_long,libero,libero_spatial,7,pick up the black bowl on the stove and place it on the plate,none,3,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t7-none-l4,anvilbench_dev,core_and_long,libero,libero_spatial,7,pick up the black bowl on the stove and place it on the plate,none,4,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t8-none-l0,anvilbench_dev,core_and_long,libero,libero_spatial,8,pick up the black bowl next to the plate and place it on the plate,none,0,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t8-none-l1,anvilbench_dev,core_and_long,libero,libero_spatial,8,pick up the black bowl next to the plate and place it on the plate,none,1,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t8-none-l2,anvilbench_dev,core_and_long,libero,libero_spatial,8,pick up the black bowl next to the plate and place it on the plate,none,2,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t8-none-l3,anvilbench_dev,core_and_long,libero,libero_spatial,8,pick up the black bowl next to the plate and place it on the plate,none,3,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t8-none-l4,anvilbench_dev,core_and_long,libero,libero_spatial,8,pick up the black bowl next to the plate and place it on the plate,none,4,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t9-none-l0,anvilbench_dev,core_and_long,libero,libero_spatial,9,pick up the black bowl on the wooden cabinet and place it on the plate,none,0,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t9-none-l1,anvilbench_dev,core_and_long,libero,libero_spatial,9,pick up the black bowl on the wooden cabinet and place it on the plate,none,1,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t9-none-l2,anvilbench_dev,core_and_long,libero,libero_spatial,9,pick up the black bowl on the wooden cabinet and place it on the plate,none,2,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t9-none-l3,anvilbench_dev,core_and_long,libero,libero_spatial,9,pick up the black bowl on the wooden cabinet and place it on the plate,none,3,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero:dev:libero_spatial-t9-none-l4,anvilbench_dev,core_and_long,libero,libero_spatial,9,pick up the black bowl on the wooden cabinet and place it on the plate,none,4,table setting and bussing,"trained task, normal scene",yes,picked,yes
+libero_plus:dev:slot000,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot001,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot002,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot003,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot004,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot005,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot006,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot007,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Light Conditions,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot008,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Light Conditions,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot009,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Light Conditions,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot010,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Sensor Noise,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot011,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Sensor Noise,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot012,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_spatial,,PENDING,Sensor Noise,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot013,anvilbench_dev,instruction_following,libero_plus,libero_spatial,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot014,anvilbench_dev,instruction_following,libero_plus,libero_spatial,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot015,anvilbench_dev,instruction_following,libero_plus,libero_spatial,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot016,anvilbench_dev,instruction_following,libero_plus,libero_spatial,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot017,anvilbench_dev,instruction_following,libero_plus,libero_spatial,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot018,anvilbench_dev,instruction_following,libero_plus,libero_spatial,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot019,anvilbench_dev,instruction_following,libero_plus,libero_spatial,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot020,anvilbench_dev,instruction_following,libero_plus,libero_spatial,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot021,anvilbench_dev,instruction_following,libero_plus,libero_spatial,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot022,anvilbench_dev,instruction_following,libero_plus,libero_spatial,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot023,anvilbench_dev,instruction_following,libero_plus,libero_spatial,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot024,anvilbench_dev,instruction_following,libero_plus,libero_spatial,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot025,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot026,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot027,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot028,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot029,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot030,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot031,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot032,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot033,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot034,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot035,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot036,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot037,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot038,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot039,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot040,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot041,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot042,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot043,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot044,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot045,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot046,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot047,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot048,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot049,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_spatial,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot050,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot051,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot052,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot053,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot054,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot055,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot056,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot057,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Light Conditions,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot058,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Light Conditions,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot059,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Light Conditions,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot060,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Sensor Noise,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot061,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Sensor Noise,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot062,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_object,,PENDING,Sensor Noise,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot063,anvilbench_dev,instruction_following,libero_plus,libero_object,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot064,anvilbench_dev,instruction_following,libero_plus,libero_object,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot065,anvilbench_dev,instruction_following,libero_plus,libero_object,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot066,anvilbench_dev,instruction_following,libero_plus,libero_object,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot067,anvilbench_dev,instruction_following,libero_plus,libero_object,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot068,anvilbench_dev,instruction_following,libero_plus,libero_object,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot069,anvilbench_dev,instruction_following,libero_plus,libero_object,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot070,anvilbench_dev,instruction_following,libero_plus,libero_object,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot071,anvilbench_dev,instruction_following,libero_plus,libero_object,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot072,anvilbench_dev,instruction_following,libero_plus,libero_object,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot073,anvilbench_dev,instruction_following,libero_plus,libero_object,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot074,anvilbench_dev,instruction_following,libero_plus,libero_object,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot075,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot076,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot077,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot078,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot079,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot080,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot081,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot082,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot083,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot084,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot085,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot086,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot087,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot088,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot089,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot090,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot091,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot092,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot093,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot094,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot095,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot096,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot097,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot098,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot099,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_object,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot100,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_goal,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot101,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_goal,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot102,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_goal,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot103,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_goal,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot104,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_goal,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot105,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_goal,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot106,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_goal,,PENDING,Light Conditions,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot107,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_goal,,PENDING,Light Conditions,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot108,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_goal,,PENDING,Light Conditions,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot109,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_goal,,PENDING,Sensor Noise,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot110,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_goal,,PENDING,Sensor Noise,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot111,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_goal,,PENDING,Sensor Noise,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot112,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot113,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot114,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot115,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot116,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot117,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot118,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot119,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot120,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot121,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot122,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot123,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot124,anvilbench_dev,instruction_following,libero_plus,libero_goal,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot125,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot126,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot127,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot128,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot129,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot130,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot131,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot132,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot133,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot134,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot135,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot136,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot137,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot138,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot139,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot140,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot141,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot142,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot143,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot144,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot145,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot146,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot147,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot148,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot149,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_goal,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot150,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_10,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot151,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_10,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot152,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_10,,PENDING,Background Textures,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot153,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_10,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot154,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_10,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot155,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_10,,PENDING,Camera Viewpoints,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot156,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_10,,PENDING,Light Conditions,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot157,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_10,,PENDING,Light Conditions,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot158,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_10,,PENDING,Light Conditions,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot159,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_10,,PENDING,Sensor Noise,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot160,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_10,,PENDING,Sensor Noise,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot161,anvilbench_dev,new_scenes_and_visuals,libero_plus,libero_10,,PENDING,Sensor Noise,,unsorted,new scene,unknown,reserved,no
+libero_plus:dev:slot162,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot163,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot164,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot165,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot166,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot167,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot168,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot169,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot170,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot171,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot172,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot173,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot174,anvilbench_dev,instruction_following,libero_plus,libero_10,,PENDING,Language Instructions,,unsorted,follows instructions,unknown,reserved,no
+libero_plus:dev:slot175,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot176,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot177,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot178,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot179,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot180,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot181,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot182,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot183,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot184,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot185,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot186,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Objects Layout,,unsorted,moved objects,unknown,reserved,no
+libero_plus:dev:slot187,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot188,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot189,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot190,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot191,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot192,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot193,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot194,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot195,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot196,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot197,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot198,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_plus:dev:slot199,anvilbench_dev,moved_objects_and_new_tasks,libero_plus,libero_10,,PENDING,Robot Initial States,,unsorted,new start pose,unknown,reserved,no
+libero_pro:dev:libero_10-t0-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_10,0,put both the alphabet soup and the tomato sauce in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t0-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_10,0,put both the alphabet soup and the tomato sauce in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_10-t0-object-l1,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_10,0,put both the alphabet soup and the tomato sauce in the basket,object,1,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_10-t0-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,0,put both the alphabet soup and the tomato sauce in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_10-t0-swap-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,0,put both the alphabet soup and the tomato sauce in the basket,swap,1,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_10-t0-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,0,changed task (slot of: put both the alphabet soup and the tomato sauce in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_10-t1-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_10,1,put both the cream cheese box and the butter in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t1-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_10,1,put both the cream cheese box and the butter in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_10-t1-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,1,put both the cream cheese box and the butter in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_10-t1-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,1,changed task (slot of: put both the cream cheese box and the butter in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_10-t2-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_10,2,turn on the stove and put the moka pot on it,lan,0,coffee and cooking,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t2-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_10,2,turn on the stove and put the moka pot on it,object,0,coffee and cooking,new scene,no,picked,no
+libero_pro:dev:libero_10-t2-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,2,turn on the stove and put the moka pot on it,swap,0,coffee and cooking,moved objects,no,picked,no
+libero_pro:dev:libero_10-t2-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,2,changed task (slot of: turn on the stove and put the moka pot on it),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_10-t3-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_10,3,put the black bowl in the bottom drawer of the cabinet and close it,lan,0,putting things away,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t3-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_10,3,put the black bowl in the bottom drawer of the cabinet and close it,object,0,putting things away,new scene,no,picked,no
+libero_pro:dev:libero_10-t3-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,3,put the black bowl in the bottom drawer of the cabinet and close it,swap,0,putting things away,moved objects,no,picked,no
+libero_pro:dev:libero_10-t3-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,3,changed task (slot of: put the black bowl in the bottom drawer of the cabinet and close it),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_10-t4-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_10,4,put the white mug on the left plate and put the yellow and white mug on the right plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t4-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_10,4,put the white mug on the left plate and put the yellow and white mug on the right plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_10-t4-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,4,put the white mug on the left plate and put the yellow and white mug on the right plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_10-t4-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,4,changed task (slot of: put the white mug on the left plate and put the yellow and white mug on the right plate),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_10-t5-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_10,5,pick up the book and place it in the back compartment of the caddy,lan,0,putting things away,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t5-lan-l1,anvilbench_dev,instruction_following,libero_pro,libero_10,5,pick up the book and place it in the back compartment of the caddy,lan,1,putting things away,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t5-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_10,5,pick up the book and place it in the back compartment of the caddy,object,0,putting things away,new scene,no,picked,no
+libero_pro:dev:libero_10-t5-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,5,pick up the book and place it in the back compartment of the caddy,swap,0,putting things away,moved objects,no,picked,no
+libero_pro:dev:libero_10-t5-swap-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,5,pick up the book and place it in the back compartment of the caddy,swap,1,putting things away,moved objects,no,picked,no
+libero_pro:dev:libero_10-t5-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,5,changed task (slot of: pick up the book and place it in the back compartment of the caddy),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_10-t5-task-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,5,changed task (slot of: pick up the book and place it in the back compartment of the caddy),task,1,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_10-t6-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_10,6,put the white mug on the plate and put the chocolate pudding to the right of the plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t6-lan-l1,anvilbench_dev,instruction_following,libero_pro,libero_10,6,put the white mug on the plate and put the chocolate pudding to the right of the plate,lan,1,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t6-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_10,6,put the white mug on the plate and put the chocolate pudding to the right of the plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_10-t6-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,6,put the white mug on the plate and put the chocolate pudding to the right of the plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_10-t6-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,6,changed task (slot of: put the white mug on the plate and put the chocolate pudding to the right of the plate),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_10-t7-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_10,7,put both the alphabet soup and the cream cheese box in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t7-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_10,7,put both the alphabet soup and the cream cheese box in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_10-t7-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,7,put both the alphabet soup and the cream cheese box in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_10-t7-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,7,changed task (slot of: put both the alphabet soup and the cream cheese box in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_10-t8-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_10,8,put both moka pots on the stove,lan,0,coffee and cooking,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t8-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_10,8,put both moka pots on the stove,object,0,coffee and cooking,new scene,no,picked,no
+libero_pro:dev:libero_10-t8-object-l1,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_10,8,put both moka pots on the stove,object,1,coffee and cooking,new scene,no,picked,no
+libero_pro:dev:libero_10-t8-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,8,put both moka pots on the stove,swap,0,coffee and cooking,moved objects,no,picked,no
+libero_pro:dev:libero_10-t8-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,8,changed task (slot of: put both moka pots on the stove),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_10-t8-task-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,8,changed task (slot of: put both moka pots on the stove),task,1,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_10-t9-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_10,9,put the yellow and white mug in the microwave and close it,lan,0,putting things away,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t9-lan-l1,anvilbench_dev,instruction_following,libero_pro,libero_10,9,put the yellow and white mug in the microwave and close it,lan,1,putting things away,follows instructions,no,picked,no
+libero_pro:dev:libero_10-t9-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_10,9,put the yellow and white mug in the microwave and close it,object,0,putting things away,new scene,no,picked,no
+libero_pro:dev:libero_10-t9-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,9,put the yellow and white mug in the microwave and close it,swap,0,putting things away,moved objects,no,picked,no
+libero_pro:dev:libero_10-t9-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,9,changed task (slot of: put the yellow and white mug in the microwave and close it),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_10-t9-task-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_10,9,changed task (slot of: put the yellow and white mug in the microwave and close it),task,1,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_goal-t0-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_goal,0,open the middle drawer of the cabinet,lan,0,putting things away,follows instructions,no,picked,no
+libero_pro:dev:libero_goal-t0-lan-l1,anvilbench_dev,instruction_following,libero_pro,libero_goal,0,open the middle drawer of the cabinet,lan,1,putting things away,follows instructions,no,picked,no
+libero_pro:dev:libero_goal-t0-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,0,open the middle drawer of the cabinet,object,0,putting things away,new scene,no,picked,no
+libero_pro:dev:libero_goal-t0-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,0,open the middle drawer of the cabinet,swap,0,putting things away,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t0-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,0,changed task (slot of: open the middle drawer of the cabinet),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_goal-t1-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_goal,1,put the bowl on the stove,lan,0,coffee and cooking,follows instructions,no,picked,no
+libero_pro:dev:libero_goal-t1-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,1,put the bowl on the stove,object,0,coffee and cooking,new scene,no,picked,no
+libero_pro:dev:libero_goal-t1-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,1,put the bowl on the stove,swap,0,coffee and cooking,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t1-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,1,changed task (slot of: put the bowl on the stove),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_goal-t2-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_goal,2,put the wine bottle on top of the cabinet,lan,0,putting things away,follows instructions,no,picked,no
+libero_pro:dev:libero_goal-t2-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,2,put the wine bottle on top of the cabinet,object,0,putting things away,new scene,no,picked,no
+libero_pro:dev:libero_goal-t2-object-l1,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,2,put the wine bottle on top of the cabinet,object,1,putting things away,new scene,no,picked,no
+libero_pro:dev:libero_goal-t2-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,2,put the wine bottle on top of the cabinet,swap,0,putting things away,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t2-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,2,changed task (slot of: put the wine bottle on top of the cabinet),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_goal-t3-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_goal,3,open the top drawer and put the bowl inside,lan,0,putting things away,follows instructions,no,picked,no
+libero_pro:dev:libero_goal-t3-lan-l1,anvilbench_dev,instruction_following,libero_pro,libero_goal,3,open the top drawer and put the bowl inside,lan,1,putting things away,follows instructions,no,picked,no
+libero_pro:dev:libero_goal-t3-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,3,open the top drawer and put the bowl inside,object,0,putting things away,new scene,no,picked,no
+libero_pro:dev:libero_goal-t3-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,3,open the top drawer and put the bowl inside,swap,0,putting things away,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t3-swap-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,3,open the top drawer and put the bowl inside,swap,1,putting things away,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t3-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,3,changed task (slot of: open the top drawer and put the bowl inside),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_goal-t4-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_goal,4,put the bowl on top of the cabinet,lan,0,putting things away,follows instructions,no,picked,no
+libero_pro:dev:libero_goal-t4-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,4,put the bowl on top of the cabinet,object,0,putting things away,new scene,no,picked,no
+libero_pro:dev:libero_goal-t4-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,4,put the bowl on top of the cabinet,swap,0,putting things away,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t4-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,4,changed task (slot of: put the bowl on top of the cabinet),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_goal-t5-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_goal,5,push the plate to the front of the stove,lan,0,coffee and cooking,follows instructions,no,picked,no
+libero_pro:dev:libero_goal-t5-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,5,push the plate to the front of the stove,object,0,coffee and cooking,new scene,no,picked,no
+libero_pro:dev:libero_goal-t5-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,5,push the plate to the front of the stove,swap,0,coffee and cooking,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t5-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,5,changed task (slot of: push the plate to the front of the stove),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_goal-t5-task-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,5,changed task (slot of: push the plate to the front of the stove),task,1,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_goal-t6-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_goal,6,put the cream cheese in the bowl,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_goal-t6-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,6,put the cream cheese in the bowl,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_goal-t6-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,6,put the cream cheese in the bowl,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t6-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,6,changed task (slot of: put the cream cheese in the bowl),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_goal-t7-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_goal,7,turn on the stove,lan,0,coffee and cooking,follows instructions,no,picked,no
+libero_pro:dev:libero_goal-t7-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,7,turn on the stove,object,0,coffee and cooking,new scene,no,picked,no
+libero_pro:dev:libero_goal-t7-object-l1,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,7,turn on the stove,object,1,coffee and cooking,new scene,no,picked,no
+libero_pro:dev:libero_goal-t7-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,7,turn on the stove,swap,0,coffee and cooking,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t7-swap-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,7,turn on the stove,swap,1,coffee and cooking,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t7-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,7,changed task (slot of: turn on the stove),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_goal-t7-task-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,7,changed task (slot of: turn on the stove),task,1,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_goal-t8-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_goal,8,put the bowl on the plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_goal-t8-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,8,put the bowl on the plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_goal-t8-object-l1,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,8,put the bowl on the plate,object,1,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_goal-t8-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,8,put the bowl on the plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t8-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,8,changed task (slot of: put the bowl on the plate),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_goal-t9-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_goal,9,put the wine bottle on the rack,lan,0,putting things away,follows instructions,no,picked,no
+libero_pro:dev:libero_goal-t9-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_goal,9,put the wine bottle on the rack,object,0,putting things away,new scene,no,picked,no
+libero_pro:dev:libero_goal-t9-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,9,put the wine bottle on the rack,swap,0,putting things away,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t9-swap-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,9,put the wine bottle on the rack,swap,1,putting things away,moved objects,no,picked,no
+libero_pro:dev:libero_goal-t9-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_goal,9,changed task (slot of: put the wine bottle on the rack),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t0-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_object,0,pick up the alphabet soup and place it in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t0-lan-l1,anvilbench_dev,instruction_following,libero_pro,libero_object,0,pick up the alphabet soup and place it in the basket,lan,1,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t0-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_object,0,pick up the alphabet soup and place it in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_object-t0-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,0,pick up the alphabet soup and place it in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_object-t0-swap-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,0,pick up the alphabet soup and place it in the basket,swap,1,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_object-t0-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,0,changed task (slot of: pick up the alphabet soup and place it in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t1-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_object,1,pick up the cream cheese and place it in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t1-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_object,1,pick up the cream cheese and place it in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_object-t1-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,1,pick up the cream cheese and place it in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_object-t1-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,1,changed task (slot of: pick up the cream cheese and place it in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t2-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_object,2,pick up the salad dressing and place it in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t2-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_object,2,pick up the salad dressing and place it in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_object-t2-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,2,pick up the salad dressing and place it in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_object-t2-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,2,changed task (slot of: pick up the salad dressing and place it in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t2-task-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,2,changed task (slot of: pick up the salad dressing and place it in the basket),task,1,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t3-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_object,3,pick up the bbq sauce and place it in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t3-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_object,3,pick up the bbq sauce and place it in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_object-t3-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,3,pick up the bbq sauce and place it in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_object-t3-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,3,changed task (slot of: pick up the bbq sauce and place it in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t4-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_object,4,pick up the ketchup and place it in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t4-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_object,4,pick up the ketchup and place it in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_object-t4-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,4,pick up the ketchup and place it in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_object-t4-swap-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,4,pick up the ketchup and place it in the basket,swap,1,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_object-t4-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,4,changed task (slot of: pick up the ketchup and place it in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t5-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_object,5,pick up the tomato sauce and place it in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t5-lan-l1,anvilbench_dev,instruction_following,libero_pro,libero_object,5,pick up the tomato sauce and place it in the basket,lan,1,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t5-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_object,5,pick up the tomato sauce and place it in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_object-t5-object-l1,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_object,5,pick up the tomato sauce and place it in the basket,object,1,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_object-t5-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,5,pick up the tomato sauce and place it in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_object-t5-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,5,changed task (slot of: pick up the tomato sauce and place it in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t6-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_object,6,pick up the butter and place it in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t6-lan-l1,anvilbench_dev,instruction_following,libero_pro,libero_object,6,pick up the butter and place it in the basket,lan,1,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t6-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_object,6,pick up the butter and place it in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_object-t6-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,6,pick up the butter and place it in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_object-t6-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,6,changed task (slot of: pick up the butter and place it in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t6-task-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,6,changed task (slot of: pick up the butter and place it in the basket),task,1,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t7-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_object,7,pick up the milk and place it in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t7-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_object,7,pick up the milk and place it in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_object-t7-object-l1,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_object,7,pick up the milk and place it in the basket,object,1,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_object-t7-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,7,pick up the milk and place it in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_object-t7-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,7,changed task (slot of: pick up the milk and place it in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t8-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_object,8,pick up the chocolate pudding and place it in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t8-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_object,8,pick up the chocolate pudding and place it in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_object-t8-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,8,pick up the chocolate pudding and place it in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_object-t8-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,8,changed task (slot of: pick up the chocolate pudding and place it in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t8-task-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,8,changed task (slot of: pick up the chocolate pudding and place it in the basket),task,1,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_object-t9-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_object,9,pick up the orange juice and place it in the basket,lan,0,bagging groceries,follows instructions,no,picked,no
+libero_pro:dev:libero_object-t9-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_object,9,pick up the orange juice and place it in the basket,object,0,bagging groceries,new scene,no,picked,no
+libero_pro:dev:libero_object-t9-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,9,pick up the orange juice and place it in the basket,swap,0,bagging groceries,moved objects,no,picked,no
+libero_pro:dev:libero_object-t9-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_object,9,changed task (slot of: pick up the orange juice and place it in the basket),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_spatial-t0-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_spatial,0,pick up the black bowl between the plate and the ramekin and place it on the plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_spatial-t0-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,0,pick up the black bowl between the plate and the ramekin and place it on the plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t0-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,0,pick up the black bowl between the plate and the ramekin and place it on the plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t0-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,0,changed task (slot of: pick up the black bowl between the plate and the ramekin and place it on the plate),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_spatial-t1-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_spatial,1,pick up the black bowl next to the ramekin and place it on the plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_spatial-t1-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,1,pick up the black bowl next to the ramekin and place it on the plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t1-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,1,pick up the black bowl next to the ramekin and place it on the plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t1-swap-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,1,pick up the black bowl next to the ramekin and place it on the plate,swap,1,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t1-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,1,changed task (slot of: pick up the black bowl next to the ramekin and place it on the plate),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_spatial-t2-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_spatial,2,pick up the black bowl from table center and place it on the plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_spatial-t2-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,2,pick up the black bowl from table center and place it on the plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t2-object-l1,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,2,pick up the black bowl from table center and place it on the plate,object,1,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t2-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,2,pick up the black bowl from table center and place it on the plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t2-swap-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,2,pick up the black bowl from table center and place it on the plate,swap,1,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t2-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,2,changed task (slot of: pick up the black bowl from table center and place it on the plate),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_spatial-t2-task-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,2,changed task (slot of: pick up the black bowl from table center and place it on the plate),task,1,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_spatial-t3-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_spatial,3,pick up the black bowl on the cookie box and place it on the plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_spatial-t3-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,3,pick up the black bowl on the cookie box and place it on the plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t3-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,3,pick up the black bowl on the cookie box and place it on the plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t3-swap-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,3,pick up the black bowl on the cookie box and place it on the plate,swap,1,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t3-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,3,changed task (slot of: pick up the black bowl on the cookie box and place it on the plate),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_spatial-t4-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_spatial,4,pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_spatial-t4-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,4,pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t4-object-l1,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,4,pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate,object,1,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t4-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,4,pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t4-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,4,changed task (slot of: pick up the black bowl in the top drawer of the wooden cabinet and place it on the plate),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_spatial-t5-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_spatial,5,pick up the black bowl on the ramekin and place it on the plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_spatial-t5-lan-l1,anvilbench_dev,instruction_following,libero_pro,libero_spatial,5,pick up the black bowl on the ramekin and place it on the plate,lan,1,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_spatial-t5-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,5,pick up the black bowl on the ramekin and place it on the plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t5-object-l1,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,5,pick up the black bowl on the ramekin and place it on the plate,object,1,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t5-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,5,pick up the black bowl on the ramekin and place it on the plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t5-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,5,changed task (slot of: pick up the black bowl on the ramekin and place it on the plate),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_spatial-t6-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_spatial,6,pick up the black bowl next to the cookie box and place it on the plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_spatial-t6-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,6,pick up the black bowl next to the cookie box and place it on the plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t6-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,6,pick up the black bowl next to the cookie box and place it on the plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t6-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,6,changed task (slot of: pick up the black bowl next to the cookie box and place it on the plate),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_spatial-t6-task-l1,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,6,changed task (slot of: pick up the black bowl next to the cookie box and place it on the plate),task,1,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_spatial-t7-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_spatial,7,pick up the black bowl on the stove and place it on the plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_spatial-t7-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,7,pick up the black bowl on the stove and place it on the plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t7-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,7,pick up the black bowl on the stove and place it on the plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t7-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,7,changed task (slot of: pick up the black bowl on the stove and place it on the plate),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_spatial-t8-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_spatial,8,pick up the black bowl next to the plate and place it on the plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_spatial-t8-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,8,pick up the black bowl next to the plate and place it on the plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t8-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,8,pick up the black bowl next to the plate and place it on the plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t8-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,8,changed task (slot of: pick up the black bowl next to the plate and place it on the plate),task,0,unsorted,never-seen task,no,picked,no
+libero_pro:dev:libero_spatial-t9-lan-l0,anvilbench_dev,instruction_following,libero_pro,libero_spatial,9,pick up the black bowl on the wooden cabinet and place it on the plate,lan,0,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_spatial-t9-lan-l1,anvilbench_dev,instruction_following,libero_pro,libero_spatial,9,pick up the black bowl on the wooden cabinet and place it on the plate,lan,1,table setting and bussing,follows instructions,no,picked,no
+libero_pro:dev:libero_spatial-t9-object-l0,anvilbench_dev,new_scenes_and_visuals,libero_pro,libero_spatial,9,pick up the black bowl on the wooden cabinet and place it on the plate,object,0,table setting and bussing,new scene,no,picked,no
+libero_pro:dev:libero_spatial-t9-swap-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,9,pick up the black bowl on the wooden cabinet and place it on the plate,swap,0,table setting and bussing,moved objects,no,picked,no
+libero_pro:dev:libero_spatial-t9-task-l0,anvilbench_dev,moved_objects_and_new_tasks,libero_pro,libero_spatial,9,changed task (slot of: pick up the black bowl on the wooden cabinet and place it on the plate),task,0,unsorted,never-seen task,no,picked,no
+robocasa365:dev:slot000,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot001,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot002,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot003,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot004,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot005,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot006,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot007,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot008,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot009,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot010,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot011,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot012,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot013,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot014,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot015,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot016,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot017,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot018,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot019,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot020,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot021,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot022,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot023,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot024,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot025,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot026,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot027,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot028,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot029,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot030,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot031,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot032,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot033,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot034,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot035,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot036,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot037,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot038,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot039,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot040,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot041,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot042,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot043,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot044,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot045,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot046,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot047,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot048,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot049,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot050,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot051,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot052,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot053,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot054,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot055,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot056,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot057,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot058,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot059,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot060,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot061,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot062,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot063,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot064,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot065,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot066,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot067,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot068,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot069,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot070,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot071,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot072,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot073,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot074,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot075,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot076,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot077,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot078,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot079,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot080,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot081,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot082,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot083,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot084,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot085,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot086,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot087,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot088,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot089,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot090,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot091,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot092,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot093,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot094,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot095,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot096,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot097,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot098,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robocasa365:dev:slot099,anvilbench_dev,new_scenes_and_visuals,robocasa365,PENDING,,PENDING,PENDING,,unsorted,new scene / unseen kitchen,unknown,reserved,no
+robotwin:dev:slot000,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot001,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot002,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot003,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot004,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot005,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot006,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot007,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot008,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot009,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot010,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot011,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot012,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot013,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot014,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot015,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot016,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot017,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot018,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot019,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot020,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot021,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot022,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot023,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot024,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot025,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot026,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot027,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot028,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot029,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot030,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot031,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot032,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot033,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot034,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot035,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot036,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot037,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot038,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot039,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot040,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot041,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot042,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot043,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot044,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot045,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot046,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot047,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot048,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot049,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot050,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot051,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot052,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot053,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot054,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot055,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot056,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot057,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot058,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot059,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot060,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot061,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot062,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot063,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot064,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot065,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot066,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot067,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot068,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot069,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot070,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot071,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot072,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot073,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot074,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot075,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot076,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot077,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot078,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot079,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot080,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot081,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot082,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot083,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot084,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot085,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot086,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot087,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot088,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot089,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot090,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot091,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot092,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot093,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot094,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot095,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot096,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot097,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot098,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+robotwin:dev:slot099,anvilbench_dev,cross_robot_and_whole_home,robotwin,PENDING,,PENDING,PENDING,,unsorted,different robot body / two-arm,unknown,reserved,no
+vlabench:dev:slot000,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot001,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot002,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot003,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot004,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot005,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot006,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot007,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot008,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot009,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot010,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot011,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot012,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot013,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot014,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot015,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot016,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot017,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot018,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot019,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot020,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot021,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot022,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot023,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot024,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot025,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot026,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot027,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot028,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot029,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot030,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot031,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot032,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot033,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot034,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot035,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot036,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot037,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot038,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot039,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot040,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot041,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot042,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot043,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot044,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot045,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot046,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot047,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot048,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot049,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot050,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot051,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot052,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot053,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot054,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot055,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot056,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot057,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot058,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot059,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot060,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot061,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot062,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot063,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot064,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot065,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot066,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot067,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot068,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot069,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot070,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot071,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot072,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot073,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot074,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot075,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot076,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot077,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot078,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot079,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot080,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot081,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot082,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot083,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot084,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot085,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot086,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot087,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot088,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot089,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot090,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot091,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot092,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot093,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot094,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot095,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot096,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot097,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot098,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
+vlabench:dev:slot099,anvilbench_dev,instruction_following,vlabench,PENDING,,PENDING,PENDING,,unsorted,follows instructions / reasoning,unknown,reserved,no
