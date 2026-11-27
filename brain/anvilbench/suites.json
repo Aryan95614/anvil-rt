@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "suite_name": "AnvilBench Suite",
+  "dev_cases": 1000,
+  "sealed_cases": 1000,
+  "cache_root": "~/.cache/brain/anvilbench",
+  "categories": {
+    "core_and_long": {
+      "label": "Core & Long Jobs",
+      "cases_per_half": 200
+    },
+    "new_scenes_and_visuals": {
+      "label": "New Scenes & Visuals",
+      "cases_per_half": 200
+    },
+    "instruction_following": {
+      "label": "Instruction Following",
+      "cases_per_half": 200
+    },
+    "moved_objects_and_new_tasks": {
+      "label": "Moved Objects & New Tasks",
+      "cases_per_half": 200
+    },
+    "cross_robot_and_whole_home": {
+      "label": "Cross-Robot & Whole-Home",
+      "cases_per_half": 200
+    }
+  },
+  "suites": [
+    {
+      "id": "libero",
+      "name": "LIBERO",
+      "cases_per_half": 200,
+      "category_allocation": {
+        "core_and_long": 200
+      },
+      "status": "installed_locally",
+      "upstream": "Lifelong-Robot-Learning/LIBERO",
+      "revision": "hf-libero==0.1.5",
+      "cache_dir": "~/.cache/brain/anvilbench/suites/libero",
+      "notes": "Plain tabletop regression floor; 200 Dev + 200 never-run Sealed cases picked."
+    },
+    {
+      "id": "libero_pro",
+      "name": "LIBERO-PRO",
+      "cases_per_half": 200,
+      "category_allocation": {
+        "new_scenes_and_visuals": 50,
+        "instruction_following": 50,
+        "moved_objects_and_new_tasks": 100
+      },
+      "status": "awaiting_download_approval",
+      "upstream": "hf://zhouxueyang/LIBERO-Pro",
+      "revision": "c86fc3b",
+      "approx_size_mb": 10,
+      "cache_dir": "~/.cache/brain/anvilbench/suites/libero_pro",
+      "notes": "200 Dev (layouts 0-1) + 200 Sealed (layouts 2-3) picked; ~10 MB download needs owner yes."
+    },
+    {
+      "id": "libero_plus",
+      "name": "LIBERO-Plus",
+      "cases_per_half": 200,
+      "category_allocation": {
+        "new_scenes_and_visuals": 50,
+        "instruction_following": 50,
+        "moved_objects_and_new_tasks": 100
+      },
+      "status": "slots_reserved",
+      "upstream": "github://sylvestf/LIBERO-plus",
+      "revision": "PENDING_PIN",
+      "cache_dir": "~/.cache/brain/anvilbench/suites/libero_plus",
+      "notes": "Slots reserved & balanced (50 per sub-suite); exclude 1,007 ids in plus_excluded.json when filling."
+    },
+    {
+      "id": "robocasa365",
+      "name": "RoboCasa365",
+      "cases_per_half": 100,
+      "category_allocation": {
+        "new_scenes_and_visuals": 100
+      },
+      "status": "slots_reserved",
+      "upstream": "robocasa/robocasa",
+      "revision": "PENDING_PIN",
+      "cache_dir": "~/.cache/brain/anvilbench/suites/robocasa365",
+      "notes": "Kitchen atomic & composite tasks in unseen kitchens; weights conversion TBD."
+    },
+    {
+      "id": "vlabench",
+      "name": "VLABench",
+      "cases_per_half": 100,
+      "category_allocation": {
+        "instruction_following": 100
+      },
+      "status": "slots_reserved",
+      "upstream": "OpenMOSS/VLABench",
+      "revision": "PENDING_PIN",
+      "cache_dir": "~/.cache/brain/anvilbench/suites/vlabench",
+      "notes": "Language and reasoning tabletop tasks; official pi05-primitive-10task reference exists."
+    },
+    {
+      "id": "robotwin",
+      "name": "RoboTwin 2.0",
+      "cases_per_half": 100,
+      "category_allocation": {
+        "cross_robot_and_whole_home": 100
+      },
+      "status": "slots_reserved",
+      "upstream": "RoboTwin-Platform/RoboTwin",
+      "revision": "PENDING_PIN",
+      "cache_dir": "~/.cache/brain/anvilbench/suites/robotwin",
+      "notes": "Bimanual two-arm manipulation tasks; requires two-arm adapter + 8-bit weight conversion."
+    },
+    {
+      "id": "behavior1k",
+      "name": "BEHAVIOR-1K",
+      "cases_per_half": 100,
+      "category_allocation": {
+        "cross_robot_and_whole_home": 100
+      },
+      "status": "slots_reserved",
+      "upstream": "StanfordVL/BEHAVIOR-1K",
+      "revision": "PENDING_PIN",
+      "cache_dir": "~/.cache/brain/anvilbench/suites/behavior1k",
+      "notes": "Whole-home household activities; requires GPU box + 8-bit weight conversion."
+    }
+  ]
+}
