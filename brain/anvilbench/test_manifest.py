@@ -6,7 +6,6 @@ Run with: `make test` (or `python3 -m unittest -v test_manifest.py`).
 import hashlib
 import json
 import os
-import stat
 import tempfile
 import unittest
 from collections import Counter
@@ -70,19 +69,27 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(m.to_csv(DEV_ROWS), m.to_csv(dev2))
         self.assertEqual(m.to_csv(SEALED_ROWS), m.to_csv(sealed2))
 
-    def test_locked_files_hashes_and_readonly(self):
-        """Combined manifest.csv is absent, on-disk CSVs match manifest.sha256, and Sealed is read-only."""
+    def test_locked_files_hashes_and_overwrite_guard(self):
+        """Combined manifest.csv is absent, on-disk CSVs match manifest.sha256, and overwrite is refused."""
         self.assertFalse((m.HERE / "manifest.csv").exists(), "Combined manifest.csv must not exist")
         self.assertEqual(m.DEV_PATH.read_bytes(), m.to_csv(DEV_ROWS))
         self.assertEqual(m.SEALED_PATH.read_bytes(), m.to_csv(SEALED_ROWS))
-        mode = stat.S_IMODE(m.SEALED_PATH.stat().st_mode)
-        self.assertEqual(mode & 0o222, 0, "Sealed manifest must be read-only (no write bits)")
         hashes = g.verify_manifest_hashes()
         self.assertEqual(hashes["dev_manifest.csv"], hashlib.sha256(m.to_csv(DEV_ROWS)).hexdigest())
         self.assertEqual(
             hashes[".sealed/anvilbench_sealed.csv"],
             hashlib.sha256(m.to_csv(SEALED_ROWS)).hexdigest(),
         )
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_sealed = Path(tmp) / "anvilbench_sealed.csv"
+            fake_sealed.write_bytes(b"tampered")
+            orig = m.SEALED_PATH
+            try:
+                m.SEALED_PATH = fake_sealed
+                with self.assertRaises(SystemExit):
+                    m.write_outputs(unlock=False)
+            finally:
+                m.SEALED_PATH = orig
 
     def test_suites_registry_matches_equal_split(self):
         """suites.json sums to 1,000 cases per half and matches the 5 x 200 category totals."""
