@@ -43,8 +43,9 @@ Every episode writes one validated JSONL line (offline scoring; `< 0.1 ms` runti
 - **In git (`< 1 MB`):** `dev_manifest.csv`, `.sealed/anvilbench_sealed.csv`, `manifest.sha256`, `suites.json`, `SCORING_LOG.md`, code, tests, and tiny `summary.json` scorecards.
 - **Outside git (`~/.cache/brain/anvilbench/`):** heavy benchmark worlds, weights, MP4 videos, and Dev training datasets (blocked by `.gitignore`).
 
-Run the full verification suite anytime:
+Run the full verification suite or a dry-run Dev report anytime:
 
 ```bash
 make -C brain/anvilbench test
+python3 brain/anvilbench/runner_libero.py --split dev --mode fast --limit 10 --dry-run
 ```
