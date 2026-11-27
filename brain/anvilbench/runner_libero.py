@@ -1,4 +1,4 @@
-"""Manifest-driven plain LIBERO runner for the AnvilBench Suite.
+"""Manifest-driven plain LIBERO runner for the AnvilBench Suite (lean, numbers-first).
 
 Guarantees enforced in code:
 1. Reads ONLY `dev_manifest.csv` by default (`--split dev`).
@@ -6,9 +6,10 @@ Guarantees enforced in code:
    (requires `--milestone`, `ANVILBENCH_ALLOW_SEALED_EVAL=1`, intact SHA-256, and logs to `SCORING_LOG.md`).
 3. Selects exact `layout` indices via `BRAIN_LIBERO_INIT_OFFSET` + `--eval.n_episodes` on the verified
    `brain_ref.libero_eval` + `lerobot-eval` stack (exact or fast mode, 256px camera, replan 10).
-4. Captures per-chunk latency (`p50`/`p95`/`p99`), background `tegrastats` telemetry (RAM, swap, power,
+4. Records exact per-episode steps and steady-state chunk latencies (`p50`/`p95`/`p99`, excluding the
+   one-time batch chunk-0 TRT/CUDA warmup), background `tegrastats` telemetry (RAM, swap, power,
    peak temp, thermal throttling, GPU `error 12`), validates every episode through `schema.validate_episode()`,
-   and emits `results.jsonl`, `summary.json`, `summary.md`, and `report.html` strictly outside git.
+   and emits lean `results.jsonl`, `summary.json`, and `summary.md` strictly outside git.
 """
 
 from __future__ import annotations
@@ -28,10 +29,16 @@ import schema as sc
 import scorer as sr
 import sealed_guard as g
 import telemetry as tel
-import viewer as vw
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_CACHE_ROOT = Path.home() / ".cache" / "brain" / "anvilbench" / "runs"
+
+SUB_SUITE_MAX_STEPS: dict[str, int] = {
+    "libero_10": 520,
+    "libero_spatial": 300,
+    "libero_object": 300,
+    "libero_goal": 300,
+}
 
 JETSON_MODE_PRESETS: dict[str, dict[str, object]] = {
     "exact": {
@@ -56,27 +63,60 @@ JETSON_MODE_PRESETS: dict[str, dict[str, object]] = {
     },
 }
 
-# Inline launcher that wraps BrainRt.sample to record exact per-chunk latency (ms) without editing brain-py.
+# Inline launcher hooking LiberoEnv.reset/step and BrainRt.sample for exact per-episode steps & chunk timings.
 _TIMED_LAUNCHER = r"""
-import json, os, sys, time
+import json, os, time
 import brain_ref.libero_eval as le
+from lerobot.envs.libero import LiberoEnv
 
-chunk_times = []
+episodes = []
+
+def _current():
+    if not episodes:
+        episodes.append({"chunks_ms": [], "steps": 0, "t_start": time.perf_counter(), "wall_s": 0.0})
+    return episodes[-1]
+
+orig_reset = LiberoEnv.reset
+orig_step = LiberoEnv.step
 orig_sample = le.BrainRt.sample
+
+def timed_reset(self, *a, **kw):
+    now = time.perf_counter()
+    if episodes and episodes[-1]["wall_s"] == 0.0:
+        episodes[-1]["wall_s"] = round(now - episodes[-1]["t_start"], 3)
+    res = orig_reset(self, *a, **kw)
+    episodes.append({"chunks_ms": [], "steps": 0, "t_start": time.perf_counter(), "wall_s": 0.0})
+    return res
+
+def timed_step(self, *a, **kw):
+    res = orig_step(self, *a, **kw)
+    _current()["steps"] += 1
+    return res
 
 def timed_sample(self, *a, **kw):
     t0 = time.perf_counter()
     out = orig_sample(self, *a, **kw)
-    chunk_times.append(round((time.perf_counter() - t0) * 1000.0, 3))
+    _current()["chunks_ms"].append(round((time.perf_counter() - t0) * 1000.0, 3))
     return out
 
+LiberoEnv.reset = timed_reset
+LiberoEnv.step = timed_step
 le.BrainRt.sample = timed_sample
 timing_out = os.environ["ANVILBENCH_TIMING_JSON"]
 try:
     le.main()
 finally:
+    now = time.perf_counter()
+    if episodes and episodes[-1]["wall_s"] == 0.0:
+        episodes[-1]["wall_s"] = round(now - episodes[-1]["t_start"], 3)
+    # Keep only episodes that actually executed at least one step or chunk
+    clean = [
+        {"chunks_ms": e["chunks_ms"], "steps": e["steps"], "wall_s": e["wall_s"]}
+        for e in episodes
+        if e["steps"] > 0 or e["chunks_ms"]
+    ]
     with open(timing_out, "w", encoding="utf-8") as f:
-        json.dump({"chunk_latencies_ms": chunk_times}, f)
+        json.dump({"episodes": clean}, f)
 """
 
 
@@ -87,7 +127,6 @@ class RunConfig:
     camera_size: int = 256
     replan_steps: int = 10
     seed: int = 1000
-    max_steps: int = 220
     chunk_duration_s: float = 0.5
     milestone: str = ""
     save_videos: bool = True
@@ -105,8 +144,20 @@ class EpisodeBackend(Protocol):
         cfg: RunConfig,
         batch_dir: Path,
         vid_dir: Path | None,
+        out_dir: Path,
     ) -> list[dict]:
         ...
+
+
+def max_steps_for(sub_suite: str) -> int:
+    return SUB_SUITE_MAX_STEPS.get(sub_suite, 300)
+
+
+def steady_state_latencies(chunks_ms: list[float], *, is_first_episode_in_batch: bool) -> list[float]:
+    """Drop the one-time batch chunk-0 TRT/CUDA engine warmup when measuring steady-state latency."""
+    if is_first_episode_in_batch and len(chunks_ms) > 1:
+        return chunks_ms[1:]
+    return chunks_ms
 
 
 def group_contiguous_batches(rows: list[dict[str, str]]) -> list[list[dict[str, str]]]:
@@ -128,14 +179,15 @@ def group_contiguous_batches(rows: list[dict[str, str]]) -> list[list[dict[str, 
 class MockLiberoBackend:
     """Deterministic offline backend for `--dry-run` and CI/unit tests (zero sim/GPU)."""
 
-    def run_case(self, row: dict[str, str], cfg: RunConfig, video_out: Path | None) -> dict:
+    def run_case(self, row: dict[str, str], cfg: RunConfig, rel_video: str | None) -> dict:
         digest = int(hashlib.sha256(f"{row['case_id']}:{cfg.mode}:{cfg.seed}".encode()).hexdigest()[:8], 16)
-        passed = (digest % 5) != 0  # deterministic 80% pass rate for mock verification
+        passed = (digest % 5) != 0
+        msteps = max_steps_for(row["sub_suite"])
         base_ms = 323.8 if cfg.mode == "fast" else 395.5
         p50 = round(base_ms + (digest % 17), 2)
         p95 = round(p50 + 18.0, 2)
         p99 = round(p95 + 12.0, 2)
-        steps = 80 + (digest % 90) if passed else cfg.max_steps
+        steps = 80 + (digest % 90) if passed else msteps
         chunks = max(1, (steps + cfg.replan_steps - 1) // cfg.replan_steps)
         return sc.EpisodeRecord(
             case_id=row["case_id"],
@@ -151,7 +203,7 @@ class MockLiberoBackend:
             passed=passed,
             progress=1.0 if passed else round(((digest % 70) + 10) / 100.0, 2),
             steps=steps,
-            max_steps=cfg.max_steps,
+            max_steps=msteps,
             failure_mode="none" if passed else ("timeout" if digest % 2 == 0 else "grasp_slip"),
             chunks=chunks,
             replan_steps=cfg.replan_steps,
@@ -166,7 +218,7 @@ class MockLiberoBackend:
             mean_power_w=11.5,
             peak_temp_c=57.0,
             thermal_throttled=False,
-            video_path=str(video_out) if video_out is not None else None,
+            video_path=rel_video,
         ).to_dict()
 
     def run_batch(
@@ -175,17 +227,20 @@ class MockLiberoBackend:
         cfg: RunConfig,
         batch_dir: Path,
         vid_dir: Path | None,
+        out_dir: Path,
     ) -> list[dict]:
         out: list[dict] = []
         for row in batch_rows:
-            safe_name = row["case_id"].replace(":", "_") + ".mp4"
-            video_out = (vid_dir / safe_name) if vid_dir is not None else None
-            out.append(self.run_case(row, cfg, video_out))
+            rel_vid: str | None = None
+            if vid_dir is not None:
+                safe_name = row["case_id"].replace(":", "_") + ".mp4"
+                rel_vid = str((vid_dir / safe_name).relative_to(out_dir))
+            out.append(self.run_case(row, cfg, rel_vid))
         return out
 
 
 class JetsonLiberoBackend:
-    """Live Jetson backend invoking `brain_ref.libero_eval` + `lerobot-eval` with timing + telemetry."""
+    """Live Jetson backend invoking `brain_ref.libero_eval` + `lerobot-eval` with per-episode timing + telemetry."""
 
     def __init__(
         self,
@@ -230,11 +285,13 @@ class JetsonLiberoBackend:
         cfg: RunConfig,
         batch_dir: Path,
         vid_dir: Path | None,
+        out_dir: Path,
     ) -> list[dict]:
         sub = batch_rows[0]["sub_suite"]
         task_id = int(batch_rows[0]["task_id"])
         offset = int(batch_rows[0]["layout"])
         n_eps = len(batch_rows)
+        msteps = max_steps_for(sub)
 
         if batch_dir.exists():
             shutil.rmtree(batch_dir)
@@ -301,80 +358,78 @@ class JetsonLiberoBackend:
             tsum = sampler.stop(gpu_log_text=combined_log)
         wall_s = time.perf_counter() - t0
 
-        chunk_times: list[float] = []
+        ep_timings: list[dict] = []
         if timing_json.exists():
             try:
-                chunk_times = [float(x) for x in json.loads(timing_json.read_text(encoding="utf-8")).get("chunk_latencies_ms", [])]
+                ep_timings = list(json.loads(timing_json.read_text(encoding="utf-8")).get("episodes", []))
             except Exception:
-                chunk_times = []
+                ep_timings = []
 
         eval_info_p = batch_dir / "eval_info.json"
         if proc.returncode != 0 or not eval_info_p.exists():
-            # Record every episode in this batch explicitly as crashed (never silently skipped!)
-            crashed_out: list[dict] = []
-            for row in batch_rows:
-                crashed_out.append(
-                    sc.EpisodeRecord(
-                        case_id=row["case_id"],
-                        set=row["set"],
-                        category=row["category"],
-                        chore=row["chore"],
-                        suite=row["suite"],
-                        sub_suite=sub,
-                        task_id=str(task_id),
-                        layout=str(row["layout"]),
-                        seed=cfg.seed,
-                        status="crashed",
-                        passed=False,
-                        progress=0.0,
-                        steps=0,
-                        max_steps=cfg.max_steps,
-                        failure_mode="crash",
-                        chunks=0,
-                        replan_steps=cfg.replan_steps,
-                        chunk_duration_s=cfg.chunk_duration_s,
-                        episode_wall_s=round(wall_s / max(1, n_eps), 3),
-                        latency_p50_ms=0.0,
-                        latency_p95_ms=0.0,
-                        latency_p99_ms=0.0,
-                        peak_ram_mib=tsum.peak_ram_mib,
-                        swap_used_mib=tsum.swap_used_mib,
-                        gpu_alloc_errors=tsum.gpu_alloc_errors,
-                        mean_power_w=tsum.mean_power_w,
-                        peak_temp_c=tsum.peak_temp_c,
-                        thermal_throttled=tsum.thermal_throttled,
-                        video_path=None,
-                    ).to_dict()
-                )
-            return crashed_out
+            return [
+                sc.EpisodeRecord(
+                    case_id=row["case_id"],
+                    set=row["set"],
+                    category=row["category"],
+                    chore=row["chore"],
+                    suite=row["suite"],
+                    sub_suite=sub,
+                    task_id=str(task_id),
+                    layout=str(row["layout"]),
+                    seed=cfg.seed,
+                    status="crashed",
+                    passed=False,
+                    progress=0.0,
+                    steps=0,
+                    max_steps=msteps,
+                    failure_mode="crash",
+                    chunks=0,
+                    replan_steps=cfg.replan_steps,
+                    chunk_duration_s=cfg.chunk_duration_s,
+                    episode_wall_s=round(wall_s / max(1, n_eps), 3),
+                    latency_p50_ms=0.0,
+                    latency_p95_ms=0.0,
+                    latency_p99_ms=0.0,
+                    peak_ram_mib=tsum.peak_ram_mib,
+                    swap_used_mib=tsum.swap_used_mib,
+                    gpu_alloc_errors=tsum.gpu_alloc_errors if idx == 0 else 0,
+                    mean_power_w=tsum.mean_power_w,
+                    peak_temp_c=tsum.peak_temp_c,
+                    thermal_throttled=tsum.thermal_throttled,
+                    video_path=None,
+                ).to_dict()
+                for idx, row in enumerate(batch_rows)
+            ]
 
         metrics = json.loads(eval_info_p.read_text(encoding="utf-8"))["per_task"][0]["metrics"]
         successes = metrics.get("successes", [])
         sum_rewards = metrics.get("sum_rewards", [])
         vid_paths = metrics.get("video_paths", [])
 
-        p50 = round(tel.percentile(chunk_times, 50), 2)
-        p95 = round(tel.percentile(chunk_times, 95), 2)
-        p99 = round(tel.percentile(chunk_times, 99), 2)
-        chunks_per_ep = max(1, len(chunk_times) // max(1, n_eps)) if chunk_times else max(1, cfg.max_steps // cfg.replan_steps)
-        est_steps = min(cfg.max_steps, chunks_per_ep * cfg.replan_steps)
-        per_ep_wall = round(wall_s / max(1, n_eps), 3)
-
         out: list[dict] = []
         for idx, row in enumerate(batch_rows):
             passed = bool(successes[idx]) if idx < len(successes) else False
             prog = float(sum_rewards[idx]) if idx < len(sum_rewards) else (1.0 if passed else 0.0)
             prog = max(0.0, min(1.0, prog))
+
+            ep_info = ep_timings[idx] if idx < len(ep_timings) else {}
+            raw_chunks = [float(x) for x in ep_info.get("chunks_ms", [])]
+            steady = steady_state_latencies(raw_chunks, is_first_episode_in_batch=(idx == 0))
+            ep_chunks = len(raw_chunks) if raw_chunks else max(1, msteps // cfg.replan_steps)
+            ep_steps = int(ep_info.get("steps", 0)) or min(msteps, ep_chunks * cfg.replan_steps)
+            ep_max = max(msteps, ep_steps)
+            ep_wall = float(ep_info.get("wall_s", 0.0)) or round(wall_s / max(1, n_eps), 3)
+
             src_vid = Path(vid_paths[idx]) if idx < len(vid_paths) and vid_paths[idx] else None
-            dst_vid_str: str | None = None
+            rel_vid_str: str | None = None
             if src_vid and src_vid.exists():
                 if vid_dir is not None:
                     safe_name = row["case_id"].replace(":", "_") + ".mp4"
                     dst_vid = vid_dir / safe_name
                     shutil.copy2(src_vid, dst_vid)
-                    dst_vid_str = str(dst_vid)
+                    rel_vid_str = str(dst_vid.relative_to(out_dir))
                 else:
-                    # Sealed run without showcase videos: remove raw mp4 so sealed frames are never kept
                     src_vid.unlink(missing_ok=True)
 
             out.append(
@@ -391,23 +446,23 @@ class JetsonLiberoBackend:
                     status="completed",
                     passed=passed,
                     progress=round(prog, 4),
-                    steps=est_steps if passed else cfg.max_steps,
-                    max_steps=cfg.max_steps,
+                    steps=ep_steps,
+                    max_steps=ep_max,
                     failure_mode="none" if passed else "timeout",
-                    chunks=chunks_per_ep,
+                    chunks=ep_chunks,
                     replan_steps=cfg.replan_steps,
                     chunk_duration_s=cfg.chunk_duration_s,
-                    episode_wall_s=per_ep_wall,
-                    latency_p50_ms=p50,
-                    latency_p95_ms=p95,
-                    latency_p99_ms=p99,
+                    episode_wall_s=round(ep_wall, 3),
+                    latency_p50_ms=round(tel.percentile(steady, 50), 2),
+                    latency_p95_ms=round(tel.percentile(steady, 95), 2),
+                    latency_p99_ms=round(tel.percentile(steady, 99), 2),
                     peak_ram_mib=tsum.peak_ram_mib,
                     swap_used_mib=tsum.swap_used_mib,
                     gpu_alloc_errors=tsum.gpu_alloc_errors if idx == 0 else 0,
                     mean_power_w=tsum.mean_power_w,
                     peak_temp_c=tsum.peak_temp_c,
                     thermal_throttled=tsum.thermal_throttled,
-                    video_path=dst_vid_str,
+                    video_path=rel_vid_str,
                 ).to_dict()
             )
         return out
@@ -452,7 +507,7 @@ def execute_manifest(
     allow_temp_out: bool = False,
     log_path: Path | None = None,
 ) -> dict:
-    """Run all selected LIBERO manifest cases in contiguous batches, validate, score, and build report.html."""
+    """Run all selected LIBERO manifest cases in contiguous batches, validate, and emit lean summaries."""
     _guard_out_dir_outside_git(out_dir, allow_temp=allow_temp_out)
     out_dir.mkdir(parents=True, exist_ok=True)
     jsonl_path = out_dir / "results.jsonl"
@@ -475,35 +530,22 @@ def execute_manifest(
     pending = [r for r in rows if r["case_id"] not in completed_by_id]
     for batch in group_contiguous_batches(pending):
         btag = f"{batch[0]['sub_suite']}_t{batch[0]['task_id']}_l{batch[0]['layout']}-{batch[-1]['layout']}"
-        batch_recs = backend.run_batch(batch, cfg, raw_dir / btag, vid_dir)
+        batch_recs = backend.run_batch(batch, cfg, raw_dir / btag, vid_dir, out_dir)
         validated = [sc.validate_episode(r) for r in batch_recs]
         with jsonl_path.open("a", encoding="utf-8") as f:
             for rec in validated:
                 completed_by_id[rec["case_id"]] = rec
                 f.write(json.dumps(rec, sort_keys=True) + "\n")
 
-        # Refresh live summary + HTML report after every batch so progress is always visible
         so_far = [completed_by_id[r["case_id"]] for r in rows if r["case_id"] in completed_by_id]
         card = sr.score_run(so_far, expected_total=len(rows))
         (out_dir / "summary.json").write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
         (out_dir / "summary.md").write_text(sr.render_markdown(card), encoding="utf-8")
-        vw.build_report_html(
-            card,
-            so_far,
-            out_dir / "report.html",
-            title=f"AnvilBench LIBERO ({cfg.split} · {cfg.mode})",
-        )
 
     ordered_results = [completed_by_id[r["case_id"]] for r in rows]
     card = sr.score_run(ordered_results, expected_total=len(rows))
     (out_dir / "summary.json").write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
     (out_dir / "summary.md").write_text(sr.render_markdown(card), encoding="utf-8")
-    vw.build_report_html(
-        card,
-        ordered_results,
-        out_dir / "report.html",
-        title=f"AnvilBench LIBERO ({cfg.split} · {cfg.mode})",
-    )
     return card
 
 
