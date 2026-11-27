@@ -20,13 +20,20 @@ class CountingMockBackend(rl.MockLiberoBackend):
     def __init__(self):
         self.calls: list[str] = []
 
-    def run_case(self, row: dict[str, str], cfg: rl.RunConfig, video_out: Path | None) -> dict:
+    def run_case(self, row: dict[str, str], cfg: rl.RunConfig, rel_video: str | None) -> dict:
         self.calls.append(row["case_id"])
-        return super().run_case(row, cfg, video_out)
+        return super().run_case(row, cfg, rel_video)
 
 
 class RunnerTests(unittest.TestCase):
-    """Checks manifest selection, resume, anti-leakage gating, and end-to-end dry-run outputs."""
+    """Checks manifest selection, resume, anti-leakage gating, steady-state timings, and lean outputs."""
+
+    def test_steady_state_drops_batch_warmup_and_horizons_match_suite(self):
+        """Drops chunk-0 TRT warmup on episode 0 only, and gives libero_10 its full 520-step horizon."""
+        self.assertEqual(rl.steady_state_latencies([6584.0, 371.0, 380.0], is_first_episode_in_batch=True), [371.0, 380.0])
+        self.assertEqual(rl.steady_state_latencies([371.0, 380.0], is_first_episode_in_batch=False), [371.0, 380.0])
+        self.assertEqual(rl.max_steps_for("libero_10"), 520)
+        self.assertEqual(rl.max_steps_for("libero_spatial"), 300)
 
     def test_contiguous_batch_grouping_matches_dev_and_sealed_layouts(self):
         """Contiguous layout batching groups Dev (40 tasks x 5 layouts) into 40 clean task batches."""
@@ -35,8 +42,8 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(batches), 40)
         self.assertTrue(all(len(b) == 5 and int(b[0]["layout"]) == 0 for b in batches))
 
-    def test_dev_runner_dry_run_emits_valid_jsonl_summary_and_html(self):
-        """Dry-run on Dev executes exact manifest layouts and creates results.jsonl, summary, and report.html."""
+    def test_dev_runner_dry_run_emits_lean_jsonl_and_summary_without_html(self):
+        """Dry-run on Dev emits schema-valid results.jsonl, summary.json/md, relative video paths, and no HTML bloat."""
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp) / "run_dev"
             cfg = rl.RunConfig(split="dev", mode="fast", limit=6, resume=True)
@@ -47,10 +54,10 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(card["overall"]["coverage"]["completed"], 6)
             loaded = sc.read_jsonl(out_dir / "results.jsonl", expected_set="anvilbench_dev")
             self.assertEqual(len(loaded), 6)
+            self.assertTrue(all(str(r["video_path"]).startswith("videos/") for r in loaded))
             self.assertTrue((out_dir / "summary.json").exists())
             self.assertTrue((out_dir / "summary.md").exists())
-            self.assertTrue((out_dir / "report.html").exists())
-            self.assertIn("AnvilBench LIBERO", (out_dir / "report.html").read_text(encoding="utf-8"))
+            self.assertFalse((out_dir / "report.html").exists())
 
     def test_resume_skips_completed_cases(self):
         """Re-running with resume=True skips already-finished case_ids and runs only remaining cases."""
