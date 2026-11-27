@@ -28,6 +28,13 @@ class CountingMockBackend(rl.MockLiberoBackend):
 class RunnerTests(unittest.TestCase):
     """Checks manifest selection, resume, anti-leakage gating, and end-to-end dry-run outputs."""
 
+    def test_contiguous_batch_grouping_matches_dev_and_sealed_layouts(self):
+        """Contiguous layout batching groups Dev (40 tasks x 5 layouts) into 40 clean task batches."""
+        dev_rows = rl.select_libero_cases(rl.RunConfig(split="dev"))
+        batches = rl.group_contiguous_batches(dev_rows)
+        self.assertEqual(len(batches), 40)
+        self.assertTrue(all(len(b) == 5 and int(b[0]["layout"]) == 0 for b in batches))
+
     def test_dev_runner_dry_run_emits_valid_jsonl_summary_and_html(self):
         """Dry-run on Dev executes exact manifest layouts and creates results.jsonl, summary, and report.html."""
         with tempfile.TemporaryDirectory() as tmp:
