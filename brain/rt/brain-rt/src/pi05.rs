@@ -19,6 +19,44 @@ const ROOT: &str = "paligemma_with_expert";
 const MIN_PERIOD: f64 = 4e-3;
 const MAX_PERIOD: f64 = 4.0;
 
+/// 1-step Drift / distilled flow-matching mode (#553, parent #544; e.g. `zuoxingdong/pi05_drift_libero`).
+/// Off by default (`BRAIN_DRIFT_1STEP` unset -> bit-identical to multi-step Euler).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OneStepMode {
+    /// Standard multi-step Euler integration (`x_t += v * dt`).
+    Off,
+    /// 1-NFE velocity prediction at t=1.0 (`x_0 = x_1 - v`).
+    Velocity,
+    /// 1-NFE direct action mapping at t=1.0 (`x_0 = f_theta(x_1, t=1.0)`, DBPO/Drift).
+    Direct,
+}
+
+impl OneStepMode {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "" | "0" | "off" | "false" => Some(Self::Off),
+            "1" | "direct" | "drift" => Some(Self::Direct),
+            "velocity" | "vel" => Some(Self::Velocity),
+            _ => None,
+        }
+    }
+
+    pub fn from_env() -> Self {
+        std::env::var("BRAIN_DRIFT_1STEP")
+            .ok()
+            .and_then(|v| Self::parse(&v))
+            .unwrap_or(Self::Off)
+    }
+}
+
+/// Apply one denoising step update according to `OneStepMode`.
+pub fn apply_denoise_step(x_t: &Tensor, v: &Tensor, dt: f64, mode: OneStepMode) -> Result<Tensor> {
+    match mode {
+        OneStepMode::Direct => Ok(v.clone()),
+        OneStepMode::Off | OneStepMode::Velocity => x_t + (v * dt)?,
+    }
+}
+
 /// Real-time chunking (RTC): the first `d` actions of the next chunk are already committed (they play on the robot
 /// while this chunk is computed), so they are given, frozen, and the rest is denoised to continue them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +149,7 @@ fn vlm_dequant_once_layers() -> usize {
 
 pub struct Pi05 {
     cfg: Pi05Config,
+    one_step: OneStepMode,
     device: Device,
     dtype: DType,
     use_graph: std::cell::Cell<bool>,
@@ -146,9 +185,16 @@ impl Pi05 {
         let pg = vb.pp(ROOT).pp("paligemma");
         let ex = vb.pp(ROOT).pp("gemma_expert").pp("model");
         let (e, a) = (cfg.expert.width, cfg.max_action_dim);
+        let one_step = OneStepMode::from_env();
+        let steps = if one_step != OneStepMode::Off {
+            1
+        } else {
+            std::env::var("BRAIN_DENOISE_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(cfg.steps)
+        };
         Ok(Self {
-            // BRAIN_DENOISE_STEPS=n: fewer (or more) flow-matching steps than pi0.5's 10 (ablation study; lossy).
-            cfg: Pi05Config { steps: std::env::var("BRAIN_DENOISE_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(cfg.steps), ..*cfg },
+            // BRAIN_DENOISE_STEPS=n: fewer (or more) flow-matching steps than pi0.5's 10; BRAIN_DRIFT_1STEP forces 1.
+            cfg: Pi05Config { steps, ..*cfg },
+            one_step,
             device: device.clone(),
             dtype,
             use_graph: std::cell::Cell::new(cfg!(feature = "cuda-graphs") && device.is_cuda() && std::env::var_os("BRAIN_NO_GRAPH").is_none()),
@@ -409,7 +455,7 @@ impl Pi05 {
             } else {
                 self.velocity(&x_t, &temb, &cache, &s_cos, &s_sin, &suffix_mask, scale, expert_real)?
             };
-            x_t = (x_t + (v * dt)?)?;
+            x_t = apply_denoise_step(&x_t, &v, dt, self.one_step)?;
             if let Some(r) = &rtc {
                 let t_next = if step + 1 == self.cfg.steps { 0.0 } else { 1.0 + (step + 1) as f64 * dt };
                 x_t = r.clamp(&x_t, &noise, t_next)?;
@@ -662,4 +708,41 @@ pub fn expert_step(
     let prealloc = k_prefix.dim(2)? == s_all;
     let att = attend(&p.q, &k, &v, (cos, sin), mask, scale, kv_real.filter(|_| prealloc))?;
     expert.finish(h, &att, p.gate.as_ref(), Some(cond))
+}
+
+#[cfg(test)]
+mod drift_1step_tests {
+    use super::*;
+
+    #[test]
+    fn parse_one_step_mode_variants() {
+        assert_eq!(OneStepMode::parse(""), Some(OneStepMode::Off));
+        assert_eq!(OneStepMode::parse("off"), Some(OneStepMode::Off));
+        assert_eq!(OneStepMode::parse("1"), Some(OneStepMode::Direct));
+        assert_eq!(OneStepMode::parse("direct"), Some(OneStepMode::Direct));
+        assert_eq!(OneStepMode::parse("drift"), Some(OneStepMode::Direct));
+        assert_eq!(OneStepMode::parse("velocity"), Some(OneStepMode::Velocity));
+        assert_eq!(OneStepMode::parse("bogus"), None);
+    }
+
+    #[test]
+    fn apply_denoise_step_direct_vs_velocity_vs_euler() {
+        let x1 = Tensor::new(&[[[1.5f32, -2.0]]], &Device::Cpu).unwrap();
+        let v = Tensor::new(&[[[0.4f32, 0.5]]], &Device::Cpu).unwrap();
+
+        // Direct DBPO/Drift: x_0 = v directly
+        let d = apply_denoise_step(&x1, &v, -1.0, OneStepMode::Direct).unwrap().to_vec3::<f32>().unwrap();
+        assert!((d[0][0][0] - 0.4).abs() < 1e-6);
+        assert!((d[0][0][1] - 0.5).abs() < 1e-6);
+
+        // Velocity 1-step (dt = -1.0): x_0 = x_1 - v = [1.1, -2.5]
+        let vel = apply_denoise_step(&x1, &v, -1.0, OneStepMode::Velocity).unwrap().to_vec3::<f32>().unwrap();
+        assert!((vel[0][0][0] - 1.1).abs() < 1e-6);
+        assert!((vel[0][0][1] - (-2.5)).abs() < 1e-6);
+
+        // Multi-step Euler (5 steps, dt = -0.2): x_t + (-0.2)*v = [1.42, -2.1]
+        let eu = apply_denoise_step(&x1, &v, -0.2, OneStepMode::Off).unwrap().to_vec3::<f32>().unwrap();
+        assert!((eu[0][0][0] - 1.42).abs() < 1e-6);
+        assert!((eu[0][0][1] - (-2.1)).abs() < 1e-6);
+    }
 }

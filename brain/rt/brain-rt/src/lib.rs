@@ -23,3 +23,4 @@ pub mod trt;
 pub mod prompt;
 pub mod eval;
 pub mod vjepa;
+pub mod alloc_cache;

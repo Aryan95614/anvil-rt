@@ -8,6 +8,8 @@
 #     block reused on it is only written after earlier work on it finishes -> that per-free sync is removed.
 #  4. CUDA Graphs: blocks allocated while a graph is captured keep their own pool (cudarc::driver::result::
 #     set_block_pool), so ordinary tensors can never land in a graph's scratch memory between replays.
+#  5. Bounded LRU cache (#553): ordinary (pool 0) cached free bytes are capped at CUDARC_CACHE_MAX_MB (default 256 MiB)
+#     and evicted oldest-first *before* cuMemAlloc_v2 hits Tegra OOM (fixes 80k NvMap error 12 / 3.9 GB swap / 2s p99).
 # Copies cudarc into $HOME, patches it, and points this build at it. Run from brain/rt on the Jetson, then build with
 # --features brain-rt/cuda. The Mac build is unaffected.
 set -euo pipefail
@@ -25,11 +27,18 @@ old_m = """pub unsafe fn malloc_sync(num_bytes: usize) -> Result<sys::CUdevicept
     Ok(dev_ptr.assume_init())
 }"""
 new_m = """pub unsafe fn malloc_sync(num_bytes: usize) -> Result<sys::CUdeviceptr, DriverError> {
-    // brain-rt Jetson patch: reuse freed blocks of the same size (see brain/rt/jetson-sync-alloc.sh).
+    // brain-rt Jetson patch (#553): bounded-LRU size-keyed block cache (see brain/rt/jetson-sync-alloc.sh).
     let pool = BLOCK_POOL.load(std::sync::atomic::Ordering::Relaxed);
     if num_bytes > 0 {
         let mut c = block_cache().lock().unwrap();
-        if let Some(p) = c.free.get_mut(&(pool, num_bytes)).and_then(|v| v.pop()) {
+        let hit = c.free.get_mut(&(pool, num_bytes)).and_then(|v| v.pop()).map(|(p, _)| p);
+        if let Some(p) = hit {
+            if c.free.get(&(pool, num_bytes)).is_some_and(|v| v.is_empty()) {
+                c.free.remove(&(pool, num_bytes));
+            }
+            if pool == 0 {
+                c.free_ordinary_bytes = c.free_ordinary_bytes.saturating_sub(num_bytes);
+            }
             c.live.insert(p, (pool, num_bytes));
             return Ok(p);
         }
@@ -54,15 +63,30 @@ pub fn set_block_pool(pool: u32) {
     BLOCK_POOL.store(pool, std::sync::atomic::Ordering::Relaxed);
 }
 
-#[derive(Default)]
 struct BlockCache {
     live: std::collections::HashMap<sys::CUdeviceptr, (u32, usize)>,
-    free: std::collections::HashMap<(u32, usize), Vec<sys::CUdeviceptr>>,
+    free: std::collections::HashMap<(u32, usize), Vec<(sys::CUdeviceptr, u64)>>,
+    free_ordinary_bytes: usize,
+    max_ordinary_bytes: usize,
+    seq: u64,
+}
+
+impl BlockCache {
+    fn from_env() -> Self {
+        let mb = std::env::var("CUDARC_CACHE_MAX_MB").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(256);
+        Self {
+            live: std::collections::HashMap::new(),
+            free: std::collections::HashMap::new(),
+            free_ordinary_bytes: 0,
+            max_ordinary_bytes: mb.saturating_mul(1024 * 1024),
+            seq: 0,
+        }
+    }
 }
 
 fn block_cache() -> &'static std::sync::Mutex<BlockCache> {
     static C: std::sync::OnceLock<std::sync::Mutex<BlockCache>> = std::sync::OnceLock::new();
-    C.get_or_init(Default::default)
+    C.get_or_init(|| std::sync::Mutex::new(BlockCache::from_env()))
 }
 
 unsafe fn flush_block_cache() {
@@ -70,7 +94,8 @@ unsafe fn flush_block_cache() {
     let blocks: Vec<_> = {
         let mut c = block_cache().lock().unwrap();
         let keys: Vec<_> = c.free.keys().filter(|(pool, _)| *pool == 0).cloned().collect();
-        keys.into_iter().flat_map(|k| c.free.remove(&k).unwrap_or_default()).collect()
+        c.free_ordinary_bytes = 0;
+        keys.into_iter().flat_map(|k| c.free.remove(&k).unwrap_or_default().into_iter().map(|(p, _)| p)).collect()
     };
     for p in blocks {
         let _ = sys::cuMemFree_v2(p);
@@ -80,13 +105,47 @@ old_f = """pub unsafe fn free_sync(dptr: sys::CUdeviceptr) -> Result<(), DriverE
     sys::cuMemFree_v2(dptr).result()
 }"""
 new_f = """pub unsafe fn free_sync(dptr: sys::CUdeviceptr) -> Result<(), DriverError> {
-    let mut c = block_cache().lock().unwrap();
-    if let Some(key) = c.live.remove(&dptr) {
-        c.free.entry(key).or_default().push(dptr);
-        return Ok(());
+    let to_free: Vec<sys::CUdeviceptr> = {
+        let mut c = block_cache().lock().unwrap();
+        let Some((pool, num_bytes)) = c.live.remove(&dptr) else {
+            drop(c);
+            return sys::cuMemFree_v2(dptr).result();
+        };
+        if pool != 0 {
+            c.seq += 1;
+            let seq = c.seq;
+            c.free.entry((pool, num_bytes)).or_default().push((dptr, seq));
+            return Ok(());
+        }
+        if num_bytes > c.max_ordinary_bytes {
+            vec![dptr]
+        } else {
+            c.seq += 1;
+            let seq = c.seq;
+            c.free.entry((0, num_bytes)).or_default().push((dptr, seq));
+            c.free_ordinary_bytes += num_bytes;
+            let mut evict = Vec::new();
+            while c.free_ordinary_bytes > c.max_ordinary_bytes {
+                let oldest = c.free.iter().filter(|(&(p, _), v)| p == 0 && !v.is_empty()).min_by_key(|(_, v)| v[0].1).map(|(&k, _)| k);
+                let Some(key) = oldest else { break };
+                let ep = {
+                    let v = c.free.get_mut(&key).unwrap();
+                    let (p, _) = v.remove(0);
+                    if v.is_empty() {
+                        c.free.remove(&key);
+                    }
+                    p
+                };
+                c.free_ordinary_bytes = c.free_ordinary_bytes.saturating_sub(key.1);
+                evict.push(ep);
+            }
+            evict
+        }
+    };
+    for p in to_free {
+        let _ = sys::cuMemFree_v2(p);
     }
-    drop(c);
-    sys::cuMemFree_v2(dptr).result()
+    Ok(())
 }"""
 assert old_m in t and old_f in t, "cudarc result.rs changed; update the patch"
 open(p, "w").write(t.replace(old_m, new_m).replace(old_f, new_f))
