@@ -122,6 +122,40 @@ class RunnerTests(unittest.TestCase):
                 os.environ[g.SEALED_ENV_VAR] = prev
 
 
+    def test_stock_timed_launcher_is_standalone_and_generic(self):
+        """Stock mode _TIMED_LAUNCHER must not import brain_ref at top level and must time any LeRobot policy."""
+        import ast
+
+        tree = ast.parse(rl._TIMED_LAUNCHER)
+        top_imports = [
+            alias.name
+            for node in tree.body
+            if isinstance(node, (ast.Import, ast.ImportFrom))
+            for alias in node.names
+        ]
+        self.assertFalse(any("brain_ref" in name for name in top_imports))
+        self.assertIn("predict_action_chunk", rl._TIMED_LAUNCHER)
+        self.assertIn("BRAIN_LIBERO_INIT_OFFSET", rl._TIMED_LAUNCHER)
+        self.assertIn("_le_eval.eval_main()", rl._TIMED_LAUNCHER)
+
+    def test_crash_record_accounting_emits_valid_crash_rows(self):
+        """Failed batch returns schema-valid crashed records with no NameError on idx."""
+        from unittest import mock
+
+        rows = rl.select_libero_cases(rl.RunConfig(split="dev"))[:2]
+        backend = rl.JetsonLiberoBackend(mode="stock", drop_caches=False)
+        fake_res = mock.MagicMock(returncode=1, stdout="", stderr="simulated crash")
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "out"
+            out_dir.mkdir()
+            with mock.patch("subprocess.run", return_value=fake_res):
+                recs = backend.run_batch(rows, rl.RunConfig(split="dev", mode="stock"), Path(tmp) / "b0", None, out_dir, _allow_split_retry=False)
+        self.assertEqual(len(recs), 2)
+        for rec in recs:
+            validated = sc.validate_episode(rec)
+            self.assertEqual(validated["status"], "crashed")
+
+
 class ViewerTests(unittest.TestCase):
     """Checks self-contained HTML viewer rendering, side-by-side stock playback, and escaping."""
 

@@ -1,0 +1,1253 @@
+{
+  "schema_version": 1,
+  "set": "anvilbench_sealed",
+  "overall": {
+    "coverage": {
+      "expected": 1000,
+      "attempted": 1000,
+      "completed": 994,
+      "crashed": 6,
+      "skipped": 0,
+      "coverage_pct": 99.4
+    },
+    "skill": {
+      "passed": 570,
+      "n_completed": 994,
+      "accuracy_pct": 57.34,
+      "wilson_ci95": [
+        54.25,
+        60.38
+      ],
+      "mean_progress_pct": 59.56,
+      "mean_steps_to_success": 162.53,
+      "worst_task": {
+        "task_key": "behavior1k:pt50:t0",
+        "passed": 0,
+        "n": 2,
+        "accuracy_pct": 0.0
+      },
+      "failure_buckets": {
+        "timeout": 424,
+        "wrong_object": 0,
+        "grasp_slip": 0,
+        "crash": 6,
+        "other": 0
+      }
+    },
+    "speed_and_edge": {
+      "latency_p50_ms": 370.29,
+      "latency_p95_ms": 1150.33,
+      "latency_p99_ms": 7287.77,
+      "successes_per_hour": 88.18,
+      "peak_ram_mib": 36800.51,
+      "fits_8gb_jetson": false,
+      "peak_swap_mib": 3912.0,
+      "gpu_alloc_errors": 42205,
+      "mean_power_w": 5.042,
+      "energy_wh_per_success": 0.0514,
+      "peak_temp_c": 58.97,
+      "thermal_throttle_episodes": 0
+    },
+    "action_fidelity": {
+      "status": "not_paired",
+      "n": 0,
+      "mean_l1_deg": null,
+      "max_deg": null
+    },
+    "detector": {
+      "status": "detector_disabled",
+      "n": 0
+    }
+  },
+  "worst_category": {
+    "category": "cross_robot_and_whole_home",
+    "accuracy_pct": 35.35,
+    "n_completed": 198
+  },
+  "gaps": {
+    "shift_gap_pp": -47.77,
+    "overfitting_gap_pp": -3.24
+  },
+  "paired_vs_stock": {
+    "status": "paired",
+    "n_paired": 1000,
+    "both_pass": 236,
+    "only_ours": 334,
+    "only_stock": 37,
+    "both_fail": 393,
+    "ours_pct": 57.0,
+    "stock_pct": 27.3,
+    "diff_pp": 29.7,
+    "diff_ci95_pp": [
+      26.4,
+      33.0
+    ],
+    "mcnemar_p": 0.0
+  },
+  "by_category": {
+    "core_and_long": {
+      "coverage": {
+        "expected": 200,
+        "attempted": 200,
+        "completed": 200,
+        "crashed": 0,
+        "skipped": 0,
+        "coverage_pct": 100.0
+      },
+      "skill": {
+        "passed": 191,
+        "n_completed": 200,
+        "accuracy_pct": 95.5,
+        "wilson_ci95": [
+          91.67,
+          97.61
+        ],
+        "mean_progress_pct": 95.5,
+        "mean_steps_to_success": 165.48,
+        "worst_task": {
+          "task_key": "libero:libero_10:t6",
+          "passed": 7,
+          "n": 11,
+          "accuracy_pct": 63.64
+        },
+        "failure_buckets": {
+          "timeout": 9,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 0,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 368.55,
+        "latency_p95_ms": 903.41,
+        "latency_p99_ms": 1505.51,
+        "successes_per_hour": 219.03,
+        "peak_ram_mib": 7486.0,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 3533.0,
+        "gpu_alloc_errors": 12610,
+        "mean_power_w": 8.922,
+        "energy_wh_per_success": 0.0445,
+        "peak_temp_c": 58.97,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "new_scenes_and_visuals": {
+      "coverage": {
+        "expected": 200,
+        "attempted": 200,
+        "completed": 200,
+        "crashed": 0,
+        "skipped": 0,
+        "coverage_pct": 100.0
+      },
+      "skill": {
+        "passed": 100,
+        "n_completed": 200,
+        "accuracy_pct": 50.0,
+        "wilson_ci95": [
+          43.14,
+          56.86
+        ],
+        "mean_progress_pct": 50.0,
+        "mean_steps_to_success": 169.3,
+        "worst_task": {
+          "task_key": "libero_plus:libero_10:t119",
+          "passed": 0,
+          "n": 1,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 100,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 0,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 230.59,
+        "latency_p95_ms": 1029.85,
+        "latency_p99_ms": 2038.61,
+        "successes_per_hour": 82.64,
+        "peak_ram_mib": 7484.0,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 3912.0,
+        "gpu_alloc_errors": 5081,
+        "mean_power_w": 4.019,
+        "energy_wh_per_success": 0.0491,
+        "peak_temp_c": 55.91,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "instruction_following": {
+      "coverage": {
+        "expected": 200,
+        "attempted": 200,
+        "completed": 197,
+        "crashed": 3,
+        "skipped": 0,
+        "coverage_pct": 98.5
+      },
+      "skill": {
+        "passed": 109,
+        "n_completed": 197,
+        "accuracy_pct": 55.33,
+        "wilson_ci95": [
+          48.35,
+          62.1
+        ],
+        "mean_progress_pct": 66.5,
+        "mean_steps_to_success": 147.64,
+        "worst_task": {
+          "task_key": "libero_plus:libero_10:t1413",
+          "passed": 0,
+          "n": 1,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 88,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 3,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 351.99,
+        "latency_p95_ms": 1060.56,
+        "latency_p99_ms": 1795.01,
+        "successes_per_hour": 109.6,
+        "peak_ram_mib": 7542.64,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 3912.0,
+        "gpu_alloc_errors": 13328,
+        "mean_power_w": 3.99,
+        "energy_wh_per_success": 0.0361,
+        "peak_temp_c": 55.59,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "moved_objects_and_new_tasks": {
+      "coverage": {
+        "expected": 200,
+        "attempted": 200,
+        "completed": 199,
+        "crashed": 1,
+        "skipped": 0,
+        "coverage_pct": 99.5
+      },
+      "skill": {
+        "passed": 100,
+        "n_completed": 199,
+        "accuracy_pct": 50.25,
+        "wilson_ci95": [
+          43.37,
+          57.13
+        ],
+        "mean_progress_pct": 50.25,
+        "mean_steps_to_success": 149.26,
+        "worst_task": {
+          "task_key": "libero_plus:libero_10:t2102",
+          "passed": 0,
+          "n": 1,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 99,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 1,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 374.01,
+        "latency_p95_ms": 1073.3,
+        "latency_p99_ms": 2152.53,
+        "successes_per_hour": 83.41,
+        "peak_ram_mib": 7487.0,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 3912.0,
+        "gpu_alloc_errors": 11186,
+        "mean_power_w": 8.231,
+        "energy_wh_per_success": 0.1196,
+        "peak_temp_c": 56.62,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "cross_robot_and_whole_home": {
+      "coverage": {
+        "expected": 200,
+        "attempted": 200,
+        "completed": 198,
+        "crashed": 2,
+        "skipped": 0,
+        "coverage_pct": 99.0
+      },
+      "skill": {
+        "passed": 70,
+        "n_completed": 198,
+        "accuracy_pct": 35.35,
+        "wilson_ci95": [
+          29.03,
+          42.23
+        ],
+        "mean_progress_pct": 35.35,
+        "mean_steps_to_success": 186.93,
+        "worst_task": {
+          "task_key": "behavior1k:pt50:t0",
+          "passed": 0,
+          "n": 2,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 128,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 2,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 551.22,
+        "latency_p95_ms": 5391.62,
+        "latency_p99_ms": 26798.37,
+        "successes_per_hour": 31.99,
+        "peak_ram_mib": 36800.51,
+        "fits_8gb_jetson": false,
+        "peak_swap_mib": 0.0,
+        "gpu_alloc_errors": 0,
+        "mean_power_w": 0.0,
+        "energy_wh_per_success": 0.0,
+        "peak_temp_c": 0.0,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    }
+  },
+  "by_chore": {
+    "bagging groceries": {
+      "coverage": {
+        "expected": 191,
+        "attempted": 191,
+        "completed": 190,
+        "crashed": 1,
+        "skipped": 0,
+        "coverage_pct": 99.48
+      },
+      "skill": {
+        "passed": 160,
+        "n_completed": 190,
+        "accuracy_pct": 84.21,
+        "wilson_ci95": [
+          78.35,
+          88.71
+        ],
+        "mean_progress_pct": 84.21,
+        "mean_steps_to_success": 157.85,
+        "worst_task": {
+          "task_key": "libero_plus:libero_10:t2102",
+          "passed": 0,
+          "n": 1,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 30,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 1,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 369.26,
+        "latency_p95_ms": 942.71,
+        "latency_p99_ms": 1957.71,
+        "successes_per_hour": 184.7,
+        "peak_ram_mib": 7487.0,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 3533.0,
+        "gpu_alloc_errors": 9835,
+        "mean_power_w": 8.265,
+        "energy_wh_per_success": 0.0534,
+        "peak_temp_c": 56.19,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "bimanual": {
+      "coverage": {
+        "expected": 100,
+        "attempted": 100,
+        "completed": 100,
+        "crashed": 0,
+        "skipped": 0,
+        "coverage_pct": 100.0
+      },
+      "skill": {
+        "passed": 70,
+        "n_completed": 100,
+        "accuracy_pct": 70.0,
+        "wilson_ci95": [
+          60.42,
+          78.11
+        ],
+        "mean_progress_pct": 70.0,
+        "mean_steps_to_success": 186.93,
+        "worst_task": {
+          "task_key": "robotwin:demo_clean:t12",
+          "passed": 0,
+          "n": 2,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 30,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 0,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 516.02,
+        "latency_p95_ms": 1422.95,
+        "latency_p99_ms": 22661.35,
+        "successes_per_hour": 158.61,
+        "peak_ram_mib": 36800.51,
+        "fits_8gb_jetson": false,
+        "peak_swap_mib": 0.0,
+        "gpu_alloc_errors": 0,
+        "mean_power_w": 0.0,
+        "energy_wh_per_success": 0.0,
+        "peak_temp_c": 0.0,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "coffee and cooking": {
+      "coverage": {
+        "expected": 80,
+        "attempted": 80,
+        "completed": 80,
+        "crashed": 0,
+        "skipped": 0,
+        "coverage_pct": 100.0
+      },
+      "skill": {
+        "passed": 69,
+        "n_completed": 80,
+        "accuracy_pct": 86.25,
+        "wilson_ci95": [
+          77.03,
+          92.15
+        ],
+        "mean_progress_pct": 86.25,
+        "mean_steps_to_success": 208.38,
+        "worst_task": {
+          "task_key": "libero_plus:libero_10:t119",
+          "passed": 0,
+          "n": 1,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 11,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 0,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 368.26,
+        "latency_p95_ms": 1069.03,
+        "latency_p99_ms": 1637.09,
+        "successes_per_hour": 150.45,
+        "peak_ram_mib": 7456.0,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 2222.0,
+        "gpu_alloc_errors": 15,
+        "mean_power_w": 9.152,
+        "energy_wh_per_success": 0.0651,
+        "peak_temp_c": 58.97,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "kitchen": {
+      "coverage": {
+        "expected": 100,
+        "attempted": 100,
+        "completed": 100,
+        "crashed": 0,
+        "skipped": 0,
+        "coverage_pct": 100.0
+      },
+      "skill": {
+        "passed": 16,
+        "n_completed": 100,
+        "accuracy_pct": 16.0,
+        "wilson_ci95": [
+          10.1,
+          24.42
+        ],
+        "mean_progress_pct": 16.0,
+        "mean_steps_to_success": 289.94,
+        "worst_task": {
+          "task_key": "robocasa365:atomic_seen:t0",
+          "passed": 0,
+          "n": 2,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 84,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 0,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 74.98,
+        "latency_p95_ms": 135.77,
+        "latency_p99_ms": 417.97,
+        "successes_per_hour": 21.37,
+        "peak_ram_mib": 3822.34,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 0.0,
+        "gpu_alloc_errors": 0,
+        "mean_power_w": 0.0,
+        "energy_wh_per_success": 0.0,
+        "peak_temp_c": 0.0,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "putting things away": {
+      "coverage": {
+        "expected": 119,
+        "attempted": 119,
+        "completed": 119,
+        "crashed": 0,
+        "skipped": 0,
+        "coverage_pct": 100.0
+      },
+      "skill": {
+        "passed": 96,
+        "n_completed": 119,
+        "accuracy_pct": 80.67,
+        "wilson_ci95": [
+          72.66,
+          86.76
+        ],
+        "mean_progress_pct": 80.67,
+        "mean_steps_to_success": 154.4,
+        "worst_task": {
+          "task_key": "libero_plus:libero_10:t1723",
+          "passed": 0,
+          "n": 1,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 23,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 0,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 369.91,
+        "latency_p95_ms": 997.14,
+        "latency_p99_ms": 1968.51,
+        "successes_per_hour": 167.6,
+        "peak_ram_mib": 7481.0,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 3912.0,
+        "gpu_alloc_errors": 727,
+        "mean_power_w": 8.601,
+        "energy_wh_per_success": 0.0577,
+        "peak_temp_c": 57.41,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "table setting and bussing": {
+      "coverage": {
+        "expected": 160,
+        "attempted": 160,
+        "completed": 159,
+        "crashed": 1,
+        "skipped": 0,
+        "coverage_pct": 99.38
+      },
+      "skill": {
+        "passed": 134,
+        "n_completed": 159,
+        "accuracy_pct": 84.28,
+        "wilson_ci95": [
+          77.82,
+          89.12
+        ],
+        "mean_progress_pct": 84.28,
+        "mean_steps_to_success": 126.57,
+        "worst_task": {
+          "task_key": "libero_plus:libero_10:t467",
+          "passed": 0,
+          "n": 1,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 25,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 1,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 400.77,
+        "latency_p95_ms": 1149.91,
+        "latency_p99_ms": 1939.96,
+        "successes_per_hour": 204.27,
+        "peak_ram_mib": 7481.0,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 3912.0,
+        "gpu_alloc_errors": 26271,
+        "mean_power_w": 7.872,
+        "energy_wh_per_success": 0.0522,
+        "peak_temp_c": 56.72,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "unsorted": {
+      "coverage": {
+        "expected": 150,
+        "attempted": 150,
+        "completed": 148,
+        "crashed": 2,
+        "skipped": 0,
+        "coverage_pct": 98.67
+      },
+      "skill": {
+        "passed": 25,
+        "n_completed": 148,
+        "accuracy_pct": 16.89,
+        "wilson_ci95": [
+          11.71,
+          23.75
+        ],
+        "mean_progress_pct": 31.76,
+        "mean_steps_to_success": 140.0,
+        "worst_task": {
+          "task_key": "libero_pro:libero_10:t1",
+          "passed": 0,
+          "n": 1,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 123,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 2,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 120.12,
+        "latency_p95_ms": 493.73,
+        "latency_p99_ms": 1392.6,
+        "successes_per_hour": 25.69,
+        "peak_ram_mib": 7542.64,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 3400.0,
+        "gpu_alloc_errors": 5357,
+        "mean_power_w": 2.934,
+        "energy_wh_per_success": 0.1495,
+        "peak_temp_c": 56.41,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "whole_home": {
+      "coverage": {
+        "expected": 100,
+        "attempted": 100,
+        "completed": 98,
+        "crashed": 2,
+        "skipped": 0,
+        "coverage_pct": 98.0
+      },
+      "skill": {
+        "passed": 0,
+        "n_completed": 98,
+        "accuracy_pct": 0.0,
+        "wilson_ci95": [
+          0.0,
+          3.77
+        ],
+        "mean_progress_pct": 0.0,
+        "mean_steps_to_success": null,
+        "worst_task": {
+          "task_key": "behavior1k:pt50:t0",
+          "passed": 0,
+          "n": 2,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 98,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 2,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 603.34,
+        "latency_p95_ms": 7424.69,
+        "latency_p99_ms": 26798.37,
+        "successes_per_hour": 0.0,
+        "peak_ram_mib": 17737.09,
+        "fits_8gb_jetson": false,
+        "peak_swap_mib": 0.0,
+        "gpu_alloc_errors": 0,
+        "mean_power_w": 0.0,
+        "energy_wh_per_success": null,
+        "peak_temp_c": 0.0,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    }
+  },
+  "by_suite": {
+    "behavior1k": {
+      "coverage": {
+        "expected": 100,
+        "attempted": 100,
+        "completed": 98,
+        "crashed": 2,
+        "skipped": 0,
+        "coverage_pct": 98.0
+      },
+      "skill": {
+        "passed": 0,
+        "n_completed": 98,
+        "accuracy_pct": 0.0,
+        "wilson_ci95": [
+          0.0,
+          3.77
+        ],
+        "mean_progress_pct": 0.0,
+        "mean_steps_to_success": null,
+        "worst_task": {
+          "task_key": "behavior1k:pt50:t0",
+          "passed": 0,
+          "n": 2,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 98,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 2,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 603.34,
+        "latency_p95_ms": 7424.69,
+        "latency_p99_ms": 26798.37,
+        "successes_per_hour": 0.0,
+        "peak_ram_mib": 17737.09,
+        "fits_8gb_jetson": false,
+        "peak_swap_mib": 0.0,
+        "gpu_alloc_errors": 0,
+        "mean_power_w": 0.0,
+        "energy_wh_per_success": null,
+        "peak_temp_c": 0.0,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "libero": {
+      "coverage": {
+        "expected": 200,
+        "attempted": 200,
+        "completed": 200,
+        "crashed": 0,
+        "skipped": 0,
+        "coverage_pct": 100.0
+      },
+      "skill": {
+        "passed": 191,
+        "n_completed": 200,
+        "accuracy_pct": 95.5,
+        "wilson_ci95": [
+          91.67,
+          97.61
+        ],
+        "mean_progress_pct": 95.5,
+        "mean_steps_to_success": 165.48,
+        "worst_task": {
+          "task_key": "libero:libero_10:t6",
+          "passed": 7,
+          "n": 11,
+          "accuracy_pct": 63.64
+        },
+        "failure_buckets": {
+          "timeout": 9,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 0,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 368.55,
+        "latency_p95_ms": 903.41,
+        "latency_p99_ms": 1505.51,
+        "successes_per_hour": 219.03,
+        "peak_ram_mib": 7486.0,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 3533.0,
+        "gpu_alloc_errors": 12610,
+        "mean_power_w": 8.922,
+        "energy_wh_per_success": 0.0445,
+        "peak_temp_c": 58.97,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "libero_plus": {
+      "coverage": {
+        "expected": 200,
+        "attempted": 200,
+        "completed": 200,
+        "crashed": 0,
+        "skipped": 0,
+        "coverage_pct": 100.0
+      },
+      "skill": {
+        "passed": 167,
+        "n_completed": 200,
+        "accuracy_pct": 83.5,
+        "wilson_ci95": [
+          77.73,
+          88.0
+        ],
+        "mean_progress_pct": 83.5,
+        "mean_steps_to_success": 152.01,
+        "worst_task": {
+          "task_key": "libero_plus:libero_10:t119",
+          "passed": 0,
+          "n": 1,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 33,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 0,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 378.0,
+        "latency_p95_ms": 1209.8,
+        "latency_p99_ms": 2325.08,
+        "successes_per_hour": 182.79,
+        "peak_ram_mib": 7487.0,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 3912.0,
+        "gpu_alloc_errors": 22651,
+        "mean_power_w": 7.817,
+        "energy_wh_per_success": 0.0563,
+        "peak_temp_c": 55.91,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "libero_pro": {
+      "coverage": {
+        "expected": 200,
+        "attempted": 200,
+        "completed": 198,
+        "crashed": 2,
+        "skipped": 0,
+        "coverage_pct": 99.0
+      },
+      "skill": {
+        "passed": 112,
+        "n_completed": 198,
+        "accuracy_pct": 56.57,
+        "wilson_ci95": [
+          49.6,
+          63.28
+        ],
+        "mean_progress_pct": 56.57,
+        "mean_steps_to_success": 145.52,
+        "worst_task": {
+          "task_key": "libero_pro:libero_10:t9",
+          "passed": 1,
+          "n": 6,
+          "accuracy_pct": 16.67
+        },
+        "failure_buckets": {
+          "timeout": 86,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 2,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 369.95,
+        "latency_p95_ms": 1040.73,
+        "latency_p99_ms": 1753.07,
+        "successes_per_hour": 98.05,
+        "peak_ram_mib": 7473.0,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 3400.0,
+        "gpu_alloc_errors": 6944,
+        "mean_power_w": 8.406,
+        "energy_wh_per_success": 0.1017,
+        "peak_temp_c": 56.62,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "robocasa365": {
+      "coverage": {
+        "expected": 100,
+        "attempted": 100,
+        "completed": 100,
+        "crashed": 0,
+        "skipped": 0,
+        "coverage_pct": 100.0
+      },
+      "skill": {
+        "passed": 16,
+        "n_completed": 100,
+        "accuracy_pct": 16.0,
+        "wilson_ci95": [
+          10.1,
+          24.42
+        ],
+        "mean_progress_pct": 16.0,
+        "mean_steps_to_success": 289.94,
+        "worst_task": {
+          "task_key": "robocasa365:atomic_seen:t0",
+          "passed": 0,
+          "n": 2,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 84,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 0,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 74.98,
+        "latency_p95_ms": 135.77,
+        "latency_p99_ms": 417.97,
+        "successes_per_hour": 21.37,
+        "peak_ram_mib": 3822.34,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 0.0,
+        "gpu_alloc_errors": 0,
+        "mean_power_w": 0.0,
+        "energy_wh_per_success": 0.0,
+        "peak_temp_c": 0.0,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "robotwin": {
+      "coverage": {
+        "expected": 100,
+        "attempted": 100,
+        "completed": 100,
+        "crashed": 0,
+        "skipped": 0,
+        "coverage_pct": 100.0
+      },
+      "skill": {
+        "passed": 70,
+        "n_completed": 100,
+        "accuracy_pct": 70.0,
+        "wilson_ci95": [
+          60.42,
+          78.11
+        ],
+        "mean_progress_pct": 70.0,
+        "mean_steps_to_success": 186.93,
+        "worst_task": {
+          "task_key": "robotwin:demo_clean:t12",
+          "passed": 0,
+          "n": 2,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 30,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 0,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 516.02,
+        "latency_p95_ms": 1422.95,
+        "latency_p99_ms": 22661.35,
+        "successes_per_hour": 158.61,
+        "peak_ram_mib": 36800.51,
+        "fits_8gb_jetson": false,
+        "peak_swap_mib": 0.0,
+        "gpu_alloc_errors": 0,
+        "mean_power_w": 0.0,
+        "energy_wh_per_success": 0.0,
+        "peak_temp_c": 0.0,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    },
+    "vlabench": {
+      "coverage": {
+        "expected": 100,
+        "attempted": 100,
+        "completed": 98,
+        "crashed": 2,
+        "skipped": 0,
+        "coverage_pct": 98.0
+      },
+      "skill": {
+        "passed": 14,
+        "n_completed": 98,
+        "accuracy_pct": 14.29,
+        "wilson_ci95": [
+          8.7,
+          22.56
+        ],
+        "mean_progress_pct": 36.73,
+        "mean_steps_to_success": 116.21,
+        "worst_task": {
+          "task_key": "vlabench:track_1_in_distribution:t1",
+          "passed": 0,
+          "n": 2,
+          "accuracy_pct": 0.0
+        },
+        "failure_buckets": {
+          "timeout": 84,
+          "wrong_object": 0,
+          "grasp_slip": 0,
+          "crash": 2,
+          "other": 0
+        }
+      },
+      "speed_and_edge": {
+        "latency_p50_ms": 110.03,
+        "latency_p95_ms": 405.03,
+        "latency_p99_ms": 520.25,
+        "successes_per_hour": 23.38,
+        "peak_ram_mib": 7542.64,
+        "fits_8gb_jetson": true,
+        "peak_swap_mib": 0.0,
+        "gpu_alloc_errors": 0,
+        "mean_power_w": 0.0,
+        "energy_wh_per_success": 0.0,
+        "peak_temp_c": 0.0,
+        "thermal_throttle_episodes": 0
+      },
+      "action_fidelity": {
+        "status": "not_paired",
+        "n": 0,
+        "mean_l1_deg": null,
+        "max_deg": null
+      },
+      "detector": {
+        "status": "detector_disabled",
+        "n": 0
+      }
+    }
+  }
+}

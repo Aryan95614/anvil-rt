@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "updated": "2026-11-28",
+  "notes": "Unified late-2026 open-weight VLA & World Model sequential benchmark roster. All HF repos verified public (gated=False) on 2026-11-28.",
+  "models": [
+    {
+      "id": "anvil1_w8a8_5step",
+      "name": "Anvil-1 Baseline (W8A8 5-step brain-rt)",
+      "type": "edge_vla_quantized",
+      "params_b": 3.0,
+      "runtime": "brain-rt",
+      "jetson_bench": true,
+      "suites": {
+        "libero_family": "DONE_JETSON",
+        "robocasa": "DONE",
+        "vlabench": "DONE",
+        "robotwin": "DONE",
+        "behavior1k": "DONE"
+      }
+    },
+    {
+      "id": "anvil1_w8a8_10step",
+      "name": "Anvil-1 Exact (W8A8 10-step brain-rt)",
+      "type": "edge_vla_quantized",
+      "params_b": 3.0,
+      "runtime": "brain-rt",
+      "jetson_bench": true,
+      "suites": {}
+    },
+    {
+      "id": "stock_pi05_bf16",
+      "name": "Stock pi0.5 (bf16 10-step)",
+      "type": "vla_flow",
+      "params_b": 3.0,
+      "runtime": "lerobot",
+      "jetson_bench": true,
+      "suites": {
+        "libero_family": "lerobot/pi05_libero_finetuned",
+        "robocasa": "DONE",
+        "vlabench": "DONE",
+        "robotwin": "DONE",
+        "behavior1k": "DONE"
+      }
+    },
+    {
+      "id": "smolvla_450m",
+      "name": "SmolVLA (0.45B, Hugging Face LeRobot)",
+      "type": "edge_vla_native",
+      "params_b": 0.45,
+      "runtime": "lerobot",
+      "jetson_bench": true,
+      "suites": {
+        "libero_family": "lerobot/smolvla_libero",
+        "vlabench": "lerobot/smolvla_vlabench"
+      }
+    },
+    {
+      "id": "xvla_900m",
+      "name": "X-VLA (0.9B, Tsinghua/SH AI Lab)",
+      "type": "edge_vla_native",
+      "params_b": 0.9,
+      "runtime": "lerobot",
+      "jetson_bench": true,
+      "suites": {
+        "libero_family": "lerobot/xvla-libero",
+        "vlabench": "2toINF/X-VLA-VLABench",
+        "robotwin": "2toINF/X-VLA-RoboTwin2"
+      }
+    },
+    {
+      "id": "cosmos3_edge",
+      "name": "NVIDIA Cosmos 3 Edge Policy",
+      "type": "world_model_edge",
+      "params_b": 2.0,
+      "runtime": "lerobot",
+      "jetson_bench": true,
+      "suites": {
+        "libero_family": "lerobot/Cosmos3-Edge-Policy-LIBERO"
+      }
+    },
+    {
+      "id": "vla_jepa",
+      "name": "VLA-JEPA (Meta V-JEPA 2 Latent World Model)",
+      "type": "latent_world_model",
+      "params_b": 1.0,
+      "runtime": "lerobot",
+      "jetson_bench": true,
+      "suites": {
+        "libero_family": "lerobot/VLA-JEPA-LIBERO"
+      }
+    },
+    {
+      "id": "molmoact2",
+      "name": "AllenAI MolmoAct2 (Reasoning VLA)",
+      "type": "reasoning_vla",
+      "params_b": 3.0,
+      "runtime": "lerobot",
+      "jetson_bench": true,
+      "suites": {
+        "libero_family": "allenai/MolmoAct2-LIBERO-LeRobot"
+      }
+    },
+    {
+      "id": "cosmos_policy_2b",
+      "name": "NVIDIA Cosmos Policy (Predict2 2B)",
+      "type": "video_world_model",
+      "params_b": 2.0,
+      "runtime": "cosmos_policy",
+      "jetson_bench": true,
+      "suites": {
+        "libero_family": "nvidia/Cosmos-Policy-LIBERO-Predict2-2B",
+        "robocasa": "nvidia/Cosmos-Policy-RoboCasa-Predict2-2B"
+      }
+    },
+    {
+      "id": "groot_n16_n17_3b",
+      "name": "NVIDIA Isaac GR00T N1.6 / N1.7 (3B)",
+      "type": "cosmos_vla",
+      "params_b": 3.0,
+      "runtime": "groot",
+      "jetson_bench": true,
+      "suites": {
+        "libero_family": "0xAnkitSingh/GR00T-N1.6-LIBERO",
+        "robocasa": "nvkartik/GR00T-N1.7-3B-RoboCasa-GR1-Tabletop-60k",
+        "robotwin": "mjleee/gr00t-n1.7-robotwin-90-k4-recap",
+        "behavior1k": "nvidia/GR00T-N1.6-BEHAVIOR1k"
+      }
+    },
+    {
+      "id": "pi05_drift_1step",
+      "name": "pi0.5 Drift (1-Step Distilled Flow)",
+      "type": "distilled_vla",
+      "params_b": 3.0,
+      "runtime": "pi05_drift",
+      "jetson_bench": true,
+      "suites": {
+        "libero_family": "zuoxingdong/pi05_drift_libero"
+      }
+    },
+    {
+      "id": "lingbot_vla_v2",
+      "name": "LingBot-VLA v2 (6B Bimanual)",
+      "type": "bimanual_vla",
+      "params_b": 6.0,
+      "runtime": "lerobot",
+      "jetson_bench": true,
+      "suites": {
+        "robotwin": "lerobot/lingbot_vla_v2_robotwin"
+      }
+    },
+    {
+      "id": "dreamzero_5b",
+      "name": "DreamZero WAN2.2 (5B Video WAM) + OpenWAM",
+      "type": "video_wam",
+      "params_b": 5.0,
+      "runtime": "dreamzero",
+      "jetson_bench": true,
+      "suites": {
+        "libero_family": "RLinf/RLinf-DreamZero-WAN2.2-5B-LIBERO-SFT-Step26000",
+        "vlabench": "OpenWAM/OpenWAM-Alpha-Sim-VLABench"
+      }
+    },
+    {
+      "id": "openvla_oft_7b",
+      "name": "OpenVLA-OFT (7B Baseline)",
+      "type": "vla_7b",
+      "params_b": 7.0,
+      "runtime": "openvla_oft",
+      "jetson_bench": true,
+      "suites": {
+        "libero_family": "moojink/openvla-7b-oft-finetuned-libero-spatial-object-goal-10"
+      }
+    }
+  ]
+}

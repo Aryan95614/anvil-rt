@@ -6,7 +6,7 @@
 
 - **AnvilBench-Dev** (`dev_manifest.csv`, 1,000 cases): open development half for debugging, distillation, fine-tuning, and add-on iteration.
 - **AnvilBench** (`.sealed/anvilbench_sealed.csv`, 1,000 cases): **sealed, test-only exam**. Never trained, distilled, or threshold-tuned on. Showing Dev and Sealed side by side proves whether gains generalize.
-- **Real-robot companion card** (separate): anvil's physical tasks (coffee machine, cup noodles, tabletop manipulation) are scored on their own blind/paired card outside sim.
+- **Real-robot companion card** (separate): physical hardware tasks are scored on their own blind/paired card outside sim.
 
 ## Equal 5-Way PI-Style Capability Split (200 cases per category per half)
 
@@ -40,8 +40,8 @@ Every episode writes one validated JSONL line (offline scoring; `< 0.1 ms` runti
 
 ## Storage & Verification
 
-- **In git (`< 1 MB`):** `dev_manifest.csv`, `.sealed/anvilbench_sealed.csv`, `manifest.sha256`, `suites.json`, `SCORING_LOG.md`, code, tests, and tiny `summary.json` scorecards.
-- **Outside git (`~/.cache/brain/anvilbench/`):** heavy benchmark worlds, weights, MP4 videos, and Dev training datasets (blocked by `.gitignore`).
+- **In git (`< 1 MB`):** `dev_manifest.csv`, `manifest.sha256` (locking both `dev_manifest.csv` and the private `.sealed/anvilbench_sealed.csv`), `suites.json`, code, tests, and tiny `summary.json` scorecards.
+- **Outside git (`~/.cache/brain/anvilbench/` & `.sealed/`):** the sealed test split (`.sealed/anvilbench_sealed.csv`), heavy benchmark worlds, weights, MP4 videos, and Dev training datasets (blocked by `.gitignore`).
 
 Run the full verification suite or a dry-run Dev report anytime:
 

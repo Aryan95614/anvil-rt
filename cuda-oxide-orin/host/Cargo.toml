@@ -1,0 +1,9 @@
+[package]
+name = "ptx_host"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+cudarc = { version = "0.19.9", default-features = false, features = ["std", "driver", "nvrtc", "cuda-version-from-build-system", "dynamic-linking"] }

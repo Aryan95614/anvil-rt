@@ -1,0 +1,11 @@
+[package]
+name = "vecadd_dev"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+cuda-device = { path = "../../../cuda-device" }
+

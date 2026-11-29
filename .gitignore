@@ -1,0 +1,33 @@
+# Build artifacts
+target/
+**/target/
+*.o
+*.so
+*.dylib
+*.ptx
+*.cubin
+
+# Python
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+*.egg-info/
+
+# Local data, weights, and sealed benchmark split
+.sealed/
+**/.sealed/
+golden/local/
+**/golden/local/
+*.mp4
+*.mkv
+
+# OS / editor
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
