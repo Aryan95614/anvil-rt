@@ -131,4 +131,11 @@ items: prefix launch gaps total 1.5 ms (no CUDA-graph win) and rope/norm folding
 with the rows (6.5 -> 7.0 TFLOPS from M = 832 to 3328), so the VLM matmuls are compute-bound and int8 weight streaming
 cannot halve them; the expert at M = 50 is bandwidth-bound (75 GB/s). Floor for a fully fused bf16 build ~628 ms vs
 TensorRT 542-567; tying needs a dequant-fused own GEMM (-76), glue fusion (-40) and int8 expert weights (-55..-70).
-Paused Nov 3 for the add-ons (owner's call).
+
+## Nov 11–28: GEMM v4, fused glue, 5-step denoise, and bounded-LRU `NvMap` allocator (steps 24–26)
+
+| # | Step | Chunk time (Orin Nano Super, `MAXN_SUPER`) | Peak RAM | Notes |
+|---|---|---|---|---|
+| 24 | `BRAIN_ATTN=1` (own fused attention kernel, `kernels/attn.cu`) + `BRAIN_FUSE_GLUE=1` (fused gated residual + adaptive RMSNorm, `kernels/glue.cu`) | **550.8 ms** (3-cam, 10-step, W8A8) | ~4.8 GB | Actions bit-identical to unfused path (`tests/glue.rs`). |
+| 25 | **`BRAIN_GEMM_V4=1`** (`kernels/w8a8.cu` GEMM v4: `14.04 ms/layer` vs `cuBLAS int8` `14.89 ms/layer`, `111 KB` smem) | **511.4 ms** (3-cam, 10-step) | ~4.8 GB | Actions bit-identical to GEMM v3. |
+| 26 | **`BRAIN_FAST=1`** (`W8A8 + ATTN + GEMM_V4 + FUSE_GLUE + 5 denoise steps`) + bounded-LRU `NvMap` allocator (`src/alloc_cache.rs`, `0` error-12) | **431.9 ms** p50 (3-cam Base) · **324.4 ms** p50 (2-cam LIBERO) · **395.6 ms** p50 (2-cam, 10-step) | **4,835–4,886 MiB** (`11.7–13.1 W`) | Paired `AnvilBench-Dev` (`n=1,000`): **`+1.00 pp`** vs stock `pi0.5` (`p = 0.348`); `1,390` completed non-B1K paired episodes: **`+0.14 pp`** (`p = 0.94`). Full hardware gauntlet in `brain/anvilbench/scorecards/jetson-edge-gauntlet/README.md`. |
