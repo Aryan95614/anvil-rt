@@ -101,46 +101,14 @@ fn serve(weights: PathBuf, device: &str, dtype: &str) -> Result<(), Box<dyn std:
     let device = parse_device(device)?;
     let model = Pi05::load(&weights, &config_for(&device), parse_dtype(dtype)?, &device)?;
     let dump_memory = std::env::var("BRAIN_DUMP_MEMORY").is_ok_and(|v| !v.is_empty());
-    // Meta pack: BRAIN_VJEPA=<safetensors> loads V-JEPA 2.1 ViT-B and adds the stuck check (`vjepa.rs`) to every
-    // answer; BRAIN_VJEPA_TAU is its threshold: a number, or the json of addons/vjepa_done/calibrate_stuck.py (tau and
-    // center). Unset: nothing is loaded.
-    let vjepa = match std::env::var_os("BRAIN_VJEPA") {
-        Some(p) => Some(brain_rt::vjepa::Vjepa::load(std::path::Path::new(&p), parse_dtype(dtype)?, &device)?),
-        None => None,
-    };
-    // The threshold is read only when the Rust V-JEPA is on: the Python sim path (brain_ref.vjepa_retry) uses the same
-    // variable, including the value `record`, for its own detector.
-    let mut stuck = match (&vjepa, std::env::var("BRAIN_VJEPA_TAU")) {
-        (Some(_), Ok(spec)) => brain_rt::vjepa::StuckDetector::from_spec(&spec)?,
-        _ => brain_rt::vjepa::StuckDetector::new(f32::INFINITY), // no threshold: embeddings and cosines only
-    };
-    let (mut chunks, mut last_step): (i64, i64) = (0, -1);
-    let mut answer = |path: &str| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let answer = |path: &str| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let inputs = candle_core::safetensors::load(path, &candle_core::Device::Cpu)?;
         let noise = inputs.get("noise").ok_or("obs file lacks `noise`")?;
         let obs = Observation::from_tensors(&inputs)?;
         let cpu = |t: &candle_core::Tensor| t.to_dtype(candle_core::DType::F32)?.to_device(&candle_core::Device::Cpu);
         let mut out = std::collections::HashMap::new();
-        if let Some(v) = &vjepa {
-            // The agent camera (image_0) through the simulator's frame path; `step` (control steps into the episode)
-            // may come in the obs file, else chunks are counted at 50 steps each. A `step` that goes backwards
-            // starts a new episode.
-            let z = v.embed_sim_frame(&obs.images[0].to_device(&device)?)?;
-            let step = match inputs.get("step") {
-                Some(t) => t.flatten_all()?.to_dtype(candle_core::DType::F32)?.to_vec1::<f32>()?[0] as i64,
-                None => chunks * 50,
-            };
-            if step < last_step {
-                stuck.reset();
-            }
-            (chunks, last_step) = (chunks + 1, step);
-            let fire = stuck.update(&z.flatten_all()?.to_vec1::<f32>()?, step);
-            out.insert("vjepa_embedding".to_string(), cpu(&z)?);
-            out.insert("vjepa_cos".to_string(), candle_core::Tensor::new(&[stuck.last_cos.unwrap_or(f32::NAN)], &candle_core::Device::Cpu)?);
-            out.insert("vjepa_stuck".to_string(), candle_core::Tensor::new(&[fire as u8 as f32], &candle_core::Device::Cpu)?);
-        }
         if dump_memory {
-            // Issue #33: Anvil's prefix memory next to the actions, for training the C2C link.
+            // Prefix KV memory alongside actions (used by linear progress probes).
             let (actions, memory) = model.sample_actions_with_memory(&obs, noise)?;
             out.insert("actions".to_string(), cpu(&actions)?);
             out.insert("prefix_pad".to_string(), cpu(&memory.pad)?);

@@ -76,13 +76,8 @@ class BrainRt:
             self.kept = getattr(self, "kept", 0) + 1
             os.makedirs(keep, exist_ok=True)
             shutil.copy(path, os.path.join(keep, f"obs_{self.kept:04d}.safetensors"))
-        if "k_00" in out:  # BRAIN_DUMP_MEMORY: keep a compact summary of Anvil's prefix memory (issue #33)
+        if "k_00" in out:  # BRAIN_DUMP_MEMORY: keep a compact summary of Anvil's prefix memory
             self.last_memory = pool_memory(out)
-            if os.environ.get("BRAIN_DUMP_KV"):  # and the full cache for C2C v2: (layers, k/v, real prefix, 256) fp16
-                pad = out["prefix_pad"].reshape(-1) > 0.5
-                n = sum(k.startswith("k_") for k in out)
-                self.last_kv = torch.stack([torch.stack([out[f"{kv}_{i:02}"].float().reshape(-1, out[f"{kv}_{i:02}"].shape[-1])[pad]
-                                                         for kv in ("k", "v")]) for i in range(n)]).half().numpy()
         return out["actions"]
 
 
@@ -183,10 +178,6 @@ def main() -> None:
         from brain_ref.rtc_sim import install_from_env
 
         install_from_env()  # BRAIN_RTC_ARM: charge the inference delay, with or without real-time chunking
-        from brain_ref.vjepa_retry import install_from_env as install_vjepa_retry
-
-        # BRAIN_VJEPA_RETRY: V-JEPA stuck check on the agent image of every chunk, scripted retreat (Meta pack)
-        install_vjepa_retry(RT, rest)
     if offset := int(os.environ.get("BRAIN_LIBERO_INIT_OFFSET", "0")):  # more episodes on new layouts (libero_study.sh)
         from lerobot.envs.libero import LiberoEnv
 
