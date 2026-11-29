@@ -15,7 +15,7 @@
 # --features brain-rt/cuda. The Mac build is unaffected.
 set -euo pipefail
 SRC=$(ls -d "$HOME"/.cargo/registry/src/*/cudarc-0.19.9 | head -1)
-DST="$HOME/cudarc-0.19.9-sync-alloc"
+DST="${CUDARC_PATCH_DST:-$HOME/cudarc-0.19.9-sync-alloc}"
 rm -rf "$DST" && cp -r "$SRC" "$DST" && chmod -R u+w "$DST"
 sed -i 's/memory_pools_supported > 0$/memory_pools_supported > 0 \&\& std::env::var_os("CUDARC_ASYNC_ALLOC").is_some()/' \
   "$DST/src/driver/safe/core.rs"
@@ -120,7 +120,9 @@ unsafe fn flush_block_cache() {
         keys.into_iter().flat_map(|k| c.free.remove(&k).unwrap_or_default().into_iter().map(|(p, _)| p)).collect()
     };
     for p in blocks {
-        let _ = sys::cuMemFree_v2(p);
+        if let Err(err) = sys::cuMemFree_v2(p).result() {
+            eprintln!("cudarc WARNING: cuMemFree_v2 failed during flush_block_cache: {err:?}");
+        }
     }
 }"""
 old_f = """pub unsafe fn free_sync(dptr: sys::CUdeviceptr) -> Result<(), DriverError> {
@@ -165,7 +167,9 @@ new_f = """pub unsafe fn free_sync(dptr: sys::CUdeviceptr) -> Result<(), DriverE
         }
     };
     for p in to_free {
-        let _ = sys::cuMemFree_v2(p);
+        if let Err(err) = sys::cuMemFree_v2(p).result() {
+            eprintln!("cudarc WARNING: cuMemFree_v2 failed during LRU eviction: {err:?}");
+        }
     }
     Ok(())
 }"""

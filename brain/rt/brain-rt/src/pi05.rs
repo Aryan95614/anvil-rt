@@ -70,6 +70,8 @@ pub fn apply_denoise_step(x_t: &Tensor, v: &Tensor, dt: f64, mode: OneStepMode) 
         // Materialize an owned device-side copy rather than returning `v.clone()` (which is a
         // zero-copy alias to `v`'s storage and could be overwritten by a subsequent CUDA-graph
         // scratch/pool replay while an overlapped RTC chunk is still reading the actions).
+        // Invariant: `apply_denoise_step` runs outside CUDA-graph capture (pool 0), so `copy()`
+        // always allocates outside graph-owned scratch memory.
         OneStepMode::Direct => v.contiguous()?.copy(),
         OneStepMode::Off | OneStepMode::Velocity => x_t + (v * dt)?,
     }
