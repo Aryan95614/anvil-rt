@@ -35,24 +35,42 @@ impl OneStepMode {
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "" | "0" | "off" | "false" => Some(Self::Off),
-            "1" | "direct" | "drift" => Some(Self::Direct),
+            "1" | "true" | "direct" | "drift" => Some(Self::Direct),
             "velocity" | "vel" => Some(Self::Velocity),
             _ => None,
         }
     }
 
+    /// Parse a raw `BRAIN_DRIFT_1STEP` value, emitting a loud warning on unknown/typo values
+    /// while falling back to `Off` (multi-step Euler) for backwards compatibility.
+    pub fn from_raw_or_warn(raw: &str) -> Self {
+        match Self::parse(raw) {
+            Some(mode) => mode,
+            None => {
+                eprintln!(
+                    "brain-rt WARNING: unknown BRAIN_DRIFT_1STEP={raw:?}; expected one of \
+                     off|0|false|direct|drift|1|true|velocity|vel — falling back to Off (multi-step Euler)"
+                );
+                Self::Off
+            }
+        }
+    }
+
     pub fn from_env() -> Self {
-        std::env::var("BRAIN_DRIFT_1STEP")
-            .ok()
-            .and_then(|v| Self::parse(&v))
-            .unwrap_or(Self::Off)
+        match std::env::var("BRAIN_DRIFT_1STEP") {
+            Ok(v) => Self::from_raw_or_warn(&v),
+            Err(_) => Self::Off,
+        }
     }
 }
 
 /// Apply one denoising step update according to `OneStepMode`.
 pub fn apply_denoise_step(x_t: &Tensor, v: &Tensor, dt: f64, mode: OneStepMode) -> Result<Tensor> {
     match mode {
-        OneStepMode::Direct => Ok(v.clone()),
+        // Materialize an owned device-side copy rather than returning `v.clone()` (which is a
+        // zero-copy alias to `v`'s storage and could be overwritten by a subsequent CUDA-graph
+        // scratch/pool replay while an overlapped RTC chunk is still reading the actions).
+        OneStepMode::Direct => v.contiguous()?.copy(),
         OneStepMode::Off | OneStepMode::Velocity => x_t + (v * dt)?,
     }
 }
@@ -714,15 +732,41 @@ pub fn expert_step(
 mod drift_1step_tests {
     use super::*;
 
+    fn cpu_f32_ptr(t: &Tensor) -> *const f32 {
+        let (storage, _) = t.storage_and_layout();
+        match &*storage {
+            candle_core::Storage::Cpu(candle_core::CpuStorage::F32(buf)) => buf.as_ptr(),
+            _ => panic!("expected CPU f32 tensor storage"),
+        }
+    }
+
     #[test]
     fn parse_one_step_mode_variants() {
         assert_eq!(OneStepMode::parse(""), Some(OneStepMode::Off));
+        assert_eq!(OneStepMode::parse("0"), Some(OneStepMode::Off));
         assert_eq!(OneStepMode::parse("off"), Some(OneStepMode::Off));
+        assert_eq!(OneStepMode::parse("false"), Some(OneStepMode::Off));
+        assert_eq!(OneStepMode::parse("  OFF "), Some(OneStepMode::Off));
         assert_eq!(OneStepMode::parse("1"), Some(OneStepMode::Direct));
+        assert_eq!(OneStepMode::parse("true"), Some(OneStepMode::Direct));
+        assert_eq!(OneStepMode::parse("  TRUE "), Some(OneStepMode::Direct));
         assert_eq!(OneStepMode::parse("direct"), Some(OneStepMode::Direct));
         assert_eq!(OneStepMode::parse("drift"), Some(OneStepMode::Direct));
         assert_eq!(OneStepMode::parse("velocity"), Some(OneStepMode::Velocity));
+        assert_eq!(OneStepMode::parse("vel"), Some(OneStepMode::Velocity));
         assert_eq!(OneStepMode::parse("bogus"), None);
+        assert_eq!(OneStepMode::parse("dirct"), None);
+    }
+
+    #[test]
+    fn from_raw_or_warn_accepts_aliases_and_falls_back_on_typo() {
+        assert_eq!(OneStepMode::from_raw_or_warn("true"), OneStepMode::Direct);
+        assert_eq!(OneStepMode::from_raw_or_warn("1"), OneStepMode::Direct);
+        assert_eq!(OneStepMode::from_raw_or_warn("direct"), OneStepMode::Direct);
+        assert_eq!(OneStepMode::from_raw_or_warn("velocity"), OneStepMode::Velocity);
+        assert_eq!(OneStepMode::from_raw_or_warn("off"), OneStepMode::Off);
+        // Unknown typo logs a warning to stderr and safely falls back to Off.
+        assert_eq!(OneStepMode::from_raw_or_warn("dirct_typo"), OneStepMode::Off);
     }
 
     #[test]
@@ -744,5 +788,35 @@ mod drift_1step_tests {
         let eu = apply_denoise_step(&x1, &v, -0.2, OneStepMode::Off).unwrap().to_vec3::<f32>().unwrap();
         assert!((eu[0][0][0] - 1.42).abs() < 1e-6);
         assert!((eu[0][0][1] - (-2.1)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn apply_denoise_step_direct_materializes_distinct_storage_not_aliasing_v() {
+        let x1 = Tensor::new(&[[[1.5f32, -2.0]]], &Device::Cpu).unwrap();
+        let v = Tensor::new(&[[[0.4f32, 0.5]]], &Device::Cpu).unwrap();
+
+        let out = apply_denoise_step(&x1, &v, -1.0, OneStepMode::Direct).unwrap();
+        assert_ne!(
+            cpu_f32_ptr(&out),
+            cpu_f32_ptr(&v),
+            "OneStepMode::Direct must allocate fresh owned storage instead of aliasing v"
+        );
+
+        // Simulate a subsequent CUDA-graph replay overwriting `v`'s scratch buffer in place.
+        let clobber = Tensor::new(&[[[-99.0f32, 123.0]]], &Device::Cpu).unwrap();
+        v.slice_set(&clobber, 0, 0).unwrap();
+
+        let vals = out.to_vec3::<f32>().unwrap();
+        assert!((vals[0][0][0] - 0.4).abs() < 1e-6, "out was clobbered when v was reused");
+        assert!((vals[0][0][1] - 0.5).abs() < 1e-6, "out was clobbered when v was reused");
+
+        // Also verify non-contiguous (transposed) input `v` produces a contiguous owned copy.
+        let base = Tensor::new(&[[[1.0f32, 2.0], [3.0, 4.0]]], &Device::Cpu).unwrap();
+        let v_noncontig = base.transpose(1, 2).unwrap();
+        assert!(!v_noncontig.is_contiguous());
+        let out_nc = apply_denoise_step(&base, &v_noncontig, -1.0, OneStepMode::Direct).unwrap();
+        assert!(out_nc.is_contiguous());
+        assert_ne!(cpu_f32_ptr(&out_nc), cpu_f32_ptr(&base));
+        assert_eq!(out_nc.to_vec3::<f32>().unwrap(), vec![vec![vec![1.0, 3.0], vec![2.0, 4.0]]]);
     }
 }

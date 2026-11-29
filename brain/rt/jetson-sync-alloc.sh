@@ -8,8 +8,9 @@
 #     block reused on it is only written after earlier work on it finishes -> that per-free sync is removed.
 #  4. CUDA Graphs: blocks allocated while a graph is captured keep their own pool (cudarc::driver::result::
 #     set_block_pool), so ordinary tensors can never land in a graph's scratch memory between replays.
-#  5. Bounded LRU cache (#553): ordinary (pool 0) cached free bytes are capped at CUDARC_CACHE_MAX_MB (default 256 MiB)
-#     and evicted oldest-first *before* cuMemAlloc_v2 hits Tegra OOM (fixes 80k NvMap error 12 / 3.9 GB swap / 2s p99).
+#  5. Bounded LRU cache (#553): ordinary (pool 0) cached free bytes are capped at CUDARC_CACHE_MAX_MB (default 256 MiB;
+#     0 = immediate free / no pool-0 cache; -1 or "unbounded" = legacy unbounded cache for A/B benchmarking) and evicted
+#     oldest-first *before* cuMemAlloc_v2 hits Tegra OOM (fixes 80k NvMap error 12 / 3.9 GB swap / 2s p99).
 # Copies cudarc into $HOME, patches it, and points this build at it. Run from brain/rt on the Jetson, then build with
 # --features brain-rt/cuda. The Mac build is unaffected.
 set -euo pipefail
@@ -20,7 +21,9 @@ sed -i 's/memory_pools_supported > 0$/memory_pools_supported > 0 \&\& std::env::
   "$DST/src/driver/safe/core.rs"
 python3 - "$DST/src/driver/result.rs" <<'PY'
 import sys
-p = sys.argv[1]; t = open(p).read()
+p = sys.argv[1]
+with open(p) as fh:
+    t = fh.read()
 old_m = """pub unsafe fn malloc_sync(num_bytes: usize) -> Result<sys::CUdeviceptr, DriverError> {
     let mut dev_ptr = MaybeUninit::uninit();
     sys::cuMemAlloc_v2(dev_ptr.as_mut_ptr(), num_bytes).result()?;
@@ -73,12 +76,31 @@ struct BlockCache {
 
 impl BlockCache {
     fn from_env() -> Self {
-        let mb = std::env::var("CUDARC_CACHE_MAX_MB").ok().and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(256);
+        let max_ordinary_bytes = match std::env::var("CUDARC_CACHE_MAX_MB") {
+            Ok(raw) => {
+                let s = raw.trim().to_ascii_lowercase();
+                match s.as_str() {
+                    "" => 256usize * 1024 * 1024,
+                    "-1" | "unbounded" | "unlimited" | "inf" => usize::MAX,
+                    _ => match s.parse::<usize>() {
+                        Ok(mb) => mb.saturating_mul(1024 * 1024),
+                        Err(_) => {
+                            eprintln!(
+                                "cudarc WARNING: invalid CUDARC_CACHE_MAX_MB={raw:?}; expected integer MiB, \
+                                 0 (no cache), or -1/unbounded — falling back to 256 MiB"
+                            );
+                            256usize * 1024 * 1024
+                        }
+                    },
+                }
+            }
+            Err(_) => 256usize * 1024 * 1024,
+        };
         Self {
             live: std::collections::HashMap::new(),
             free: std::collections::HashMap::new(),
             free_ordinary_bytes: 0,
-            max_ordinary_bytes: mb.saturating_mul(1024 * 1024),
+            max_ordinary_bytes,
             seq: 0,
         }
     }
@@ -123,7 +145,7 @@ new_f = """pub unsafe fn free_sync(dptr: sys::CUdeviceptr) -> Result<(), DriverE
             c.seq += 1;
             let seq = c.seq;
             c.free.entry((0, num_bytes)).or_default().push((dptr, seq));
-            c.free_ordinary_bytes += num_bytes;
+            c.free_ordinary_bytes = c.free_ordinary_bytes.saturating_add(num_bytes);
             let mut evict = Vec::new();
             while c.free_ordinary_bytes > c.max_ordinary_bytes {
                 let oldest = c.free.iter().filter(|(&(p, _), v)| p == 0 && !v.is_empty()).min_by_key(|(_, v)| v[0].1).map(|(&k, _)| k);
@@ -147,19 +169,29 @@ new_f = """pub unsafe fn free_sync(dptr: sys::CUdeviceptr) -> Result<(), DriverE
     }
     Ok(())
 }"""
-assert old_m in t and old_f in t, "cudarc result.rs changed; update the patch"
-open(p, "w").write(t.replace(old_m, new_m).replace(old_f, new_f))
-print("patched malloc_sync/free_sync with a size-keyed block cache")
+if t.count(old_m) != 1:
+    raise SystemExit(f"cudarc result.rs changed; expected 1 malloc_sync match, found {t.count(old_m)}")
+if t.count(old_f) != 1:
+    raise SystemExit(f"cudarc result.rs changed; expected 1 free_sync match, found {t.count(old_f)}")
+patched = t.replace(old_m, new_m, 1).replace(old_f, new_f, 1)
+with open(p, "w") as fh:
+    fh.write(patched)
+print("patched malloc_sync/free_sync with a bounded-LRU block cache")
 PY
 python3 - "$DST/src/driver/safe/core.rs" <<'PY'
 import sys
-p = sys.argv[1]; t = open(p).read()
+p = sys.argv[1]
+with open(p) as fh:
+    t = fh.read()
 old = """            ctx.record_err(self.stream.synchronize());
             ctx.record_err(unsafe { result::free_sync(self.cu_device_ptr) });"""
 new = """            // brain-rt Jetson patch: blocks go back to a same-stream cache, so no stream sync is needed here.
             ctx.record_err(unsafe { result::free_sync(self.cu_device_ptr) });"""
-assert t.count(old) == 1, "cudarc core.rs changed; update the patch"
-open(p, "w").write(t.replace(old, new))
+if t.count(old) != 1:
+    raise SystemExit(f"cudarc core.rs changed; expected 1 per-free sync match, found {t.count(old)}")
+patched = t.replace(old, new, 1)
+with open(p, "w") as fh:
+    fh.write(patched)
 print("removed the per-free stream sync")
 PY
 n=$(grep -c 'CUDARC_ASYNC_ALLOC' "$DST/src/driver/safe/core.rs")

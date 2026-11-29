@@ -7,8 +7,12 @@
 //! cached forever until `cuMemAlloc_v2` hit Tegra kernel OOM (`NvMap error 12` + swap reclaim stall).
 //!
 //! This module implements and unit-tests the exact bounded-LRU policy mirrored in `jetson-sync-alloc.sh`:
-//! - Ordinary (`pool == 0`) cached free bytes are capped at `max_ordinary_bytes` (`CUDARC_CACHE_MAX_MB`,
-//!   default 256 MiB). Stale prompt-length blocks are evicted oldest-first *before* hitting kernel OOM.
+//! - Ordinary (`pool == 0`) cached free bytes are capped at `max_ordinary_bytes` (`CUDARC_CACHE_MAX_MB`):
+//!   - unset / empty: default `256` MiB bounded LRU (evicts stale prompt-length blocks oldest-first *before* OOM).
+//!   - `0`: disable pool-0 caching (immediate `cuMemFree_v2` on release; pool != 0 CUDA-graph scratch still kept).
+//!   - `-1` / `unbounded` / `unlimited` / `inf`: `usize::MAX` (legacy unbounded cache; never proactively evicts,
+//!     only flushes on `cuMemAlloc_v2` error — lets A/B harnesses benchmark legacy unbounded vs bounded LRU).
+//!   - `<N>`: bounded LRU byte budget of `N` MiB.
 //! - Oversized blocks (`num_bytes > max_ordinary_bytes`) bypass the cache and free immediately so one
 //!   huge buffer cannot wipe out the steady-state working set.
 //! - CUDA-graph pools (`pool != 0`) are never evicted or flushed, preserving captured graph scratch.
@@ -17,6 +21,30 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 pub const DEFAULT_CACHE_MAX_MB: usize = 256;
+
+/// Parse `CUDARC_CACHE_MAX_MB` into an ordinary-pool (`pool == 0`) byte budget:
+/// - `""` -> default (`DEFAULT_CACHE_MAX_MB` = 256 MiB)
+/// - `"0"` -> `0` (no pool-0 cache; free ordinary blocks immediately)
+/// - `"-1"` | `"unbounded"` | `"unlimited"` | `"inf"` -> `usize::MAX` (legacy unbounded cache)
+/// - `<N>` -> `N * 1024 * 1024` (saturating)
+/// - Anything else -> emits a loud warning to stderr and falls back to `DEFAULT_CACHE_MAX_MB`.
+pub fn parse_cache_max_bytes(raw: &str) -> usize {
+    let s = raw.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "" => DEFAULT_CACHE_MAX_MB * 1024 * 1024,
+        "-1" | "unbounded" | "unlimited" | "inf" => usize::MAX,
+        _ => match s.parse::<usize>() {
+            Ok(mb) => mb.saturating_mul(1024 * 1024),
+            Err(_) => {
+                eprintln!(
+                    "brain-rt WARNING: invalid CUDARC_CACHE_MAX_MB={raw:?}; expected integer MiB, \
+                     0 (no cache), or -1/unbounded — falling back to {DEFAULT_CACHE_MAX_MB} MiB"
+                );
+                DEFAULT_CACHE_MAX_MB * 1024 * 1024
+            }
+        },
+    }
+}
 
 #[derive(Debug)]
 pub struct BoundedBlockCache<P: Copy + Eq + Hash> {
@@ -43,11 +71,19 @@ impl<P: Copy + Eq + Hash> BoundedBlockCache<P> {
     }
 
     pub fn from_env() -> Self {
-        let mb = std::env::var("CUDARC_CACHE_MAX_MB")
-            .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .unwrap_or(DEFAULT_CACHE_MAX_MB);
-        Self::new(mb.saturating_mul(1024 * 1024))
+        let max_bytes = match std::env::var("CUDARC_CACHE_MAX_MB") {
+            Ok(v) => parse_cache_max_bytes(&v),
+            Err(_) => DEFAULT_CACHE_MAX_MB * 1024 * 1024,
+        };
+        Self::new(max_bytes)
+    }
+
+    pub fn max_ordinary_bytes(&self) -> usize {
+        self.max_ordinary_bytes
+    }
+
+    pub fn is_unbounded(&self) -> bool {
+        self.max_ordinary_bytes == usize::MAX
     }
 
     pub fn free_ordinary_bytes(&self) -> usize {
@@ -107,7 +143,7 @@ impl<P: Copy + Eq + Hash> BoundedBlockCache<P> {
         }
         self.seq += 1;
         self.free.entry((0, num_bytes)).or_default().push((ptr, self.seq));
-        self.free_ordinary_bytes += num_bytes;
+        self.free_ordinary_bytes = self.free_ordinary_bytes.saturating_add(num_bytes);
 
         let mut to_free = Vec::new();
         while self.free_ordinary_bytes > self.max_ordinary_bytes {
@@ -251,5 +287,60 @@ mod tests {
         assert_eq!(cache.release(2), vec![2]);
         assert_eq!(cache.free_ordinary_bytes(), 4 * 1024 * 1024);
         assert_eq!(cache.take(0, 4 * 1024 * 1024), Some(1));
+    }
+
+    #[test]
+    fn parse_cache_max_bytes_handles_default_zero_bounded_unbounded_and_invalid() {
+        assert_eq!(parse_cache_max_bytes(""), DEFAULT_CACHE_MAX_MB * 1024 * 1024);
+        assert_eq!(parse_cache_max_bytes("0"), 0);
+        assert_eq!(parse_cache_max_bytes("128"), 128 * 1024 * 1024);
+        assert_eq!(parse_cache_max_bytes(" 512 "), 512 * 1024 * 1024);
+        assert_eq!(parse_cache_max_bytes("-1"), usize::MAX);
+        assert_eq!(parse_cache_max_bytes("unbounded"), usize::MAX);
+        assert_eq!(parse_cache_max_bytes(" UNBOUNDED "), usize::MAX);
+        assert_eq!(parse_cache_max_bytes("unlimited"), usize::MAX);
+        assert_eq!(parse_cache_max_bytes("inf"), usize::MAX);
+        // Invalid value warns and falls back to default 256 MiB.
+        assert_eq!(parse_cache_max_bytes("256mb"), DEFAULT_CACHE_MAX_MB * 1024 * 1024);
+    }
+
+    #[test]
+    fn unbounded_legacy_mode_never_proactively_evicts_and_flushes_on_oom() {
+        let mut cache: BoundedBlockCache<u64> = BoundedBlockCache::new(parse_cache_max_bytes("-1"));
+        assert!(cache.is_unbounded());
+        assert_eq!(cache.max_ordinary_bytes(), usize::MAX);
+
+        // 50 distinct 64 MiB blocks = 3.2 GiB total: zero proactive evictions in legacy unbounded mode.
+        let block_sz = 64 * 1024 * 1024usize;
+        for i in 0..50u64 {
+            let sz = block_sz + (i as usize) * 4096;
+            cache.record_alloc(i + 1, 0, sz);
+            assert!(cache.release(i + 1).is_empty(), "unbounded mode must not proactively evict");
+        }
+        assert_eq!(cache.evictions(), 0);
+        assert!(cache.free_ordinary_bytes() >= 50 * block_sz);
+
+        // Emergency OOM flush still reclaims all 50 ordinary blocks.
+        let flushed = cache.flush_ordinary();
+        assert_eq!(flushed.len(), 50);
+        assert_eq!(cache.free_ordinary_bytes(), 0);
+    }
+
+    #[test]
+    fn zero_budget_frees_ordinary_immediately_but_keeps_graph_pool() {
+        let mut cache: BoundedBlockCache<u64> = BoundedBlockCache::new(parse_cache_max_bytes("0"));
+        assert!(!cache.is_unbounded());
+        assert_eq!(cache.max_ordinary_bytes(), 0);
+
+        // Pool 0: immediately returned for cuMemFree_v2, never cached.
+        cache.record_alloc(10, 0, 4096);
+        assert_eq!(cache.release(10), vec![10]);
+        assert_eq!(cache.free_ordinary_bytes(), 0);
+        assert_eq!(cache.take(0, 4096), None);
+
+        // Pool 1 (CUDA graph scratch): still preserved despite 0 ordinary budget.
+        cache.record_alloc(20, 1, 8 * 1024 * 1024);
+        assert!(cache.release(20).is_empty());
+        assert_eq!(cache.take(1, 8 * 1024 * 1024), Some(20));
     }
 }
