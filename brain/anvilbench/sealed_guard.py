@@ -89,7 +89,14 @@ def load_dev_cases(category: str | None = None, suite: str | None = None) -> lis
 
 @lru_cache(maxsize=1)
 def _sealed_index() -> tuple[frozenset[str], frozenset[tuple[str, str, int, str, int]]]:
-    """Internal read-only index of sealed identifiers for O(1) leak blocking (never exported)."""
+    """Internal read-only index of sealed identifiers for O(1) leak blocking (never exported).
+
+    In public clones where `.sealed/anvilbench_sealed.csv` is intentionally kept offline,
+    this returns empty sets and `is_sealed_case` still enforces `:sealed:` IDs and static
+    reserved layout ranges.
+    """
+    if not SEALED_PATH.exists():
+        return frozenset(), frozenset()
     case_ids: set[str] = set()
     picked_keys: set[tuple[str, str, int, str, int]] = set()
     with SEALED_PATH.open("r", encoding="utf-8", newline="") as f:

@@ -73,13 +73,15 @@ class ManifestTests(unittest.TestCase):
         """Combined manifest.csv is absent, on-disk CSVs match manifest.sha256, and overwrite is refused."""
         self.assertFalse((m.HERE / "manifest.csv").exists(), "Combined manifest.csv must not exist")
         self.assertEqual(m.DEV_PATH.read_bytes(), m.to_csv(DEV_ROWS))
-        self.assertEqual(m.SEALED_PATH.read_bytes(), m.to_csv(SEALED_ROWS))
-        hashes = g.verify_manifest_hashes()
-        self.assertEqual(hashes["dev_manifest.csv"], hashlib.sha256(m.to_csv(DEV_ROWS)).hexdigest())
-        self.assertEqual(
-            hashes[".sealed/anvilbench_sealed.csv"],
-            hashlib.sha256(m.to_csv(SEALED_ROWS)).hexdigest(),
-        )
+        expected = g._expected_hashes()
+        self.assertEqual(expected["dev_manifest.csv"], hashlib.sha256(m.DEV_PATH.read_bytes()).hexdigest())
+        if m.SEALED_PATH.exists():
+            self.assertEqual(m.SEALED_PATH.read_bytes(), m.to_csv(SEALED_ROWS))
+            hashes = g.verify_manifest_hashes()
+            self.assertEqual(
+                hashes[".sealed/anvilbench_sealed.csv"],
+                hashlib.sha256(m.to_csv(SEALED_ROWS)).hexdigest(),
+            )
         with tempfile.TemporaryDirectory() as tmp:
             fake_sealed = Path(tmp) / "anvilbench_sealed.csv"
             fake_sealed.write_bytes(b"tampered")
@@ -146,15 +148,16 @@ class SealedGuardTests(unittest.TestCase):
             with self.assertRaises(g.SealedLeakError):
                 g.open_sealed_for_eval(milestone_name="", confirm_test_only=True)
 
-            with tempfile.TemporaryDirectory() as tmp:
-                tmp_log = Path(tmp) / "SCORING_LOG.md"
-                rows = g.open_sealed_for_eval(
-                    milestone_name="test-dryrun",
-                    confirm_test_only=True,
-                    log_path=tmp_log,
-                )
-                self.assertEqual(len(rows), 1000)
-                self.assertIn("test-dryrun", tmp_log.read_text(encoding="utf-8"))
+            if g.SEALED_PATH.exists():
+                with tempfile.TemporaryDirectory() as tmp:
+                    tmp_log = Path(tmp) / "SCORING_LOG.md"
+                    rows = g.open_sealed_for_eval(
+                        milestone_name="test-dryrun",
+                        confirm_test_only=True,
+                        log_path=tmp_log,
+                    )
+                    self.assertEqual(len(rows), 1000)
+                    self.assertIn("test-dryrun", tmp_log.read_text(encoding="utf-8"))
         finally:
             if prev is None:
                 os.environ.pop(g.SEALED_ENV_VAR, None)

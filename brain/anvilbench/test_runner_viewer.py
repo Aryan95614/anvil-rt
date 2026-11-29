@@ -97,6 +97,7 @@ class RunnerTests(unittest.TestCase):
                 rl.MockLiberoBackend(),
             )
 
+    @unittest.skipUnless(g.SEALED_PATH.exists(), "sealed CSV is kept offline in public clones")
     def test_sealed_milestone_disables_videos_by_default(self):
         """Approved sealed milestone eval runs cleanly, logs access, and saves zero video files by default."""
         prev = os.environ.get(g.SEALED_ENV_VAR)
