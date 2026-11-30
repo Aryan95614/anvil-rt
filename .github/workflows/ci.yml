@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust-test:
+    name: Rust CPU & FFI Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: brain/rt
+      - name: Run brain-rt test suite
+        env:
+          RUSTFLAGS: -D warnings
+        run: cargo test --manifest-path brain/rt/Cargo.toml
+
+  anvilbench-test:
+    name: AnvilBench Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install NumPy
+        run: python -m pip install --upgrade pip "numpy>=1.24"
+      - name: Run AnvilBench tests
+        run: make -C brain/anvilbench test
+
+  sdk-test:
+    name: Python SDK Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: brain/rt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python dependencies
+        run: python -m pip install --upgrade pip "numpy>=1.24"
+      - name: Build libbrain_rt and run SDK tests
+        run: |
+          cargo build --manifest-path brain/rt/Cargo.toml
+          python -m unittest discover -s sdk/python/tests -v
+          python scripts/prepare_hf_weights.py --dry-run

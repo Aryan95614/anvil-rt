@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "anvil-rt"
+version = "0.1.0"
+description = "Pure-Rust + CUDA runtime SDK for pi0.5 Vision-Language-Action inference"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[project.optional-dependencies]
+hf = ["huggingface-hub>=0.23"]
+lerobot = ["torch>=2.1", "safetensors>=0.4"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/anvil_rt"]
+artifacts = ["src/anvil_rt/_lib/*"]
