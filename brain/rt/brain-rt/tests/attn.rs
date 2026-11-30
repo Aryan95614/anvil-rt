@@ -49,18 +49,26 @@ fn cpu_twin_rejects_bad_shapes() {
 #[cfg(feature = "cuda")]
 #[test]
 fn cuda_kernel_matches_cpu_twin() {
+    let orig_99k = std::env::var("BRAIN_RTX_99K").ok();
     let dev = Device::new_cuda(0).unwrap();
     let scale = 1.0 / 16.0;
-    for (t, h, s, kv_real) in [(832usize, 8usize, 832usize, 832usize), (50, 8, 896, 882), (7, 8, 72, 70), (2, 8, 8, 5)] {
+    for (t, h, s, kv_real) in [(832usize, 8usize, 832usize, 832usize), (50, 8, 896, 882), (7, 8, 72, 70), (5, 8, 40, 35), (2, 8, 8, 5)] {
         let (q, k, v) = inputs(t, h, s);
         let (qb, kb, vb) = (q.to_dtype(DType::BF16).unwrap(), k.to_dtype(DType::BF16).unwrap(), v.to_dtype(DType::BF16).unwrap());
         let want = attn::attention(&qb, &kb, &vb, kv_real, scale).unwrap();
-        let got = attn::attention(&qb.to_device(&dev).unwrap(), &kb.to_device(&dev).unwrap(), &vb.to_device(&dev).unwrap(), kv_real, scale)
-            .unwrap()
-            .to_device(&Device::Cpu)
-            .unwrap();
+        let (qg, kg, vg) = (qb.to_device(&dev).unwrap(), kb.to_device(&dev).unwrap(), vb.to_device(&dev).unwrap());
+        std::env::set_var("BRAIN_RTX_99K", "0");
+        let got64 = attn::attention(&qg, &kg, &vg, kv_real, scale).unwrap().to_device(&Device::Cpu).unwrap();
+        std::env::set_var("BRAIN_RTX_99K", "1");
+        let got32 = attn::attention(&qg, &kg, &vg, kv_real, scale).unwrap().to_device(&Device::Cpu).unwrap();
         // bf16 output vs the f32 twin: one bf16 ulp of outputs ~1 plus accumulation-order noise.
-        let diff = assert_close(&got, &want, 2e-2).unwrap();
-        eprintln!("t {t} h {h} s {s} kv_real {kv_real}: max |diff| {diff:.2e}");
+        let diff64 = assert_close(&got64, &want, 2e-2).unwrap();
+        let diff32 = assert_close(&got32, &want, 2e-2).unwrap();
+        let diff_pair = assert_close(&got32, &got64, 2e-2).unwrap();
+        eprintln!("t {t} h {h} s {s} kv_real {kv_real}: bn64|cpu {diff64:.2e}  bn32|cpu {diff32:.2e}  bn32|bn64 {diff_pair:.2e}");
+    }
+    match orig_99k {
+        Some(v) => std::env::set_var("BRAIN_RTX_99K", v),
+        None => std::env::remove_var("BRAIN_RTX_99K"),
     }
 }

@@ -60,11 +60,12 @@ __device__ __forceinline__ unsigned attn_pack_bf16(float lo, float hi) {
 // Byte offset of 16-byte chunk `c` (0..31) of row `r` inside a swizzled k / v tile.
 __device__ __forceinline__ unsigned attn_kv_off(unsigned r, unsigned c) { return r * (ATTN_D * 2) + ((c ^ (r & 7u)) << 4); }
 
-// Issue the cp.async loads of k (or v) rows [key0, key0 + 64) into `tile`; rows at or past S are zero-filled.
+// Issue the cp.async loads of k (or v) rows [key0, key0 + BN) into `tile`; rows at or past S are zero-filled.
+template <int BN>
 __device__ __forceinline__ void attn_load_kv(unsigned char* tile, const __nv_bfloat16* __restrict__ src, unsigned key0, unsigned S, unsigned tid) {
 #pragma unroll
-    for (int i = 0; i < 16; ++i) {
-        const unsigned idx = tid + i * 128;  // 2048 chunks per tile
+    for (int i = 0; i < BN / 4; ++i) {
+        const unsigned idx = tid + i * 128;  // BN * 32 chunks per tile
         const unsigned r = idx >> 5, c = idx & 31;
         const unsigned key = key0 + r;
         const bool valid = key < S;
@@ -72,18 +73,21 @@ __device__ __forceinline__ void attn_load_kv(unsigned char* tile, const __nv_bfl
     }
 }
 
-extern "C" __global__ void __launch_bounds__(128, 1)
-attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__ k, const __nv_bfloat16* __restrict__ v,
-          __nv_bfloat16* __restrict__ out, unsigned int M, unsigned int S, unsigned int kv_real, float scale) {
+template <int BN>
+__device__ __forceinline__ void attn_body(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__ k, const __nv_bfloat16* __restrict__ v,
+                                          __nv_bfloat16* __restrict__ out, unsigned int M, unsigned int S, unsigned int kv_real, float scale) {
+    static_assert(BN == 64 || BN == 32);
+    constexpr unsigned KV_BYTES = BN * ATTN_D * 2;
+    constexpr int NT = BN / 8, NP = BN / 16, KK_PV = BN / 16;
     extern __shared__ __align__(128) unsigned char attn_smem[];
     __nv_bfloat16* qs = reinterpret_cast<__nv_bfloat16*>(attn_smem);
     unsigned char* const kbase = attn_smem + ATTN_Q_BYTES;              // k tiles: stage 0, stage 1
-    unsigned char* const vbase = attn_smem + ATTN_Q_BYTES + 2 * ATTN_KV_BYTES;  // v tiles: stage 0, stage 1
+    unsigned char* const vbase = attn_smem + ATTN_Q_BYTES + 2 * KV_BYTES;  // v tiles: stage 0, stage 1
 
     const unsigned tid = threadIdx.x, warp = tid >> 5, lane = tid & 31;
     const unsigned g = lane >> 2, t = lane & 3;
     const unsigned row0 = blockIdx.x * ATTN_BM;
-    const unsigned n_tiles = (kv_real + ATTN_BN - 1) / ATTN_BN;
+    const unsigned n_tiles = (kv_real + BN - 1) / BN;
     const float sl2 = scale * 1.4426950408889634f;
 
     // q tile: 64 rows x 32 chunks, 16 per thread; rows past M zero-filled.
@@ -95,8 +99,8 @@ attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__
         const bool valid = row < M;
         attn_cp_async16(qs + r * ATTN_Q_LD + c * 8, q + (valid ? row : 0) * ATTN_D + c * 8, valid);
     }
-    attn_load_kv(kbase, k, 0, S, tid);
-    attn_load_kv(vbase, v, 0, S, tid);
+    attn_load_kv<BN>(kbase, k, 0, S, tid);
+    attn_load_kv<BN>(vbase, v, 0, S, tid);
     attn_cp_commit();
 
     float o[32][4];
@@ -106,12 +110,12 @@ attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__
 
     for (unsigned j = 0; j < n_tiles; ++j) {
         const unsigned cur = j & 1;
-        unsigned char* const kcur = kbase + cur * ATTN_KV_BYTES;
-        unsigned char* const vcur = vbase + cur * ATTN_KV_BYTES;
+        unsigned char* const kcur = kbase + cur * KV_BYTES;
+        unsigned char* const vcur = vbase + cur * KV_BYTES;
         if (j + 1 < n_tiles) {
             // The other buffers were consumed in step j - 1 (both sides synced below), so refill them now.
-            attn_load_kv(kbase + (cur ^ 1) * ATTN_KV_BYTES, k, (j + 1) * ATTN_BN, S, tid);
-            attn_load_kv(vbase + (cur ^ 1) * ATTN_KV_BYTES, v, (j + 1) * ATTN_BN, S, tid);
+            attn_load_kv<BN>(kbase + (cur ^ 1) * KV_BYTES, k, (j + 1) * BN, S, tid);
+            attn_load_kv<BN>(vbase + (cur ^ 1) * KV_BYTES, v, (j + 1) * BN, S, tid);
             attn_cp_commit();
             attn_cp_wait<1>();
         } else {
@@ -119,16 +123,16 @@ attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__
         }
         __syncthreads();
 
-        // s = q k^T for this warp's 16 rows x 64 keys.
-        float s[8][4];
+        // s = q k^T for this warp's 16 rows x BN keys.
+        float s[NT][4];
 #pragma unroll
-        for (int nt = 0; nt < 8; ++nt) { s[nt][0] = s[nt][1] = s[nt][2] = s[nt][3] = 0.f; }
+        for (int nt = 0; nt < NT; ++nt) { s[nt][0] = s[nt][1] = s[nt][2] = s[nt][3] = 0.f; }
 #pragma unroll
         for (int kk = 0; kk < 16; ++kk) {
             unsigned a[4];
             attn_ldmatrix_x4(a, qs + (warp * 16 + (lane & 15)) * ATTN_Q_LD + kk * 16 + (lane >> 4) * 8);
 #pragma unroll
-            for (int np = 0; np < 4; ++np) {
+            for (int np = 0; np < NP; ++np) {
                 // Two key tiles (8 keys each) per ldmatrix: lanes 0-7 / 8-15 -> keys np*16.. chunks 2kk, 2kk+1;
                 // lanes 16-23 / 24-31 -> keys np*16+8.., same chunks.
                 unsigned b[4];
@@ -141,10 +145,10 @@ attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__
         }
 
         // Online softmax (scores in the log2 domain). Mask padded keys of the last tile.
-        if (j + 1 == n_tiles && (kv_real & (ATTN_BN - 1)) != 0) {
-            const unsigned lim = kv_real - j * ATTN_BN;
+        if (j + 1 == n_tiles && (kv_real & (BN - 1)) != 0) {
+            const unsigned lim = kv_real - j * BN;
 #pragma unroll
-            for (int nt = 0; nt < 8; ++nt) {
+            for (int nt = 0; nt < NT; ++nt) {
                 const unsigned c0 = nt * 8 + 2 * t;
                 if (c0 >= lim) { s[nt][0] = s[nt][2] = ATTN_NEG_INF; }
                 if (c0 + 1 >= lim) { s[nt][1] = s[nt][3] = ATTN_NEG_INF; }
@@ -152,7 +156,7 @@ attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__
         }
         float mx0 = ATTN_NEG_INF, mx1 = ATTN_NEG_INF;
 #pragma unroll
-        for (int nt = 0; nt < 8; ++nt) {
+        for (int nt = 0; nt < NT; ++nt) {
             s[nt][0] *= sl2; s[nt][1] *= sl2; s[nt][2] *= sl2; s[nt][3] *= sl2;
             mx0 = fmaxf(mx0, fmaxf(s[nt][0], s[nt][1]));
             mx1 = fmaxf(mx1, fmaxf(s[nt][2], s[nt][3]));
@@ -164,9 +168,9 @@ attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__
         const float mn0 = fmaxf(m0, mx0), mn1 = fmaxf(m1, mx1);
         const float al0 = exp2f(m0 - mn0), al1 = exp2f(m1 - mn1);  // exp2(-inf) = 0 on the first tile
         float rs0 = 0.f, rs1 = 0.f;
-        unsigned p[4][4];  // A fragments of the probabilities: 4 k-steps of 16 keys
+        unsigned p[KK_PV][4];  // A fragments of the probabilities: KK_PV k-steps of 16 keys
 #pragma unroll
-        for (int nt = 0; nt < 8; ++nt) {
+        for (int nt = 0; nt < NT; ++nt) {
             const float p0 = exp2f(s[nt][0] - mn0), p1 = exp2f(s[nt][1] - mn0);
             const float p2 = exp2f(s[nt][2] - mn1), p3 = exp2f(s[nt][3] - mn1);
             rs0 += p0 + p1; rs1 += p2 + p3;
@@ -183,9 +187,9 @@ attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__
 #pragma unroll
         for (int i = 0; i < 32; ++i) { o[i][0] *= al0; o[i][1] *= al0; o[i][2] *= al1; o[i][3] *= al1; }
 
-        // o += p v: 4 k-steps (16 keys) x 32 n-tiles (8 dims), two n-tiles per ldmatrix.trans.
+        // o += p v: KK_PV k-steps (16 keys) x 32 n-tiles (8 dims), two n-tiles per ldmatrix.trans.
 #pragma unroll
-        for (int kk = 0; kk < 4; ++kk) {
+        for (int kk = 0; kk < KK_PV; ++kk) {
 #pragma unroll
             for (int np = 0; np < 16; ++np) {
                 unsigned b[4];
@@ -208,4 +212,16 @@ attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__
         if (r0 < M) *reinterpret_cast<unsigned*>(out + r0 * ATTN_D + col) = attn_pack_bf16(o[nt][0] * inv0, o[nt][1] * inv0);
         if (r1 < M) *reinterpret_cast<unsigned*>(out + r1 * ATTN_D + col) = attn_pack_bf16(o[nt][2] * inv1, o[nt][3] * inv1);
     }
+}
+
+extern "C" __global__ void __launch_bounds__(128, 1)
+attn_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__ k, const __nv_bfloat16* __restrict__ v,
+          __nv_bfloat16* __restrict__ out, unsigned int M, unsigned int S, unsigned int kv_real, float scale) {
+    attn_body<64>(q, k, v, out, M, S, kv_real, scale);
+}
+
+extern "C" __global__ void __launch_bounds__(128, 1)
+attn_k32_bf16(const __nv_bfloat16* __restrict__ q, const __nv_bfloat16* __restrict__ k, const __nv_bfloat16* __restrict__ v,
+              __nv_bfloat16* __restrict__ out, unsigned int M, unsigned int S, unsigned int kv_real, float scale) {
+    attn_body<32>(q, k, v, out, M, S, kv_real, scale);
 }

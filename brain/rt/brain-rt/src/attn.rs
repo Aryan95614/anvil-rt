@@ -14,6 +14,8 @@ pub const HEAD_DIM: usize = 256;
 const BM: usize = 64;
 /// Dynamic shared memory of `attn_bf16`: the q tile (64 x 264 bf16) and two stages of k and v tiles (64 x 256 bf16).
 pub const SMEM: u32 = (BM * (HEAD_DIM + 8) * 2 + 4 * 64 * HEAD_DIM * 2) as u32;
+/// Dynamic shared memory of `attn_k32_bf16`: the q tile (64 x 264 bf16) and two stages of 32 x 256 bf16 k/v tiles (99,328 B).
+pub const SMEM_32: u32 = (BM * (HEAD_DIM + 8) * 2 + 4 * 32 * HEAD_DIM * 2) as u32;
 
 /// Whether the fused attention is on (`BRAIN_ATTN=1`; CUDA, bf16 only).
 pub fn enabled() -> bool {
@@ -121,13 +123,14 @@ impl CustomOp3 for Attn {
         let v = s3.as_cuda_slice::<half::bf16>()?.slice(l3.start_offset()..);
         // SAFETY: the kernel writes every row below M.
         let out = unsafe { dev.alloc::<half::bf16>(m * d)? };
-        let func = dev.get_or_load_custom_func("attn_bf16", "brain_attn", PTX)?;
-        func.set_attribute(CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, SMEM as i32)
+        let (kname, smem) = if crate::device::use_99k_kernel(dev, SMEM) { ("attn_k32_bf16", SMEM_32) } else { ("attn_bf16", SMEM) };
+        let func = dev.get_or_load_custom_func(kname, "brain_attn", PTX)?;
+        func.set_attribute(CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, smem as i32)
             .map_err(|e| candle_core::Error::Msg(format!("fused attention: shared memory attribute: {e:?}")))?;
         let (mm, ss, kr) = (m as u32, s as u32, self.kv_real as u32);
         let mut b = func.builder();
         b.arg(&q).arg(&k).arg(&v).arg(&out).arg(&mm).arg(&ss).arg(&kr).arg(&self.scale);
-        let cfg = LaunchConfig { grid_dim: (mm.div_ceil(BM as u32), 1, 1), block_dim: (128, 1, 1), shared_mem_bytes: SMEM };
+        let cfg = LaunchConfig { grid_dim: (mm.div_ceil(BM as u32), 1, 1), block_dim: (128, 1, 1), shared_mem_bytes: smem };
         // SAFETY: argument types and order match `attn_bf16`.
         unsafe { b.launch(cfg) }.w()?;
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from((1, t, h, d))))
@@ -136,3 +139,13 @@ impl CustomOp3 for Attn {
 
 #[cfg(feature = "cuda")]
 const PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/attn.ptx"));
+
+#[cfg(test)]
+mod tests {
+    use super::{SMEM, SMEM_32};
+    #[test]
+    fn smem_budgets_fit_rtx_99k_cap() {
+        assert_eq!((SMEM_32, SMEM), (99_328, 164_864));
+        const { assert!(SMEM_32 <= crate::device::RTX_SMEM_CAP_BYTES && SMEM > crate::device::RTX_SMEM_CAP_BYTES) };
+    }
+}

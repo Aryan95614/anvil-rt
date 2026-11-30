@@ -3,14 +3,33 @@
 // trt` it also builds the TensorRT shim (see below).
 use std::{env, path::PathBuf, process::Command};
 
+fn parse_compute_cap(raw: &str) -> Option<String> {
+    let s: String = raw.lines().map(str::trim).find(|l| !l.is_empty())?.chars().filter(|c| !c.is_whitespace() && *c != '.').collect();
+    (s.len() >= 2 && s.bytes().all(|b| b.is_ascii_digit())).then_some(s)
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=kernels");
+    println!("cargo:rerun-if-env-changed=CUDA_COMPUTE_CAP");
     if env::var_os("CARGO_FEATURE_CUDA").is_none() {
         return;
     }
     let cuda = env::var("CUDA_HOME").unwrap_or_else(|_| "/usr/local/cuda".into());
-    let arch = env::var("CUDA_COMPUTE_CAP").unwrap_or_else(|_| "87".into());
+    let arch = env::var("CUDA_COMPUTE_CAP")
+        .ok()
+        .map(|v| v.trim().replace('.', ""))
+        .filter(|v| !v.is_empty())
+        .or_else(|| {
+            Command::new("nvidia-smi")
+                .args(["--query-gpu=compute_cap", "--format=csv,noheader,nounits"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .and_then(|s| parse_compute_cap(&s))
+        })
+        .unwrap_or_else(|| "87".into());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     for name in ["w8_dequant", "fused", "w8_gemm", "w8a8", "attn", "glue"] {
         let st = Command::new(PathBuf::from(&cuda).join("bin/nvcc"))

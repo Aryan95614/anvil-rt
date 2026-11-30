@@ -9,6 +9,12 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "brain-rt", about = "anvil brain runtime (pi0.5 in Rust + candle)")]
 struct Cli {
+    /// Enable the measured fast stack (BRAIN_FAST=1 + BRAIN_FUSE_GLUE=1; explicit env vars still win)
+    #[arg(long, global = true)]
+    fast: bool,
+    /// Force <=99 KB dynamic shared-memory kernels (74 KB 2-stage W8A8 + 97 KB KC=32 attention; auto-enabled on GeForce RTX)
+    #[arg(long, global = true)]
+    rtx_99k: bool,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -84,7 +90,7 @@ enum Cmd {
     /// Keep the model loaded and answer requests: each stdin line is the path of an obs file (the `run --obs` format,
     /// with `noise`); writes `<path>.out.safetensors` with `actions` (1,50,32) and prints `ok` (or `err <why>`).
     /// With BRAIN_DUMP_MEMORY set it also writes Anvil's prefix memory there (`k_LL` before RoPE, `v_LL`, bf16;
-    /// `prefix_pad`), for the C2C link (issue #33). Real-time chunking: an obs file with `rtc_prefix` (1,d,A) (and
+    /// `prefix_pad`) (for linear progress probes). Real-time chunking: an obs file with `rtc_prefix` (1,d,A) (and
     /// `rtc_trained` = 1 for a training-time-RTC checkpoint) gets a chunk that continues those committed actions.
     Serve {
         #[arg(long)]
@@ -252,7 +258,9 @@ fn run(
 }
 
 fn main() -> ExitCode {
+    let cli = Cli::parse();
     // Before anything reads the switches (single-threaded here). BRAIN_FAST first: its switches win over the profile's.
+    brain_rt::config::apply_cli_flags(cli.fast, cli.rtx_99k);
     brain_rt::config::apply_fast();
     if let Err(e) = brain_rt::config::apply_profile() {
         eprintln!("error: {e}");
@@ -261,7 +269,7 @@ fn main() -> ExitCode {
     // f16 matmuls accumulate in f16 (cuBLAS CUBLAS_COMPUTE_16F), as TensorRT does: 1.83x on a VLM layer's matmuls on
     // the 3060 (results/nsys_rtx3060_2026-10-26). Only affects --dtype f16. BRAIN_F16_ACC32=1 keeps f32 accumulation.
     candle_core::cuda::set_gemm_reduced_precision_f16(std::env::var("BRAIN_F16_ACC32").map_or(true, |v| v != "1"));
-    match Cli::parse().cmd {
+    match cli.cmd {
         Cmd::Inspect { dir, inventory } => {
             let (w, inv) = match (Weights::open(&dir), Inventory::load(&inventory)) {
                 (Ok(w), Ok(inv)) => (w, inv),

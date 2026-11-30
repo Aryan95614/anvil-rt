@@ -83,6 +83,8 @@ fn prepare_rotated_is_w_times_h_within_quantization_error() {
 #[cfg(feature = "cuda")]
 #[test]
 fn kernels_match_the_cpu_twins() {
+    let orig_99k = std::env::var("BRAIN_RTX_99K").ok();
+    std::env::set_var("BRAIN_GEMM_V4", "1");
     let dev = brain_rt::device::cuda(0).unwrap();
     // 200 rows (not a multiple of 128), K 1024, N 384.
     let (qt, st) = random_w8t(1024, 384, &Device::Cpu);
@@ -108,8 +110,17 @@ fn kernels_match_the_cpu_twins() {
         assert!(off < cc.len() / 500, "codes differ at {off} of {} (rot {rot})", cc.len());
 
         let yc = w8a8::gemm(&pc, &w, &sw).unwrap().to_dtype(DType::F32).unwrap();
-        let yg = w8a8::gemm(&pg, &wg, &swg).unwrap().to_device(&Device::Cpu).unwrap().to_dtype(DType::F32).unwrap();
-        assert_close_rel(&yg, &yc, 2e-2).unwrap();
+        std::env::set_var("BRAIN_RTX_99K", "0");
+        let yg_s3 = w8a8::gemm(&pg, &wg, &swg).unwrap().to_device(&Device::Cpu).unwrap().to_dtype(DType::F32).unwrap();
+        assert_close_rel(&yg_s3, &yc, 2e-2).unwrap();
+        std::env::set_var("BRAIN_RTX_99K", "1");
+        let yg_s2 = w8a8::gemm(&pg, &wg, &swg).unwrap().to_device(&Device::Cpu).unwrap().to_dtype(DType::F32).unwrap();
+        assert_close_rel(&yg_s2, &yc, 2e-2).unwrap();
+        assert_eq!(yg_s2.to_vec2::<f32>().unwrap(), yg_s3.to_vec2::<f32>().unwrap(), "2-stage (74 KB) and 3-stage (111 KB) v4 GEMM must be bit-identical");
+    }
+    match orig_99k {
+        Some(v) => std::env::set_var("BRAIN_RTX_99K", v),
+        None => std::env::remove_var("BRAIN_RTX_99K"),
     }
 }
 

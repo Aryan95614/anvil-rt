@@ -138,6 +138,31 @@ pub fn fast_summary(get: impl Fn(&str) -> Option<String>) -> String {
     line
 }
 
+/// The env vars `--fast` and `--rtx-99k` would set, given `get`: only entries not already set in the environment.
+pub fn cli_flag_env(fast: bool, rtx_99k: bool, get: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, &'static str)> {
+    let mut out = Vec::new();
+    if fast {
+        if get("BRAIN_FAST").is_none() {
+            out.push(("BRAIN_FAST", "1"));
+        }
+        if get("BRAIN_FUSE_GLUE").is_none() {
+            out.push(("BRAIN_FUSE_GLUE", "1"));
+        }
+    }
+    if rtx_99k && get("BRAIN_RTX_99K").is_none() {
+        out.push(("BRAIN_RTX_99K", "1"));
+    }
+    out
+}
+
+/// Applies `--fast` / `--rtx-99k` CLI flags before `apply_fast` (explicit environment variables still win).
+pub fn apply_cli_flags(fast: bool, rtx_99k: bool) {
+    let get = |k: &str| std::env::var_os(k).map(|v| v.to_string_lossy().into_owned());
+    for (k, v) in cli_flag_env(fast, rtx_99k, get) {
+        std::env::set_var(k, v);
+    }
+}
+
 /// Applies `BRAIN_FAST` to this process's environment (before any model loads or threads start, before
 /// `apply_profile`, so switches set by `BRAIN_FAST` also win over the profile's). Logs the active settings once on
 /// stderr when `BRAIN_LOG` and `BRAIN_FAST` are both set.
@@ -234,5 +259,14 @@ mod fast_tests {
         assert!(s.starts_with("speed: BRAIN_FAST=1 BRAIN_W8A8=1 (fast) BRAIN_ATTN=1 (fast) BRAIN_GEMM_V4=1 (fast) BRAIN_DENOISE_STEPS=10 (env)"), "{s}");
         let s = fast_summary(env(&[("BRAIN_FAST", "0"), ("BRAIN_ATTN", "1")]));
         assert_eq!(s, "speed: BRAIN_FAST=0 BRAIN_W8A8 unset BRAIN_ATTN=1 (env) BRAIN_GEMM_V4 unset BRAIN_DENOISE_STEPS unset");
+    }
+
+    #[test]
+    fn cli_flags_fill_unset_vars_and_yield_to_env_overrides() {
+        use super::cli_flag_env;
+        assert!(cli_flag_env(false, false, env(&[])).is_empty());
+        assert_eq!(cli_flag_env(true, true, env(&[])), vec![("BRAIN_FAST", "1"), ("BRAIN_FUSE_GLUE", "1"), ("BRAIN_RTX_99K", "1")]);
+        assert_eq!(cli_flag_env(true, true, env(&[("BRAIN_FUSE_GLUE", "0"), ("BRAIN_RTX_99K", "0")])), vec![("BRAIN_FAST", "1")]);
+        assert!(cli_flag_env(true, false, env(&[("BRAIN_FAST", "0"), ("BRAIN_FUSE_GLUE", "0")])).is_empty());
     }
 }

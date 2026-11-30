@@ -1023,6 +1023,7 @@ W8A8_INST4(w8a8_gemm4_g, 4, 3, 1, 0, 1, 1, 1)  // pair without loads and barrier
 W8A8_INST4(w8a8_gemm4_h, 3, 0, 2, 0, 1, 1, 0)  // v4, copies in the first 3 k-steps
 #endif
 W8A8_INST4(w8a8_gemm4_bf16, 3, 0, 1, 0, 1, 1, 0)  // spread, own-barrier read, skip, magic; 3 stages (113 KB)
+W8A8_INST4(w8a8_gemm4_s2_bf16, 2, 0, 1, 0, 1, 1, 0)  // 2 stages (74 KB = 75,776 B) for <=99 KB smem GPUs
 
 // Instantiations. Launch: grid (N / BN, ceil(M / BM)) (RASTM: grid (ceil(M / BM), N / BN)), block WM * WN * 32, dynamic shared
 // memory STAGES * (BM + BN) * (BK + 16) bytes (set the max-dynamic-shared-memory attribute when above 48 KB). N % BN == 0, K % 128 == 0.

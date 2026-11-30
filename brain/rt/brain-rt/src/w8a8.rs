@@ -16,7 +16,6 @@
 use candle_core::{CpuStorage, CustomOp1, CustomOp3, DType, Layout, Result, Shape, Tensor};
 
 pub const GROUP: usize = 128;
-#[cfg(feature = "cuda")]
 const BM: usize = 128;
 const BN: usize = 128;
 /// The GEMM kernel (`kernels/w8a8.cu`, body v3): precomputed addressing, scales staged through shared memory, grouped
@@ -33,8 +32,9 @@ fn gemm_kernel() -> &'static str {
         "w8a8_gemm3_bf16_gm2"
     }
 }
-#[cfg(feature = "cuda")]
-const GEMM_SMEM: u32 = 3 * ((BM + BN) as u32 * (GROUP + 16) as u32 + (BM + BN) as u32 * 4);
+pub const GEMM_SMEM_3STAGE: u32 = 3 * ((BM + BN) as u32 * (GROUP + 16) as u32 + (BM + BN) as u32 * 4);
+pub const GEMM_SMEM_2STAGE: u32 = 2 * ((BM + BN) as u32 * (GROUP + 16) as u32 + (BM + BN) as u32 * 4);
+pub const GEMM_SMEM: u32 = GEMM_SMEM_3STAGE;
 
 /// Whether the W8A8 path is on (built with `cuda` and `BRAIN_W8A8=1`).
 pub fn enabled() -> bool {
@@ -401,14 +401,21 @@ impl CustomOp3 for Gemm {
         let sw = ss.as_cuda_slice::<f32>()?.slice(ls.start_offset()..);
         // SAFETY: every element is written by the kernel.
         let out = unsafe { dev.alloc::<half::bf16>(m * n)? };
-        let func = dev.get_or_load_custom_func(gemm_kernel(), "brain_w8a8", PTX)?;
-        func.set_attribute(CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, GEMM_SMEM as i32)
-            .map_err(|e| candle_core::Error::Msg(format!("w8a8 gemm: shared memory attribute: {e:?}")))?;
+        let (kname, smem) = if crate::device::use_99k_kernel(dev, GEMM_SMEM_3STAGE) {
+            ("w8a8_gemm4_s2_bf16", GEMM_SMEM_2STAGE)
+        } else {
+            (gemm_kernel(), GEMM_SMEM_3STAGE)
+        };
+        let func = dev.get_or_load_custom_func(kname, "brain_w8a8", PTX)?;
+        if smem > 49_152 {
+            func.set_attribute(CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES, smem as i32)
+                .map_err(|e| candle_core::Error::Msg(format!("w8a8 gemm: shared memory attribute: {e:?}")))?;
+        }
         let (mm, nn, kk) = (m as u32, n as u32, k as u32);
         let mut b = func.builder();
         b.arg(&codes).arg(&scales).arg(&w).arg(&sw).arg(&out).arg(&mm).arg(&nn).arg(&kk);
         // Grid (M blocks, N blocks); the kernel walks it in 2-row groups so resident blocks share tiles through L2.
-        let cfg = LaunchConfig { grid_dim: (mm.div_ceil(BM as u32), nn / BN as u32, 1), block_dim: (256, 1, 1), shared_mem_bytes: GEMM_SMEM };
+        let cfg = LaunchConfig { grid_dim: (mm.div_ceil(BM as u32), nn / BN as u32, 1), block_dim: (256, 1, 1), shared_mem_bytes: smem };
         // SAFETY: argument types and order match the kernel signature.
         unsafe { b.launch(cfg) }.w()?;
         Ok((candle_core::CudaStorage::wrap_cuda_slice(out, dev.clone()), Shape::from((m, n))))
@@ -464,3 +471,13 @@ impl CustomOp1 for TransposeS8 {
 
 #[cfg(feature = "cuda")]
 const PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/w8a8.ptx"));
+
+#[cfg(test)]
+mod tests {
+    use super::{GEMM_SMEM_2STAGE, GEMM_SMEM_3STAGE};
+    #[test]
+    fn smem_budgets_fit_rtx_99k_cap() {
+        assert_eq!((GEMM_SMEM_2STAGE, GEMM_SMEM_3STAGE), (75_776, 113_664));
+        const { assert!(GEMM_SMEM_2STAGE <= crate::device::RTX_SMEM_CAP_BYTES && GEMM_SMEM_3STAGE > crate::device::RTX_SMEM_CAP_BYTES) };
+    }
+}
