@@ -48,7 +48,8 @@ enum Proj {
 
 impl Proj {
     fn new(parts: Vec<QLinear>, widths: Vec<usize>, vb: &VarBuilder) -> Result<Self> {
-        if fuse_projections() && vb.device().is_cuda() && matches!(vb.dtype(), candle_core::DType::BF16 | candle_core::DType::F16) {
+        let can_fuse = !vb.device().is_cuda() || matches!(vb.dtype(), candle_core::DType::BF16 | candle_core::DType::F16);
+        if fuse_projections() && can_fuse {
             if let Some(f) = QLinear::cat(&parts.iter().collect::<Vec<_>>())? {
                 return Ok(Proj::Fused(f, widths));
             }

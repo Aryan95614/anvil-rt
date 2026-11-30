@@ -103,7 +103,6 @@ struct ReadBackend {
 
 impl ReadBackend {
     fn read(&self, name: &str) -> candle_core::Result<Tensor> {
-        use std::os::unix::fs::FileExt;
         let info = self.header.get(name).ok_or_else(|| candle_core::Error::CannotFindTensor { path: name.to_string() })?;
         let [from, to] = info.data_offsets.ok_or_else(|| candle_core::Error::Msg(format!("{name}: no data offsets")))?;
         let dtype = match info.dtype.as_str() {
@@ -114,10 +113,39 @@ impl ReadBackend {
             d => candle_core::bail!("{name}: unsupported dtype {d}"),
         };
         let mut buf = vec![0u8; to - from];
-        self.file.read_exact_at(&mut buf, (self.data_start + from) as u64)?;
+        read_exact_at_portable(&self.file, &mut buf, (self.data_start + from) as u64)?;
         drop_pages(&self.file, self.data_start + from, to - from);
         Tensor::from_raw_buffer(&buf, dtype, &info.shape, &Device::Cpu)
     }
+}
+
+#[cfg(unix)]
+fn read_exact_at_portable(file: &std::fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+    use std::os::unix::fs::FileExt;
+    file.read_exact_at(buf, offset)
+}
+
+#[cfg(windows)]
+fn read_exact_at_portable(file: &std::fs::File, mut buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    while !buf.is_empty() {
+        match file.seek_read(buf, offset)? {
+            0 => return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "failed to fill whole buffer")),
+            n => {
+                buf = &mut buf[n..];
+                offset += n as u64;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn read_exact_at_portable(file: &std::fs::File, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
+    use std::io::{Seek, SeekFrom};
+    let mut clone = file.try_clone()?;
+    clone.seek(SeekFrom::Start(offset))?;
+    clone.read_exact(buf)
 }
 
 #[cfg(target_os = "linux")]
@@ -148,12 +176,20 @@ impl candle_nn::var_builder::SimpleBackend for ReadBackend {
     }
 }
 
+/// Cross-platform user home directory (`$HOME` on Unix/macOS, `%USERPROFILE%` fallback on native Windows).
+pub fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
 /// `$BRAIN_PI05_DIR`, else the Hugging Face cache snapshot of lerobot/pi05_base, if it holds the checkpoint.
 pub fn default_checkpoint_dir() -> Option<PathBuf> {
     if let Ok(dir) = std::env::var("BRAIN_PI05_DIR") {
         return Some(PathBuf::from(dir));
     }
-    let snaps = PathBuf::from(std::env::var("HOME").ok()?)
+    let snaps = user_home_dir()?
         .join(".cache/huggingface/hub/models--lerobot--pi05_base/snapshots");
     std::fs::read_dir(snaps).ok()?.flatten().map(|e| e.path()).find(|p| p.join(CHECKPOINT_FILE).exists())
 }

@@ -161,13 +161,9 @@ fn parse_device(d: &str) -> Result<candle_core::Device, Box<dyn std::error::Erro
     Ok(brain_rt::device::parse_spec(d)?)
 }
 
-/// pi0.5 sizes for a device: on CPU or pre-Ampere CUDA (`< sm_80`), W8 weights dequantize once at load.
+/// pi0.5 memory layout for `device` (packed W8T on CPU & sm_80+ CUDA; unpacked FP16 on pre-Ampere CUDA).
 fn config_for(device: &candle_core::Device) -> Pi05Config {
-    if device.is_cpu() || !brain_rt::device::device_supports_sm80_ptx(device) {
-        Pi05Config::base().dequant_all_once()
-    } else {
-        Pi05Config::base()
-    }
+    Pi05Config::for_device(device)
 }
 
 fn parse_dtype(d: &str) -> Result<candle_core::DType, Box<dyn std::error::Error + Send + Sync>> {

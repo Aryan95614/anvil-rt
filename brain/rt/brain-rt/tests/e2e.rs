@@ -40,7 +40,7 @@ fn sample_actions_matches_pytorch_three_and_one_camera() {
 }
 
 fn w8_dir() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var("HOME").ok()?).join(".cache/brain/pi05_w8");
+    let dir = brain_rt::weights::user_home_dir()?.join(".cache/brain/pi05_w8");
     dir.join("model.safetensors").exists().then_some(dir)
 }
 

@@ -59,11 +59,7 @@ fn parse_device(d: &str) -> Result<Device, String> {
 }
 
 fn config_for(device: &Device) -> Pi05Config {
-    if device.is_cpu() || !crate::device::device_supports_sm80_ptx(device) {
-        Pi05Config::base().dequant_all_once()
-    } else {
-        Pi05Config::base()
-    }
+    Pi05Config::for_device(device)
 }
 
 fn parse_dtype(d: &str) -> Result<DType, String> {

@@ -14,6 +14,41 @@ ANVIL_RT_FLAG_RTX_99K = 1 << 1
 ANVIL_RT_FLAG_DRIFT_1STEP = 1 << 2
 
 _LIB: ctypes.CDLL | None = None
+_DLL_DIR_HANDLES: list[Any] = []
+
+
+def _register_windows_dll_dirs(
+    pkg_dir: Path | None = None,
+    env: dict[str, str] | None = None,
+    plat: str = sys.platform,
+    adder: Callable[[str], Any] | None = None,
+) -> list[str]:
+    """On Windows Python 3.8+, register CUDA `bin` directories so `brain_rt_cuda.dll` finds `cudart64_*.dll`."""
+    if plat != "win32":
+        return []
+    add_fn = adder or getattr(os, "add_dll_directory", None)
+    if add_fn is None:
+        return []
+    e = env if env is not None else os.environ
+    base_dir = (pkg_dir or Path(__file__).resolve().parent).resolve()
+    dirs: list[Path] = [base_dir / "_lib"]
+    for var in ("CUDA_PATH", "CUDA_HOME"):
+        root = e.get(var, "").strip()
+        if root:
+            dirs.append(Path(root) / "bin")
+            dirs.append(Path(root) / "bin" / "x64")
+    added: list[str] = []
+    seen: set[str] = set()
+    for d in dirs:
+        s = str(d)
+        if s not in seen and d.is_dir():
+            seen.add(s)
+            try:
+                _DLL_DIR_HANDLES.append(add_fn(s))
+                added.append(s)
+            except OSError:
+                pass
+    return added
 
 
 def _candidate_names() -> tuple[str, ...]:
@@ -121,6 +156,7 @@ def _load_library(
     candidates: list[Path] | None = None,
     loader: Callable[[str], ctypes.CDLL] = ctypes.CDLL,
 ) -> ctypes.CDLL:
+    _register_windows_dll_dirs()
     paths = candidates if candidates is not None else _candidate_library_paths()
     errors: list[str] = []
     for path in paths:

@@ -262,3 +262,34 @@ fn packed_4bit_kernel_is_bit_identical() {
         assert_eq!(bits(&brain_rt::qlinear::dequant_w4t_f16(&gq4t, &gst).unwrap()), bits(&want16));
     }
 }
+
+#[test]
+fn rotated_w8t_cat_and_packed_cpu_match_dequant_once() {
+    let dev = Device::Cpu;
+    let x = candle_core::Tensor::randn(0f32, 1.0, (2, 7, 256), &dev).unwrap();
+    let mk_part = |out_dim: usize| {
+        let rqt = candle_core::Tensor::rand(0f32, 255.99, (256, out_dim), &dev).unwrap().to_dtype(DType::U8).unwrap();
+        let rst = candle_core::Tensor::rand(1e-4f32, 1e-2, (2, out_dim), &dev).unwrap();
+        std::collections::HashMap::from([("weight.rqt".to_string(), rqt), ("weight.rscale_t".to_string(), rst)])
+    };
+    let (m_q, m_k, m_v) = (mk_part(128), mk_part(64), mk_part(64));
+
+    let q_packed = QLinear::load(256, 128, false, VarBuilder::from_tensors(m_q.clone(), DType::F32, &dev), false).unwrap();
+    let k_packed = QLinear::load(256, 64, false, VarBuilder::from_tensors(m_k.clone(), DType::F32, &dev), false).unwrap();
+    let v_packed = QLinear::load(256, 64, false, VarBuilder::from_tensors(m_v.clone(), DType::F32, &dev), false).unwrap();
+
+    let q_dense = QLinear::load(256, 128, false, VarBuilder::from_tensors(m_q, DType::F32, &dev), true).unwrap();
+    let k_dense = QLinear::load(256, 64, false, VarBuilder::from_tensors(m_k, DType::F32, &dev), true).unwrap();
+    let v_dense = QLinear::load(256, 64, false, VarBuilder::from_tensors(m_v, DType::F32, &dev), true).unwrap();
+
+    // Packed W8T (per-call single-pass f32 dequant) is bit-identical to dequant_once Dense
+    assert_eq!(bits(&q_packed.forward(&x).unwrap()), bits(&q_dense.forward(&x).unwrap()));
+
+    // QLinear::cat on rotated W8T and rotated Dense matches individual projections
+    let fused_w8t = QLinear::cat(&[&q_packed, &k_packed, &v_packed]).unwrap().expect("rotated W8T cat must succeed");
+    let fused_dense = QLinear::cat(&[&q_dense, &k_dense, &v_dense]).unwrap().expect("rotated Dense cat must succeed");
+    let expected = candle_core::Tensor::cat(&[&q_dense.forward(&x).unwrap(), &k_dense.forward(&x).unwrap(), &v_dense.forward(&x).unwrap()], 2).unwrap();
+
+    assert_close_rel(&fused_w8t.forward(&x).unwrap(), &expected, 1e-5).unwrap();
+    assert_close_rel(&fused_dense.forward(&x).unwrap(), &expected, 1e-5).unwrap();
+}

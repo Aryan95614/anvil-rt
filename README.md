@@ -23,9 +23,9 @@ This repository ships four integrated components:
 
 `build.rs` auto-detects your GPU's compute capability via `nvidia-smi` (`sm_86`, `sm_89`, `sm_80`, `sm_90`, `sm_120`, or `sm_87` fallback on Jetson Orin), and the repo includes a deterministic `597 KB` [`assets/sample_obs.safetensors`](assets/sample_obs.safetensors) fixture so you can verify end-to-end `50 × 32` action chunk inference without installing PyTorch or `lerobot`:
 
-- **8 GB+ Consumer GeForce RTX 30xx / 40xx / 50xx (Linux / WSL2) & Datacenter L4 (`<= 99 KB` dynamic smem):** automatically dispatches `w8a8_gemm4_s2_bf16` (`74 KB`, 2-stage, bit-identical) and `attn_k32_bf16` (`97 KB`, `BN=32`, `<= 1` `bf16` ULP). Force explicitly anytime with `--rtx-99k`.
+- **8 GB+ Consumer GeForce RTX 30xx / 40xx / 50xx (Linux / WSL2 / Windows) & Datacenter L4 (`<= 99 KB` dynamic smem):** automatically dispatches `w8a8_gemm4_s2_bf16` (`74 KB`, 2-stage, bit-identical) and `attn_k32_bf16` (`97 KB`, `BN=32`, `<= 1` `bf16` ULP), with `< 5 ms` VRAM preflight diagnostics on `4–6 GB` laptop GPUs. Force explicitly anytime with `--rtx-99k`.
 - **Jetson Orin Nano (`sm_87`) & Datacenter A100 / H100 / B200 (`164–228 KB` dynamic smem):** dispatches 3-stage `w8a8_gemm4_bf16` (`111 KB`) and `attn_bf16` (`161 KB`, `BN=64`), with per-ordinal routing across `"cuda:0"`..`"cuda:7"`. *(On 8 GB Jetson Orin, run `bash brain/rt/jetson-sync-alloc.sh` once before building.)*
-- **Pre-Ampere Colab T4 / V100 (`sm_70`/`sm_75`) & Apple Silicon / Linux CPU:** `< sm_80` GPUs auto-gate `sm_80` PTX onto `FP16` `cuBLAS` (`--dtype f16`); CPU hosts omit `--features cuda` and pass `--device cpu --dtype f32`. Full tier matrix: **[`docs/CUDA-DEVICES.md`](docs/CUDA-DEVICES.md)**.
+- **Apple Silicon (`Accelerate` AMX), Windows / Linux CPU (`~4.5 GB` RAM), & Pre-Ampere T4 / V100:** CPU builds keep the 2B VLM packed as `W8T` (`--device cpu --dtype f32`, linked against macOS `Accelerate` on Apple Silicon so 8–16 GB MacBooks never swap); `< sm_80` GPUs auto-gate `sm_80` PTX onto `FP16` `cuBLAS` (`--dtype f16`). Full tier matrix: **[`docs/CUDA-DEVICES.md`](docs/CUDA-DEVICES.md)**.
 
 ```bash
 # 1. Build native binary + libbrain_rt.{so,dylib,a} and inspect selected GPU tier (<5 ms, zero weights)
@@ -76,7 +76,7 @@ anvil_rt_free(eng);
 ### 4. Cloud GPU Benchmarks & Local Test Suite
 
 ```bash
-# Run full Rust (92 tests) + AnvilBench (27 tests) + Python SDK (7 tests) suite on macOS or Linux (no GPU required)
+# Run full Rust (94 tests) + AnvilBench (27 tests) + Python SDK (8 tests) suite on macOS, Linux, or Windows (no GPU required)
 make test
 
 # Benchmark Ada L4 (99 KB smem tier) vs Ampere A100 (164 KB smem tier) on Modal (--smoke runs in <60s with 0 downloads)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
 import tempfile
 import unittest
@@ -18,7 +19,7 @@ for p in (str(SDK_SRC), str(SDK_ROOT)):
 import anvil_rt
 import hatch_build
 from anvil_rt import AnvilEngine, AnvilPi05Policy, StepTimings, device_info, has_cuda, resolve_weights, version
-from anvil_rt._ffi import _candidate_library_paths, _candidate_names, _load_library
+from anvil_rt._ffi import _candidate_library_paths, _candidate_names, _load_library, _register_windows_dll_dirs
 
 
 class _DuckTorchTensor:
@@ -58,6 +59,8 @@ class TestAnvilRtSdk(unittest.TestCase):
         self.assertEqual(info["backend"], "cpu")
         self.assertEqual(info["tier"], "cpu_f32")
         self.assertEqual(info["recommended_dtype"], "f32")
+        self.assertIn("total_vram_mib", info)
+        self.assertIsNone(info["fits_pi05_w8t"])
 
     def test_hatch_build_hook_env_and_force_include(self) -> None:
         env = hatch_build.prepare_build_env({"PATH": "/usr/bin"}, plat="linux", machine="aarch64")
@@ -90,9 +93,9 @@ class TestAnvilRtSdk(unittest.TestCase):
             pkg_dir = Path(tmp).resolve() / "anvil_rt"
             lib_dir = pkg_dir / "_lib"
             lib_dir.mkdir(parents=True)
-            # Corrupt/unloadable CUDA candidate (simulates missing libcudart.so.12 on CPU-only host)
+            # Corrupt/unloadable CUDA candidate (simulates missing libcudart.so.12 / cudart64_*.dll on CPU-only host)
             (lib_dir / cuda_name).write_bytes(b"not-a-valid-shared-object")
-            (lib_dir / cpu_name).symlink_to(real_cpu_lib)
+            shutil.copy2(real_cpu_lib, lib_dir / cpu_name)
 
             cands = _candidate_library_paths(pkg_dir=pkg_dir)
             self.assertEqual(cands[:2], [lib_dir / cuda_name, lib_dir / cpu_name])
@@ -100,13 +103,38 @@ class TestAnvilRtSdk(unittest.TestCase):
             loaded = _load_library(candidates=cands)
             self.assertEqual(loaded.anvil_rt_version().decode("utf-8"), "0.1.0")
 
+    def test_windows_cuda_path_and_dll_directory_registration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cuda_root = Path(tmp).resolve() / "CUDA" / "v12.6"
+            bin_dir = cuda_root / "bin"
+            bin_x64 = bin_dir / "x64"
+            bin_x64.mkdir(parents=True)
+            nvcc_exe = bin_dir / "nvcc.exe"
+            nvcc_exe.write_bytes(b"MZ")
+
+            found = hatch_build.find_nvcc({"CUDA_PATH": str(cuda_root)}, plat="win32")
+            self.assertEqual(found, str(nvcc_exe))
+
+            pkg_dir = Path(tmp).resolve() / "anvil_rt"
+            (pkg_dir / "_lib").mkdir(parents=True)
+            added_calls: list[str] = []
+            registered = _register_windows_dll_dirs(
+                pkg_dir=pkg_dir,
+                env={"CUDA_PATH": str(cuda_root)},
+                plat="win32",
+                adder=lambda p: (added_calls.append(p), p)[1],
+            )
+            self.assertEqual(registered, [str(pkg_dir / "_lib"), str(bin_dir), str(bin_x64)])
+            self.assertEqual(added_calls, registered)
+
     def test_step_timings_total_ms(self) -> None:
         t = StepTimings(images_ms=5.0, prefix_ms=14.5, denoise_ms=25.5)
         self.assertAlmostEqual(t.total_ms, 40.0)
 
     def test_missing_weights_raises_clean_runtime_error_from_c_abi(self) -> None:
+        missing = Path(tempfile.gettempdir()) / "anvil-rt-definitely-missing-weights"
         with self.assertRaises(RuntimeError) as ctx:
-            AnvilEngine("/nonexistent/anvil-rt-missing-weights", device="cpu", dtype="f32")
+            AnvilEngine(missing, device="cpu", dtype="f32")
         self.assertTrue(len(str(ctx.exception)) > 0)
 
     def test_resolve_weights_accepts_existing_local_directory(self) -> None:

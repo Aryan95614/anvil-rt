@@ -98,8 +98,21 @@ impl QLinear {
     }
 
     /// One layer computing several layers' outputs side by side (`[a | b | ...]` on the last dim): same input, weights
-    /// concatenated on the output dim. For dense and W8T layers without input rotation; None otherwise.
+    /// concatenated on the output dim. Supports dense, W8A8, and W8T layers (including matching input Hadamard `rot`).
     pub fn cat(parts: &[&QLinear]) -> Result<Option<QLinear>> {
+        if parts.is_empty() {
+            return Ok(None);
+        }
+        let same_rot = |rots: &[Option<&Tensor>]| -> Option<Option<Tensor>> {
+            let first = rots[0];
+            match first {
+                None => rots.iter().all(Option::is_none).then_some(None),
+                Some(h0) => rots
+                    .iter()
+                    .all(|r| r.is_some_and(|h| h.dims() == h0.dims() && h.dtype() == h0.dtype()))
+                    .then(|| Some(h0.clone())),
+            }
+        };
         let biases: Vec<Option<&Tensor>> = parts.iter().map(|p| p.bias()).collect();
         let bias = if biases.iter().all(|b| b.is_none()) {
             None
@@ -108,11 +121,15 @@ impl QLinear {
         } else {
             return Ok(None);
         };
-        let dense: Option<Vec<(&Tensor, bool)>> =
-            parts.iter().map(|p| match p { QLinear::Dense { wt, w8, rot: None, .. } => Some((wt, *w8)), _ => None }).collect();
+        let dense: Option<Vec<(&Tensor, bool, Option<&Tensor>)>> =
+            parts.iter().map(|p| match p { QLinear::Dense { wt, w8, rot, .. } => Some((wt, *w8, rot.as_ref())), _ => None }).collect();
         if let Some(d) = dense {
-            let wts: Vec<&Tensor> = d.iter().map(|(w, _)| *w).collect();
-            return Ok(Some(QLinear::Dense { wt: Tensor::cat(&wts, 1)?, bias, w8: d.iter().any(|(_, w8)| *w8), rot: None }));
+            let rots: Vec<Option<&Tensor>> = d.iter().map(|(_, _, r)| *r).collect();
+            if let Some(rot) = same_rot(&rots) {
+                let wts: Vec<&Tensor> = d.iter().map(|(w, _, _)| *w).collect();
+                return Ok(Some(QLinear::Dense { wt: Tensor::cat(&wts, 1)?, bias, w8: d.iter().any(|(_, w8, _)| *w8), rot }));
+            }
+            return Ok(None);
         }
         let w8a8: Option<Vec<(&Tensor, &Tensor, bool)>> =
             parts.iter().map(|p| match p { QLinear::W8A8 { w, sw, rot } => Some((w, sw, *rot)), _ => None }).collect();
@@ -124,15 +141,18 @@ impl QLinear {
             let sws: Vec<&Tensor> = w.iter().map(|(_, s, _)| *s).collect();
             return Ok(Some(QLinear::W8A8 { w: Tensor::cat(&ws, 0)?, sw: Tensor::cat(&sws, 0)?, rot: w[0].2 }));
         }
-        let w8t: Option<Vec<(&Tensor, &Tensor)>> =
-            parts.iter().map(|p| match p { QLinear::W8T { qt, st, rot: None, .. } => Some((qt, st)), _ => None }).collect();
+        let w8t: Option<Vec<(&Tensor, &Tensor, Option<&Tensor>)>> =
+            parts.iter().map(|p| match p { QLinear::W8T { qt, st, rot, .. } => Some((qt, st, rot.as_ref())), _ => None }).collect();
         if let Some(w) = w8t {
-            if w.iter().any(|(_, st)| st.dim(0).ok() != w[0].1.dim(0).ok()) {
+            let rots: Vec<Option<&Tensor>> = w.iter().map(|(_, _, r)| *r).collect();
+            if w.iter().any(|(_, st, _)| st.dim(0).ok() != w[0].1.dim(0).ok()) {
                 return Ok(None);
             }
-            let qts: Vec<&Tensor> = w.iter().map(|(q, _)| *q).collect();
-            let sts: Vec<&Tensor> = w.iter().map(|(_, s)| *s).collect();
-            return Ok(Some(QLinear::W8T { qt: Tensor::cat(&qts, 1)?, st: Tensor::cat(&sts, 1)?, bias, rot: None }));
+            if let Some(rot) = same_rot(&rots) {
+                let qts: Vec<&Tensor> = w.iter().map(|(q, _, _)| *q).collect();
+                let sts: Vec<&Tensor> = w.iter().map(|(_, s, _)| *s).collect();
+                return Ok(Some(QLinear::W8T { qt: Tensor::cat(&qts, 1)?, st: Tensor::cat(&sts, 1)?, bias, rot }));
+            }
         }
         Ok(None)
     }
@@ -283,8 +303,51 @@ fn dequantize_w4t(q4t: &Tensor, st: &Tensor, dtype: DType) -> Result<Tensor> {
     }
 }
 
+/// Single-pass parallel CPU f32 dequantize for pre-transposed W8T (`(qt - 128) * st`), avoiding 3x intermediate f32 copies.
+struct W8TDequantF32;
+
+impl CustomOp2 for W8TDequantF32 {
+    fn name(&self) -> &'static str {
+        "w8t-dequant-f32"
+    }
+
+    fn cpu_fwd(&self, s1: &CpuStorage, l1: &Layout, s2: &CpuStorage, l2: &Layout) -> Result<(CpuStorage, Shape)> {
+        use rayon::prelude::*;
+        let (rows, cols) = l1.shape().dims2()?;
+        let (groups, scols) = l2.shape().dims2()?;
+        if scols != cols || groups == 0 || rows % groups != 0 || !l1.is_contiguous() || !l2.is_contiguous() {
+            candle_core::bail!("w8t dequant f32: weight {:?} and scale {:?} do not fit", l1.dims(), l2.dims());
+        }
+        let (CpuStorage::U8(q), CpuStorage::F32(s)) = (s1, s2) else {
+            candle_core::bail!("w8t dequant f32: expects u8 and f32");
+        };
+        let group = rows / groups;
+        let q = &q[l1.start_offset()..l1.start_offset() + rows * cols];
+        let s = &s[l2.start_offset()..l2.start_offset() + groups * cols];
+        let mut out = vec![0f32; rows * cols];
+        let rows_per_task = (65_536 / cols.max(1)).clamp(1, 64);
+        out.par_chunks_mut(cols * rows_per_task)
+            .enumerate()
+            .for_each(|(chunk_idx, chunk)| {
+                let r_base = chunk_idx * rows_per_task;
+                for (dr, dst_row) in chunk.chunks_exact_mut(cols).enumerate() {
+                    let r = r_base + dr;
+                    let q_row = &q[r * cols..(r + 1) * cols];
+                    let s_row = &s[(r / group) * cols..(r / group + 1) * cols];
+                    for ((dst, &qv), &sv) in dst_row.iter_mut().zip(q_row).zip(s_row) {
+                        *dst = (qv as f32 - 128.0) * sv;
+                    }
+                }
+            });
+        Ok((CpuStorage::F32(out), Shape::from((rows, cols))))
+    }
+}
+
 /// W^T (in, out) from the pre-transposed layout: `(qt - 128) * st`, st (groups, out) applied to equal row slices.
 fn dequantize_t(qt: &Tensor, st: &Tensor, dtype: DType) -> Result<Tensor> {
+    if qt.device().is_cpu() && dtype == DType::F32 && qt.is_contiguous() && st.is_contiguous() {
+        return qt.apply_op2_no_bwd(st, &W8TDequantF32);
+    }
     let (in_dim, out_dim) = qt.dims2()?;
     let groups = st.dim(0)?;
     let q = (qt.to_dtype(DType::F32)? - 128.0)?.reshape((groups, in_dim / groups, out_dim))?;

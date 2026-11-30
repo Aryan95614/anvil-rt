@@ -45,7 +45,9 @@ impl PromptTokenizer {
     pub fn from_default_dir() -> Result<Self> {
         let path = match std::env::var_os("BRAIN_TOKENIZER") {
             Some(p) => PathBuf::from(p),
-            None => PathBuf::from(std::env::var("HOME")?).join(".cache/brain/tokenizer/tokenizer.json"),
+            None => crate::weights::user_home_dir()
+                .ok_or("neither HOME nor USERPROFILE is set")?
+                .join(".cache/brain/tokenizer/tokenizer.json"),
         };
         Self::from_file(&path)
     }

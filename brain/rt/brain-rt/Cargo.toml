@@ -19,7 +19,12 @@ thiserror = "1"
 clap = { version = "4", features = ["derive"] }
 memmap2 = "0.9"
 half = "2"
+rayon = "1"
 tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+candle-core = { version = "0.11", features = ["accelerate"] }
+candle-nn = { version = "0.11", features = ["accelerate"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"

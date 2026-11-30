@@ -28,16 +28,19 @@ def shared_lib_names(plat: str = sys.platform) -> tuple[str, str, str]:
     return ("libbrain_rt.so", "libbrain_rt_cuda.so", "libbrain_rt.so")
 
 
-def find_nvcc(env: dict[str, str]) -> str | None:
-    cuda_home = env.get("CUDA_HOME", "").strip()
-    if cuda_home:
-        cand = Path(cuda_home) / "bin" / "nvcc"
-        if cand.is_file():
-            return str(cand)
-    default_nvcc = Path("/usr/local/cuda/bin/nvcc")
-    if default_nvcc.is_file():
-        return str(default_nvcc)
-    return shutil.which("nvcc", path=env.get("PATH"))
+def find_nvcc(env: dict[str, str], plat: str = sys.platform) -> str | None:
+    nvcc_bin = "nvcc.exe" if plat == "win32" else "nvcc"
+    for var in ("CUDA_HOME", "CUDA_PATH"):
+        cuda_root = env.get(var, "").strip()
+        if cuda_root:
+            cand = Path(cuda_root) / "bin" / nvcc_bin
+            if cand.is_file():
+                return str(cand)
+    if plat != "win32":
+        default_nvcc = Path("/usr/local/cuda/bin/nvcc")
+        if default_nvcc.is_file():
+            return str(default_nvcc)
+    return shutil.which(nvcc_bin, path=env.get("PATH"))
 
 
 def parse_compute_cap(raw: str) -> str | None:

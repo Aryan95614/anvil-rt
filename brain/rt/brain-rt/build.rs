@@ -35,11 +35,17 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=kernels");
     println!("cargo:rerun-if-env-changed=CUDA_COMPUTE_CAP");
+    println!("cargo:rerun-if-env-changed=CUDA_HOME");
+    println!("cargo:rerun-if-env-changed=CUDA_PATH");
     if env::var_os("CARGO_FEATURE_CUDA").is_none() {
         return;
     }
-    let cuda = env::var("CUDA_HOME").unwrap_or_else(|_| "/usr/local/cuda".into());
-    let nvcc = PathBuf::from(&cuda).join("bin/nvcc");
+    let cuda = env::var("CUDA_HOME")
+        .or_else(|_| env::var("CUDA_PATH"))
+        .unwrap_or_else(|_| "/usr/local/cuda".into());
+    let nvcc_name = if cfg!(windows) { "nvcc.exe" } else { "nvcc" };
+    let nvcc_in_cuda = PathBuf::from(&cuda).join("bin").join(nvcc_name);
+    let nvcc = if nvcc_in_cuda.is_file() { nvcc_in_cuda } else { PathBuf::from(nvcc_name) };
     let arch = env::var("CUDA_COMPUTE_CAP")
         .ok()
         .map(|v| v.trim().replace('.', ""))
@@ -70,7 +76,7 @@ fn main() {
             .args(["--ptx", "-O3", "-std=c++17", &format!("-arch=sm_{ptx_arch}"), &format!("kernels/{name}.cu"), "-o"])
             .arg(out.join(format!("{name}.ptx")))
             .status()
-            .expect("run nvcc (set CUDA_HOME)");
+            .expect("run nvcc (set CUDA_HOME or CUDA_PATH)");
         assert!(st.success(), "nvcc failed on kernels/{name}.cu");
     }
     // `--features flashinfer`: FlashInfer's prefill attention (kernels/fi_attn.cu), compiled for this GPU.

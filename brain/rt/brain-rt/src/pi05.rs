@@ -193,6 +193,9 @@ impl Pi05 {
     /// The token embedding is never loaded: the prompt's rows are read from the mmapped file and moved to `device`.
     pub fn load(dir: &Path, cfg: &Pi05Config, dtype: DType, device: &Device) -> crate::weights::anyhow_like::Result<Self> {
         let weights = Weights::open(dir)?;
+        if weights.total_params() >= 1_000_000_000 {
+            crate::device::preflight_vram(device)?;
+        }
         let vb = weights.var_builder(dtype, device)?;
         let log = |what: &str| {
             if std::env::var_os("BRAIN_LOG").is_some() {

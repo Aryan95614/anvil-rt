@@ -38,6 +38,9 @@ Example output on an **8 GB NVIDIA Jetson Orin Nano Super** (`sm_87`):
   "compute_cap": 87,
   "integrated_memory": true,
   "max_optin_smem_bytes": 166912,
+  "total_vram_mib": 7607,
+  "free_vram_mib": 6120,
+  "fits_pi05_w8t": true,
   "tier": "cuda_tegra_164k",
   "recommended_dtype": "bf16",
   "w8a8_kernel": "w8a8_gemm4_bf16",
@@ -58,7 +61,7 @@ pip install "git+https://github.com/Aryan95614/anvil-rt.git#subdirectory=sdk/pyt
 ```
 
 During wheel build, `hatch_build.py` + [`brain/rt/brain-rt/build.rs`](../brain/rt/brain-rt/build.rs):
-1. Detects `nvcc` (`$CUDA_HOME/bin/nvcc`, `/usr/local/cuda/bin/nvcc`, or `PATH`).
+1. Detects `nvcc` (`$CUDA_HOME/bin/nvcc`, `%CUDA_PATH%\bin\nvcc.exe` on Windows, `/usr/local/cuda/bin/nvcc`, or `PATH`).
 2. On Linux Tegra (`/etc/nv_tegra_release`), automatically runs `bash brain/rt/jetson-sync-alloc.sh` if `brain/rt/.cargo/config.toml` is not yet present, and adds `-C target-feature=+fp16` on `aarch64` Linux.
 3. Clamps `--ptx` compilation to `>= sm_80` (so building on a `sm_75` T4 host still compiles valid PTX) and probes `nvcc --ptx -arch=sm_<cap>` — automatically falling back to forward-compatible `-arch=sm_80` PTX when `nvcc` predates a newer GPU (for example, an RTX 5090 `sm_120` inside a CUDA 12.6 container).
 4. Stages `libbrain_rt_cuda.{so,dylib,dll}` + pure-Rust CPU `libbrain_rt.{so,dylib,dll}` into the wheel via Hatch `force_include` without dirtying the git working tree.
@@ -90,12 +93,12 @@ RUSTFLAGS="-C target-cpu=native" cargo build --release --manifest-path brain/rt/
 
 ### 2. Consumer GeForce RTX 30xx (`sm_86`), RTX 40xx (`sm_89`), RTX 50xx (`sm_120`), & Cloud L4 / L40S (`99 KB` Cap)
 
-- **OS support:** Native Linux and Windows Subsystem for Linux (**WSL2** with NVIDIA CUDA driver).
+- **OS support:** Native Linux, Windows Subsystem for Linux (**WSL2**), and native **Windows** (`PowerShell` / MSVC with `CUDA_PATH` and automatic `os.add_dll_directory` CUDA DLL resolution).
 - **Automatic `<= 99 KB` shared-memory routing:** Consumer Ampere/Ada/Blackwell SMs and datacenter Ada L4/L40S cap `CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN` at **`101,376 B` (`99 KB`)** — below the `111 KB` and `161 KB` Tegra/A100 kernels. `device::use_99k_kernel` queries each GPU's opt-in limit at launch and automatically dispatches:
   - `w8a8_gemm4_s2_bf16` (`75,776 B` / `74 KB`, 2-stage `cp.async` pipeline — **bit-identical `0.0` max diff** vs 3-stage).
   - `attn_k32_bf16` (`99,328 B` / `97 KB`, `BN=32` KV tile — **`<= 1` `bf16` ULP** vs `BN=64`).
   - Pass `--rtx-99k` (or `BRAIN_RTX_99K=1` / `rtx_99k=True`) on A100/Orin to force-test this exact path on larger-smem hardware; pass `BRAIN_RTX_99K=0` to disable override.
-- **No `jetson-sync-alloc.sh` needed:** Discrete PCIe GPUs (`integrated_memory: false`) have full dedicated VRAM access through standard `cudaMallocAsync`. (`>= 8 GB` VRAM recommended for the 3.3B `W8T` checkpoint.)
+- **No `jetson-sync-alloc.sh` needed:** Discrete PCIe GPUs (`integrated_memory: false`) have full dedicated VRAM access through standard `cudaMallocAsync`. (`>= 8 GB` laptop/desktop VRAM recommended; entry-level `4 GB` / busy `6 GB` laptop GPUs fail fast in `< 5 ms` via `preflight_vram` before reading `4.1 GiB` of tensors, with instructions to free VRAM, run `--device cpu --dtype f32`, or set `BRAIN_SKIP_VRAM_CHECK=1`.)
 - **Blackwell (`sm_120`) on CUDA 12.6:** All custom `.cu` files emit PTX (`--ptx`) using `sm_80` tensor-core instructions (`mma.sync.aligned.m16n8k32.s32.s8.s8.s32`, `mma.sync.aligned.m16n8k16.f32.bf16.bf16.f32`, `cp.async`, `ldmatrix`). When `nvcc` predates `sm_120`, `build.rs` and `hatch_build.py` emit forward-compatible `sm_80` PTX that the NVIDIA driver JIT-compiles to native `sm_120` SASS at first launch. *(If invoking `cargo build` directly on an RTX 50xx with CUDA < 12.8, pass `CUDA_COMPUTE_CAP=80 cargo build ...` so upstream `candle-kernels` also emits `compute_80` PTX rather than `compute_120a`.)*
 
 ### 3. Datacenter Ampere A100 (`sm_80`), Hopper H100 / H200 (`sm_90`), & Blackwell B200 (`sm_100`)
@@ -111,7 +114,8 @@ RUSTFLAGS="-C target-cpu=native" cargo build --release --manifest-path brain/rt/
   - `Pi05Config::dequant_all_once()` unpacks the `W8T` weights once at load time on CPU and transfers `FP16` tensors to the GPU, executing all matmuls through `candle` / `cuBLAS` `FP16` tensor cores.
   - `AnvilEngine(..., dtype="auto")` automatically selects `dtype="f16"` (`recommended_dtype == "f16"`); on the CLI, pass `--device cuda --dtype f16` (`>= 12 GB` VRAM recommended because dequantized VLM weights reside in `FP16`).
 
-### 5. Apple Silicon (`M1–M4`) & x86_64 / ARM64 CPU (`cpu_f32`)
+### 5. Apple Silicon (`M1–M4`) & x86_64 / ARM64 CPU Laptops (`cpu_f32`)
 
-- Build without `--features cuda` (`cargo build --release --manifest-path brain/rt/Cargo.toml`) and run with `--device cpu --dtype f32`.
+- Build without `--features cuda` (`cargo build --release --manifest-path brain/rt/Cargo.toml`) and run with `--device cpu --dtype f32` on macOS, Linux, or native Windows (`MSVC` / `PowerShell`).
+- **8 GB / 16 GB laptop memory mode & Apple AMX BLAS:** On CPU, `Pi05Config::for_device` keeps SigLIP and the 2B PaliGemma VLM packed as `W8T` (`u8` + `f32` group scales) and unpacks only the 300M action expert once at load — holding peak memory footprint near **`~4.5 GB`** (instead of `~12 GB` `f32`) while macOS builds link `Accelerate.framework` (`cblas_sgemm` on Apple Silicon AMX) out of the box. Set `BRAIN_CPU_DEQUANT_ALL=1` on high-RAM workstations to unpack all layers once at load.
 - In Python, unified Linux wheels bundle both `libbrain_rt_cuda.so` and `libbrain_rt.so`: `_ffi.py` tries `libbrain_rt_cuda` first and falls back cleanly to pure-Rust `libbrain_rt` when `libcudart.so.12` is absent, and `AnvilEngine(..., device="auto")` falls back to `"cpu"` (`dtype="f32"`) if no physical CUDA GPU is attached.

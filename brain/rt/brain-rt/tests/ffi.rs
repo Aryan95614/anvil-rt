@@ -25,6 +25,8 @@ fn version_and_cuda_probe_match_build() {
     assert_eq!(val["backend"], "cpu");
     assert_eq!(val["tier"], "cpu_f32");
     assert_eq!(val["recommended_dtype"], "f32");
+    assert!(val["total_vram_mib"].is_null());
+    assert!(val["fits_pi05_w8t"].is_null());
 }
 
 #[test]
@@ -37,7 +39,8 @@ fn null_pointers_and_missing_weights_report_clean_errors_without_crashing() {
         assert!(anvil_rt_load(ptr::null(), cpu.as_ptr(), f32_dt.as_ptr(), 0).is_null());
         assert!(last_err().contains("weights_dir"), "got: {}", last_err());
 
-        let missing = CString::new("/nonexistent/anvil-rt-missing-checkpoint-dir").unwrap();
+        let missing_path = std::env::temp_dir().join("anvil-rt-missing-checkpoint-dir");
+        let missing = CString::new(missing_path.to_string_lossy().into_owned()).unwrap();
         assert!(anvil_rt_load(missing.as_ptr(), cpu.as_ptr(), f32_dt.as_ptr(), ANVIL_RT_FLAG_FAST).is_null());
         assert!(!last_err().is_empty());
 

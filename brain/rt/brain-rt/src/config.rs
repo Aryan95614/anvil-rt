@@ -43,12 +43,31 @@ impl Pi05Config {
         }
     }
 
-    /// Every W8 layer dequantized once at load: same numbers, no per-call dequantize. For the CPU, where memory is
-    /// plentiful and per-call dequantizing (single-threaded elementwise ops) dominates; f32 costs 4 bytes per weight.
+    /// Every W8 layer dequantized once at load: same numbers, no per-call dequantize. Used on pre-Ampere CUDA (`< sm_80`
+    /// FP16 cuBLAS) or when `BRAIN_CPU_DEQUANT_ALL=1` is requested on high-RAM CPU hosts.
     pub fn dequant_all_once(mut self) -> Self {
         self.vlm.dequant_once = true;
         self.vision_dequant_once = true;
         self
+    }
+
+    /// Hardware-matched memory layout:
+    /// - CPU (laptops / Apple Silicon): keeps SigLIP + 2B VLM packed as `W8T` (~2.8 GB) and only unpacks the 300M
+    ///   action expert (`~1.2 GB` f32), cutting peak footprint from ~12 GB to ~4.5 GB (`BRAIN_CPU_DEQUANT_ALL=1` opts out).
+    /// - Pre-Ampere CUDA (`< sm_80`): unpacks into `FP16` once at load for cuBLAS tensor cores.
+    /// - Ampere+ CUDA (`sm_80+`): keeps `W8T` / `W8A8` packed in VRAM.
+    pub fn for_device(device: &candle_core::Device) -> Self {
+        if device.is_cpu() {
+            if std::env::var("BRAIN_CPU_DEQUANT_ALL").is_ok_and(|v| v == "1") {
+                Self::base().dequant_all_once()
+            } else {
+                Self::base()
+            }
+        } else if !crate::device::device_supports_sm80_ptx(device) {
+            Self::base().dequant_all_once()
+        } else {
+            Self::base()
+        }
     }
 }
 
