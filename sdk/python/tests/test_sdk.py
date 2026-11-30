@@ -9,12 +9,15 @@ from pathlib import Path
 
 import numpy as np
 
-SDK_SRC = Path(__file__).resolve().parents[1] / "src"
-if str(SDK_SRC) not in sys.path:
-    sys.path.insert(0, str(SDK_SRC))
+SDK_ROOT = Path(__file__).resolve().parents[1]
+SDK_SRC = SDK_ROOT / "src"
+for p in (str(SDK_SRC), str(SDK_ROOT)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
 
 import anvil_rt
-from anvil_rt import AnvilEngine, AnvilPi05Policy, StepTimings, has_cuda, resolve_weights, version
+import hatch_build
+from anvil_rt import AnvilEngine, AnvilPi05Policy, StepTimings, device_info, has_cuda, resolve_weights, version
 from anvil_rt._ffi import _candidate_library_paths, _candidate_names, _load_library
 
 
@@ -51,6 +54,34 @@ class TestAnvilRtSdk(unittest.TestCase):
         self.assertEqual(version(), "0.1.0")
         self.assertEqual(anvil_rt.__version__, "0.1.0")
         self.assertIsInstance(has_cuda(), bool)
+        info = device_info("cpu")
+        self.assertEqual(info["backend"], "cpu")
+        self.assertEqual(info["tier"], "cpu_f32")
+        self.assertEqual(info["recommended_dtype"], "f32")
+
+    def test_hatch_build_hook_env_and_force_include(self) -> None:
+        env = hatch_build.prepare_build_env({"PATH": "/usr/bin"}, plat="linux", machine="aarch64")
+        self.assertIn("+fp16", env["RUSTFLAGS"])
+        self.assertEqual(
+            hatch_build.shared_lib_names("linux"),
+            ("libbrain_rt.so", "libbrain_rt_cuda.so", "libbrain_rt.so"),
+        )
+        # RTX 5090 (sm_120) on CUDA 12.6 where nvcc rejects compute_120a falls back to forward-compatible "80"
+        self.assertEqual(
+            hatch_build.resolve_cuda_compute_cap("nvcc", {}, detected_cap="120", probe_fn=lambda _n, arch, _e: arch == "compute_80"),
+            "80",
+        )
+        self.assertIsNone(
+            hatch_build.resolve_cuda_compute_cap("nvcc", {}, detected_cap="89", probe_fn=lambda _n, _arch, _e: True)
+        )
+        hook = hatch_build.CustomBuildHook(str(SDK_ROOT))
+        build_data: dict = {}
+        hook.initialize("0.1.0", build_data)
+        try:
+            self.assertFalse(build_data["pure_python"])
+            self.assertTrue(any(v.startswith("anvil_rt/_lib/") for v in build_data["force_include"].values()))
+        finally:
+            hook.finalize("0.1.0", build_data, "")
 
     def test_cuda_library_oserror_falls_back_cleanly_to_cpu_library(self) -> None:
         real_cpu_lib = _candidate_library_paths()[0]

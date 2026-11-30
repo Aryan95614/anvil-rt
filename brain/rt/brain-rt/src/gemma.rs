@@ -128,8 +128,10 @@ impl GemmaMlp {
 
     pub fn forward(&self, x: &Tensor) -> Result<Tensor> {
         if let Proj::Fused(l, _) = &self.gate_up {
-            // One [gate | up] matmul, then gelu(gate) * up straight from it (no split copies).
-            return self.down_proj.forward(&crate::fused::geglu_split(&l.forward(x)?)?);
+            if crate::fused::half16(x) {
+                // One [gate | up] matmul, then gelu(gate) * up straight from it (no split copies).
+                return self.down_proj.forward(&crate::fused::geglu_split(&l.forward(x)?)?);
+            }
         }
         let mut gu = self.gate_up.forward(x)?;
         let (up, gate) = (gu.pop().unwrap(), gu.pop().unwrap());

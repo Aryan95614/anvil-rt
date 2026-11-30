@@ -8,6 +8,29 @@ fn parse_compute_cap(raw: &str) -> Option<String> {
     (s.len() >= 2 && s.bytes().all(|b| b.is_ascii_digit())).then_some(s)
 }
 
+fn clamp_ptx_arch(arch: &str) -> String {
+    let digits: String = arch.bytes().take_while(u8::is_ascii_digit).map(char::from).collect();
+    match digits.parse::<u32>() {
+        Ok(cap) if cap < 80 => "80".into(),
+        _ => arch.into(),
+    }
+}
+
+fn nvcc_supports_ptx_arch(nvcc: &std::path::Path, arch: &str, out: &std::path::Path) -> bool {
+    let probe_cu = out.join("_arch_probe.cu");
+    let probe_ptx = out.join("_arch_probe.ptx");
+    let _ = std::fs::write(&probe_cu, "");
+    let ok = Command::new(nvcc)
+        .args(["--ptx", &format!("-arch=sm_{arch}"), "-o"])
+        .arg(&probe_ptx)
+        .arg(&probe_cu)
+        .output()
+        .is_ok_and(|o| o.status.success());
+    let _ = std::fs::remove_file(&probe_cu);
+    let _ = std::fs::remove_file(&probe_ptx);
+    ok
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=kernels");
@@ -16,6 +39,7 @@ fn main() {
         return;
     }
     let cuda = env::var("CUDA_HOME").unwrap_or_else(|_| "/usr/local/cuda".into());
+    let nvcc = PathBuf::from(&cuda).join("bin/nvcc");
     let arch = env::var("CUDA_COMPUTE_CAP")
         .ok()
         .map(|v| v.trim().replace('.', ""))
@@ -31,9 +55,19 @@ fn main() {
         })
         .unwrap_or_else(|| "87".into());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    // Custom PTX kernels use sm_80 instructions (cp.async, ldmatrix, mma.sync bf16/s8):
+    // - Clamp pre-Ampere GPUs (e.g. sm_75 T4) to sm_80 so PTX compiles (runtime gates sm_80 PTX off on < sm_80).
+    // - Fall back to forward-compatible sm_80 PTX when nvcc predates a newer GPU (e.g. sm_120 Blackwell on CUDA 12.6).
+    let candidate = clamp_ptx_arch(&arch);
+    let ptx_arch = if candidate != "80" && !nvcc_supports_ptx_arch(&nvcc, &candidate, &out) {
+        println!("cargo:warning=nvcc does not support sm_{candidate}; compiling forward-compatible sm_80 PTX");
+        "80".to_string()
+    } else {
+        candidate
+    };
     for name in ["w8_dequant", "fused", "w8_gemm", "w8a8", "attn", "glue"] {
-        let st = Command::new(PathBuf::from(&cuda).join("bin/nvcc"))
-            .args(["--ptx", "-O3", "-std=c++17", &format!("-arch=sm_{arch}"), &format!("kernels/{name}.cu"), "-o"])
+        let st = Command::new(&nvcc)
+            .args(["--ptx", "-O3", "-std=c++17", &format!("-arch=sm_{ptx_arch}"), &format!("kernels/{name}.cu"), "-o"])
             .arg(out.join(format!("{name}.ptx")))
             .status()
             .expect("run nvcc (set CUDA_HOME)");

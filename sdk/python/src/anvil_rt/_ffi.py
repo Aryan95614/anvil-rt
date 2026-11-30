@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import sys
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 ANVIL_RT_FLAG_FAST = 1 << 0
 ANVIL_RT_FLAG_RTX_99K = 1 << 1
@@ -42,15 +43,18 @@ def _candidate_library_paths(pkg_dir: Path | None = None) -> list[Path]:
         if cand.is_file():
             found.append(cand)
 
-    # 2. Local repo checkout: `<repo>/brain/rt/target/{release,debug}/`
+    # 2. Local repo checkout: `<repo>/brain/rt/target/{release,debug}/` (newest mtime first per candidate name)
     for parent in base_dir.parents:
         target_root = parent / "brain" / "rt" / "target"
         if target_root.is_dir():
-            for profile in ("release", "debug"):
-                for name in names:
-                    cand = target_root / profile / name
-                    if cand.is_file():
-                        found.append(cand)
+            for name in names:
+                prof_cands = [
+                    target_root / profile / name
+                    for profile in ("release", "debug")
+                    if (target_root / profile / name).is_file()
+                ]
+                prof_cands.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+                found.extend(prof_cands)
             break
 
     if not found:
@@ -70,6 +74,13 @@ def _bind(lib: ctypes.CDLL) -> ctypes.CDLL:
 
     lib.anvil_rt_has_cuda.argtypes = []
     lib.anvil_rt_has_cuda.restype = ctypes.c_int
+
+    lib.anvil_rt_device_info.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+    ]
+    lib.anvil_rt_device_info.restype = ctypes.c_int
 
     lib.anvil_rt_load.argtypes = [
         ctypes.c_char_p,
@@ -139,3 +150,19 @@ def last_error() -> str:
 
 def has_cuda() -> bool:
     return bool(get_lib().anvil_rt_has_cuda())
+
+
+def device_info(device: str = "auto") -> dict[str, Any]:
+    """Query backend, GPU compute capability, shared-memory tier, and selected kernels (<5 ms, zero weights)."""
+    lib = get_lib()
+    buf = ctypes.create_string_buffer(4096)
+    if device == "auto":
+        if has_cuda() and lib.anvil_rt_device_info(b"cuda", buf, ctypes.c_size_t(len(buf))) == 0:
+            return json.loads(buf.value.decode("utf-8"))
+        resolved = "cpu"
+    else:
+        resolved = device
+    rc = lib.anvil_rt_device_info(resolved.encode("utf-8"), buf, ctypes.c_size_t(len(buf)))
+    if rc != 0:
+        raise RuntimeError(last_error() or f"anvil_rt_device_info({resolved!r}) failed")
+    return json.loads(buf.value.decode("utf-8"))

@@ -60,7 +60,7 @@ impl QLinear {
             }
             if bias.is_none()
                 && vb.dtype() == DType::BF16
-                && vb.device().is_cuda()
+                && crate::device::device_supports_sm80_ptx(vb.device())
                 && crate::w8a8::enabled()
                 && crate::w8a8::fits(in_dim, out_dim)
                 && !a8_settings().1.contains(&in_dim)
@@ -274,10 +274,11 @@ pub fn unpack_w4t(q4t: &Tensor) -> Result<Tensor> {
 /// W^T (in, out) in `dtype` from packed 4-bit: the CUDA kernel for bf16 / f16, else via [`unpack_w4t`]. Bit-identical
 /// either way to dequantizing the unpacked 8-bit weight.
 fn dequantize_w4t(q4t: &Tensor, st: &Tensor, dtype: DType) -> Result<Tensor> {
+    let sm80 = crate::device::device_supports_sm80_ptx(q4t.device());
     match dtype {
-        DType::BF16 if q4t.device().is_cuda() => dequant_w4t_bf16(q4t, st),
-        DType::F16 if q4t.device().is_cuda() => dequant_w4t_f16(q4t, st),
-        DType::BF16 => dequant_t_bf16(&unpack_w4t(q4t)?, st),
+        DType::BF16 if sm80 => dequant_w4t_bf16(q4t, st),
+        DType::F16 if sm80 => dequant_w4t_f16(q4t, st),
+        DType::BF16 if !q4t.device().is_cuda() => dequant_t_bf16(&unpack_w4t(q4t)?, st),
         d => dequantize_t(&unpack_w4t(q4t)?, st, d),
     }
 }
@@ -313,14 +314,16 @@ impl QLinear {
             }
             QLinear::Dense { wt, bias, .. } => (wt.to_dtype(x.dtype())?, bias),
             QLinear::W8 { q, scale, bias } => {
-                let wt = if x.dtype() == DType::BF16 {
+                let wt = if x.dtype() == DType::BF16 && (!x.device().is_cuda() || crate::device::device_supports_sm80_ptx(x.device())) {
                     dequant_bf16_t(q, scale)?
                 } else {
                     dequantize(q, scale, x.dtype())?.t()?.contiguous()?
                 };
                 (wt, bias)
             }
-            QLinear::W8T { qt, st, bias, rot: None } if x.dtype() == DType::BF16 && x.device().is_cuda() && w8_gemm_fits(qt, st)? => {
+            QLinear::W8T { qt, st, bias, rot: None }
+                if x.dtype() == DType::BF16 && crate::device::device_supports_sm80_ptx(x.device()) && w8_gemm_fits(qt, st)? =>
+            {
                 // Fused: the int8 tile is dequantized in shared memory inside the matmul (kernels/w8_gemm.cu).
                 let (in_dim, out_dim) = qt.dims2()?;
                 let mut out_dims = x.dims().to_vec();
@@ -329,9 +332,10 @@ impl QLinear {
                 return Ok((y.reshape(out_dims)?, bias.as_ref()));
             }
             QLinear::W8T { qt, st, bias, .. } => {
+                let sm80 = crate::device::device_supports_sm80_ptx(x.device());
                 let wt = match x.dtype() {
-                    DType::BF16 => dequant_t_bf16(qt, st)?,
-                    DType::F16 if x.device().is_cuda() => dequant_t_f16(qt, st)?,
+                    DType::BF16 if !x.device().is_cuda() || sm80 => dequant_t_bf16(qt, st)?,
+                    DType::F16 if sm80 => dequant_t_f16(qt, st)?,
                     d => dequantize_t(qt, st, d)?,
                 };
                 (wt, bias)
@@ -414,8 +418,7 @@ impl QLinear {
             return Ok(y);
         }
         let (y, bias) = self.matmul(x)?;
-        let half = |d: DType| d == DType::BF16 || (d == DType::F16 && y.device().is_cuda());
-        let fused = half(y.dtype()) && bias.is_some_and(|b| b.dtype() == y.dtype() && b.elem_count() % 2 == 0);
+        let fused = crate::fused::half16(&y) && bias.is_some_and(|b| b.dtype() == y.dtype() && b.elem_count() % 2 == 0);
         match (epi, bias) {
             (Epilogue::Gelu, Some(b)) if fused => crate::fused::bias_act_bf16(&y.contiguous()?, b, true),
             (Epilogue::Residual(r), Some(b)) if fused && r.dtype() == y.dtype() => {
@@ -457,10 +460,7 @@ impl Module for QLinear {
         }
         let (y, bias) = self.matmul(x)?;
         match bias {
-            Some(b) if (y.dtype() == DType::BF16 || (y.dtype() == DType::F16 && y.device().is_cuda()))
-                && b.dtype() == y.dtype()
-                && b.elem_count() % 2 == 0 =>
-            {
+            Some(b) if crate::fused::half16(&y) && b.dtype() == y.dtype() && b.elem_count() % 2 == 0 => {
                 crate::fused::bias_act_bf16(&y.contiguous()?, b, false)
             }
             Some(b) => y.broadcast_add(&b.to_dtype(y.dtype())?),

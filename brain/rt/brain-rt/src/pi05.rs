@@ -372,8 +372,8 @@ impl Pi05 {
         // FlashInfer attention for the prefix (`flashinfer` feature, BRAIN_FLASHINFER=1): keys limited to the real
         // tokens, so no mask is needed; the padding rows' outputs are never read by a real token or the action expert.
         let fi_real = real_prefix.filter(|_| crate::fi::enabled() && matches!(self.dtype, DType::BF16 | DType::F16));
-        // Our fused attention (`BRAIN_ATTN=1`, kernels/attn.cu): same condition, bf16 only.
-        let own_real = real_prefix.filter(|_| crate::attn::enabled() && self.dtype == DType::BF16);
+        // Our fused attention (`BRAIN_ATTN=1`, kernels/attn.cu): same condition, bf16 on sm_80+ only.
+        let own_real = real_prefix.filter(|_| crate::attn::enabled() && self.dtype == DType::BF16 && crate::device::device_supports_sm80_ptx(device));
         device.synchronize()?;
         let images_ms = t0.elapsed().as_secs_f64() * 1e3;
         let n_prefix = x.dim(1)?;
@@ -543,7 +543,12 @@ fn expert_kt() -> bool {
 }
 
 fn attend(q: &Tensor, k: &Tensor, v: &Tensor, (cos, sin): (&Tensor, &Tensor), mask: &Tensor, scale: f64, kv_real: Option<usize>) -> Result<Tensor> {
-    if let Some(n) = kv_real.filter(|_| crate::attn::enabled() && q.dtype() == DType::BF16 && k.dim(1).is_ok_and(|h| h == 1)) {
+    if let Some(n) = kv_real.filter(|_| {
+        crate::attn::enabled()
+            && q.dtype() == DType::BF16
+            && crate::device::device_supports_sm80_ptx(q.device())
+            && k.dim(1).is_ok_and(|h| h == 1)
+    }) {
         // Fused: keys [0, n) are the real ones, the mask is implied (see `sample`).
         return crate::attn::attention(&Rope::apply_token_major(q, cos, sin)?, k, v, n, scale);
     }

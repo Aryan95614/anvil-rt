@@ -100,6 +100,11 @@ enum Cmd {
         #[arg(long, default_value = "f32")]
         dtype: String,
     },
+    /// Inspect compute backend, GPU compute capability, shared-memory tier, and selected kernels (JSON, zero weights).
+    Doctor {
+        #[arg(long, default_value = if cfg!(feature = "cuda") { "cuda" } else { "cpu" })]
+        device: String,
+    },
 }
 
 fn serve(weights: PathBuf, device: &str, dtype: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -153,16 +158,16 @@ fn serve(weights: PathBuf, device: &str, dtype: &str) -> Result<(), Box<dyn std:
 }
 
 fn parse_device(d: &str) -> Result<candle_core::Device, Box<dyn std::error::Error + Send + Sync>> {
-    Ok(match d {
-        "cpu" => candle_core::Device::Cpu,
-        "cuda" => brain_rt::device::cuda(0)?,
-        d => return Err(format!("unknown device {d}").into()),
-    })
+    Ok(brain_rt::device::parse_spec(d)?)
 }
 
-/// pi0.5 sizes for a device: on the CPU, W8 weights are dequantized once at load (see `Pi05Config::dequant_all_once`).
+/// pi0.5 sizes for a device: on CPU or pre-Ampere CUDA (`< sm_80`), W8 weights dequantize once at load.
 fn config_for(device: &candle_core::Device) -> Pi05Config {
-    if device.is_cpu() { Pi05Config::base().dequant_all_once() } else { Pi05Config::base() }
+    if device.is_cpu() || !brain_rt::device::device_supports_sm80_ptx(device) {
+        Pi05Config::base().dequant_all_once()
+    } else {
+        Pi05Config::base()
+    }
 }
 
 fn parse_dtype(d: &str) -> Result<candle_core::DType, Box<dyn std::error::Error + Send + Sync>> {
@@ -308,6 +313,16 @@ fn main() -> ExitCode {
         },
         Cmd::Run { weights, obs, noise, out, device, dtype, repeat, task } => match run(weights, obs, noise, out, &device, &dtype, repeat, task) {
             Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::from(2)
+            }
+        },
+        Cmd::Doctor { device } => match brain_rt::device::doctor(&device) {
+            Ok(report) => {
+                println!("{}", serde_json::to_string_pretty(&report).unwrap());
+                ExitCode::SUCCESS
+            }
             Err(e) => {
                 eprintln!("error: {e}");
                 ExitCode::from(2)

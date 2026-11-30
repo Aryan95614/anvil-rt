@@ -24,6 +24,10 @@ const char* anvil_rt_last_error(void);
 /* Returns 1 if this library was compiled with `--features cuda`, else 0. */
 int anvil_rt_has_cuda(void);
 
+/* Write a NUL-terminated JSON hardware & kernel-routing report for `device` ("cpu", "cuda", or "cuda:N") into
+ * `out_json` (up to `cap` bytes). Returns 0 on success, -1 on error (inspect `anvil_rt_last_error()`). */
+int anvil_rt_device_info(const char* device, char* out_json, size_t cap);
+
 /* Load a pi0.5 checkpoint directory onto `device` ("cpu", "cuda", or "cuda:N") with `dtype` ("bf16", "f16", "f32").
  * Returns NULL on error (inspect `anvil_rt_last_error()`). */
 AnvilRtEngine* anvil_rt_load(const char* weights_dir, const char* device, const char* dtype, uint32_t flags);

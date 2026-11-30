@@ -54,6 +54,7 @@ fn note(v: Option<&std::ffi::OsStr>) -> Option<String> {
 pub fn fits(x: &Tensor, y: &Tensor, gate: &Tensor) -> bool {
     let Ok((b, _, w)) = x.dims3() else { return false };
     [x, y, gate].iter().all(|t| t.dtype() == DType::BF16 && t.device().same_device(x.device()))
+        && (!x.device().is_cuda() || crate::device::device_supports_sm80_ptx(x.device()))
         && x.elem_count() > 0
         && y.dims() == x.dims()
         && gate.dims() == [b, 1, w]

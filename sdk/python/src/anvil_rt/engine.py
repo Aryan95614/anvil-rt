@@ -13,6 +13,7 @@ from ._ffi import (
     ANVIL_RT_FLAG_DRIFT_1STEP,
     ANVIL_RT_FLAG_FAST,
     ANVIL_RT_FLAG_RTX_99K,
+    device_info,
     get_lib,
     has_cuda,
     last_error,
@@ -72,18 +73,26 @@ class AnvilEngine:
         self._ptr: int | None = None
         lib = get_lib()
 
+        info: dict | None = None
         if device == "auto":
-            if has_cuda():
+            info = device_info("auto")
+            if info.get("backend") == "cuda":
                 device = "cuda"
             else:
                 device = "cpu"
-                print(
-                    "anvil-rt: CUDA feature not compiled in libbrain_rt; falling back to pure-Rust CPU.",
-                    file=sys.stderr,
-                )
+                reason = "no usable CUDA GPU detected" if has_cuda() else "CUDA feature not compiled in libbrain_rt"
+                print(f"anvil-rt: {reason}; falling back to pure-Rust CPU.", file=sys.stderr)
 
         if dtype == "auto":
-            dtype = "bf16" if device.startswith("cuda") else "f32"
+            if device.startswith("cuda"):
+                try:
+                    if info is None:
+                        info = device_info(device)
+                    dtype = str(info.get("recommended_dtype", "bf16"))
+                except Exception:
+                    dtype = "bf16"
+            else:
+                dtype = "f32"
 
         flags = 0
         if fast:

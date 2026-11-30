@@ -55,14 +55,14 @@ unsafe fn read_cstr<'a>(ptr: *const c_char, name: &str) -> Result<&'a str, Strin
 }
 
 fn parse_device(d: &str) -> Result<Device, String> {
-    match d {
-        "cpu" => Ok(Device::Cpu),
-        "cuda" => crate::device::cuda(0).map_err(|e| e.to_string()),
-        _ if d.starts_with("cuda:") => {
-            let ord: usize = d["cuda:".len()..].parse().map_err(|_| format!("invalid cuda ordinal in {d:?}"))?;
-            crate::device::cuda(ord).map_err(|e| e.to_string())
-        }
-        _ => Err(format!("unknown device {d:?} (expected \"cpu\", \"cuda\", or \"cuda:N\")")),
+    crate::device::parse_spec(d)
+}
+
+fn config_for(device: &Device) -> Pi05Config {
+    if device.is_cpu() || !crate::device::device_supports_sm80_ptx(device) {
+        Pi05Config::base().dequant_all_once()
+    } else {
+        Pi05Config::base()
     }
 }
 
@@ -111,6 +111,36 @@ pub extern "C" fn anvil_rt_has_cuda() -> i32 {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn anvil_rt_device_info(device: *const c_char, out_json: *mut c_char, cap: usize) -> i32 {
+    match catch_unwind(AssertUnwindSafe(|| -> Result<(), String> {
+        let dev_str = read_cstr(device, "device")?;
+        if out_json.is_null() {
+            return Err("null pointer for `out_json`".into());
+        }
+        let report = crate::device::doctor(dev_str)?;
+        let json = serde_json::to_string(&report).map_err(|e| e.to_string())?;
+        if cap <= json.len() {
+            return Err(format!("out_json buffer too small ({cap} <= {})", json.len()));
+        }
+        let dst = std::slice::from_raw_parts_mut(out_json.cast::<u8>(), json.len() + 1);
+        dst[..json.len()].copy_from_slice(json.as_bytes());
+        dst[json.len()] = 0;
+        clear_last_error();
+        Ok(())
+    })) {
+        Ok(Ok(())) => 0,
+        Ok(Err(msg)) => {
+            set_last_error(msg);
+            -1
+        }
+        Err(payload) => {
+            set_last_error(panic_message(payload));
+            -1
+        }
+    }
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn anvil_rt_load(
     weights_dir: *const c_char,
     device: *const c_char,
@@ -131,7 +161,7 @@ pub unsafe extern "C" fn anvil_rt_load(
         crate::config::apply_profile()?;
         let dev = parse_device(device_str)?;
         let dt = parse_dtype(dtype_str)?;
-        let cfg = if dev.is_cpu() { Pi05Config::base().dequant_all_once() } else { Pi05Config::base() };
+        let cfg = config_for(&dev);
         let model = Pi05::load(Path::new(weights_str), &cfg, dt, &dev).map_err(|e| e.to_string())?;
         clear_last_error();
         Ok(Box::into_raw(Box::new(AnvilRtEngine { model })))

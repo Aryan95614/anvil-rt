@@ -2,7 +2,7 @@
 
 **Anvil-1** is a ground-up Rust + CUDA inference runtime for Physical Intelligence's 3.3B-parameter **`π0.5`** Vision-Language-Action (VLA) policy, engineered to run in **324.4 ms** (2-camera) / **431.9 ms** (3-camera) inside **4.8 GB** of unified RAM on an 8 GB, \$249 **NVIDIA Jetson Orin Nano Super** (`sm_87`, JetPack 6 / CUDA 12.6) — **250× faster** than stock PyTorch SSD offload (`81 s`), **2.98× faster** than `SmolVLA 0.45B`, and statistically equivalent to stock `bf16` across **2,000** paired simulation rollouts (**TOST `±2 pp` equivalence `p = 0.0023`**; `+0.14 pp` across 1,390 paired episodes, McNemar `p = 0.94`).
 
-**[Interactive Technical Report (`anvil-rt.vercel.app`)](https://anvil-rt.vercel.app)** · **[Pre-Rotated `W8T` Weights (`HF`)](https://huggingface.co/Aryan95614/pi05-libero-anvil-w8t)** · **[1-Click Notebook (`Brev.dev` / Colab)](notebooks/anvil_rt_quickstart.ipynb)** · **[Modal Cloud Benchmark (`L4` + `A100`)](examples/modal_bench.py)**
+**[Interactive Technical Report (`anvil-rt.vercel.app`)](https://anvil-rt.vercel.app)** · **[Pre-Rotated `W8T` Weights (`HF`)](https://huggingface.co/Aryan95614/pi05-libero-anvil-w8t)** · **[1-Click Notebook (`Brev.dev` / Colab)](notebooks/anvil_rt_quickstart.ipynb)** · **[Modal Cloud Benchmark (`L4` + `A100`)](examples/modal_bench.py)** · **[CUDA Device Guide](docs/CUDA-DEVICES.md)**
 
 <p align="center">
   <img src="assets/charts/speed_ladder.svg" alt="Anvil-1 Speed Ladder on 8 GB Jetson Orin Nano Super" width="100%">
@@ -24,12 +24,13 @@ This repository ships four integrated components:
 `build.rs` auto-detects your GPU's compute capability via `nvidia-smi` (`sm_86`, `sm_89`, `sm_80`, `sm_90`, `sm_120`, or `sm_87` fallback on Jetson Orin), and the repo includes a deterministic `597 KB` [`assets/sample_obs.safetensors`](assets/sample_obs.safetensors) fixture so you can verify end-to-end `50 × 32` action chunk inference without installing PyTorch or `lerobot`:
 
 - **8 GB+ Consumer GeForce RTX 30xx / 40xx / 50xx (Linux / WSL2) & Datacenter L4 (`<= 99 KB` dynamic smem):** automatically dispatches `w8a8_gemm4_s2_bf16` (`74 KB`, 2-stage, bit-identical) and `attn_k32_bf16` (`97 KB`, `BN=32`, `<= 1` `bf16` ULP). Force explicitly anytime with `--rtx-99k`.
-- **Jetson Orin Nano (`sm_87`) & Datacenter A100 / H100 (`164 KB` dynamic smem):** dispatches 3-stage `w8a8_gemm4_bf16` (`111 KB`) and `attn_bf16` (`161 KB`, `BN=64`). *(On 8 GB Jetson Orin, run `bash brain/rt/jetson-sync-alloc.sh` once before building.)*
-- **Apple Silicon Mac / Linux CPU (no NVIDIA GPU):** omit `--features cuda` and pass `--device cpu --dtype f32`.
+- **Jetson Orin Nano (`sm_87`) & Datacenter A100 / H100 / B200 (`164–228 KB` dynamic smem):** dispatches 3-stage `w8a8_gemm4_bf16` (`111 KB`) and `attn_bf16` (`161 KB`, `BN=64`), with per-ordinal routing across `"cuda:0"`..`"cuda:7"`. *(On 8 GB Jetson Orin, run `bash brain/rt/jetson-sync-alloc.sh` once before building.)*
+- **Pre-Ampere Colab T4 / V100 (`sm_70`/`sm_75`) & Apple Silicon / Linux CPU:** `< sm_80` GPUs auto-gate `sm_80` PTX onto `FP16` `cuBLAS` (`--dtype f16`); CPU hosts omit `--features cuda` and pass `--device cpu --dtype f32`. Full tier matrix: **[`docs/CUDA-DEVICES.md`](docs/CUDA-DEVICES.md)**.
 
 ```bash
-# 1. Build native binary + libbrain_rt.{so,dylib,a}
+# 1. Build native binary + libbrain_rt.{so,dylib,a} and inspect selected GPU tier (<5 ms, zero weights)
 cargo build --release --manifest-path brain/rt/Cargo.toml --features cuda
+./brain/rt/target/release/brain-rt --fast doctor --device cuda
 
 # 2. Download pre-rotated W8T weights (Aryan95614/pi05-libero-anvil-w8t) and run timed inference
 hf download Aryan95614/pi05-libero-anvil-w8t --local-dir ./pi05-libero-anvil-w8t
@@ -42,12 +43,15 @@ hf download Aryan95614/pi05-libero-anvil-w8t --local-dir ./pi05-libero-anvil-w8t
 
 ### 2. Python SDK (`pip install anvil-rt`) & `LeRobot` Policy Adapter
 
-Unified Linux release wheels bundle both `libbrain_rt_cuda.so` (`sm_80+` PTX) and `libbrain_rt.so` (pure-Rust CPU fallback), requiring only `numpy` at runtime:
+Unified Linux release wheels bundle both `libbrain_rt_cuda.so` (`sm_80+` PTX) and `libbrain_rt.so` (pure-Rust CPU fallback), and installing from Git (`pip install "git+https://github.com/Aryan95614/anvil-rt.git#subdirectory=sdk/python"`) auto-compiles via Cargo (`hatch_build.py`), requiring only `numpy` at runtime:
 
 ```python
+import anvil_rt
 from anvil_rt import AnvilEngine, AnvilPi05Policy
 
-# Auto-selects CUDA bf16 when available (or falls back cleanly to pure-Rust CPU on macOS / CPU hosts)
+print(anvil_rt.device_info("auto"))  # GPU tier, smem cap, recommended_dtype & kernel routing (<5 ms)
+
+# Auto-selects CUDA bf16 (f16 on T4/V100, or pure-Rust CPU f32 on macOS / CPU hosts)
 with AnvilEngine("Aryan95614/pi05-libero-anvil-w8t", fast=True) as engine:
     actions, timings = engine.infer_safetensors("assets/sample_obs.safetensors", action_dims=7)
     print(actions.shape, f"{timings.total_ms:.1f} ms")  # (50, 7)
@@ -72,7 +76,7 @@ anvil_rt_free(eng);
 ### 4. Cloud GPU Benchmarks & Local Test Suite
 
 ```bash
-# Run full Rust (92 tests) + AnvilBench (27 tests) + Python SDK (6 tests) suite on macOS or Linux (no GPU required)
+# Run full Rust (92 tests) + AnvilBench (27 tests) + Python SDK (7 tests) suite on macOS or Linux (no GPU required)
 make test
 
 # Benchmark Ada L4 (99 KB smem tier) vs Ampere A100 (164 KB smem tier) on Modal (--smoke runs in <60s with 0 downloads)
@@ -229,6 +233,7 @@ anvil-rt/
 │   └── prepare_hf_weights.py          # Pre-rotated W8T (rotmix2) converter & private-by-default uploader
 ├── .github/workflows/                 # Multi-arch CI + unified CUDA/CPU release wheels
 ├── docs/
+│   ├── CUDA-DEVICES.md                # 5-tier GPU/CPU routing guide (Orin, RTX 30/40/50xx, A100/H100/B200, T4)
 │   └── ABLATIONS-AND-DEAD-ENDS.md     # 12 measured dead ends on sm_87
 ├── cuda-oxide-orin/                   # no_std Rust -> sm_87 PTX benchmarks vs nvcc
 └── brain/

@@ -7,10 +7,14 @@ use half::bf16;
 #[cfg(feature = "cuda")]
 const PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/fused.ptx"));
 
-/// Whether the fused kernels take this tensor: bf16 (CUDA, or the CPU twins), or f16 on CUDA.
+/// Whether the fused kernels take this tensor: bf16 on CPU, or bf16/f16 on an Ampere+ (`sm_80+`) CUDA GPU.
 pub fn half16(t: impl AsRef<Tensor>) -> bool {
     let t = t.as_ref();
-    t.dtype() == candle_core::DType::BF16 || (t.dtype() == candle_core::DType::F16 && t.device().is_cuda())
+    if t.device().is_cuda() {
+        crate::device::device_supports_sm80_ptx(t.device()) && matches!(t.dtype(), candle_core::DType::BF16 | candle_core::DType::F16)
+    } else {
+        t.dtype() == candle_core::DType::BF16
+    }
 }
 
 /// The 16-bit element types the CUDA kernels are built for (`<kernel>_bf16`, `<kernel>_f16`).
