@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 475" width="940" height="475" role="img" aria-label="AnvilBench 2000-Episode Paired Regression and Equivalence Gate">
+  <rect width="940" height="475" rx="12" fill="#0E1116" stroke="#21262D" stroke-width="1"/>
+
+  <text x="28" y="38" fill="#F0F6FC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="18" font-weight="700">AnvilBench: 2,000-Episode Paired Accuracy &amp; Equivalence Gate</text>
+  <text x="28" y="59" fill="#8B949E" font-family="system-ui, -apple-system, sans-serif" font-size="12.5">1,000 Public Dev + 1,000 SHA-256 Sealed Test Episodes across 7 Robotics Suites · Anvil-1 (W8A8 5-step) vs Stock π0.5 (bf16 10-step)</text>
+
+  <!-- 3 KPI summary cards -->
+  <rect x="28" y="74" width="282" height="58" rx="8" fill="#161B22" stroke="#30363D"/>
+  <text x="44" y="96" fill="#8B949E" font-family="system-ui, sans-serif" font-size="11.5">AnvilBench-Dev (n = 1,000, 7/7 suites)</text>
+  <text x="44" y="119" fill="#7EE787" font-family="'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700">60.58% vs 59.70% (+1.00 pp)</text>
+
+  <rect x="329" y="74" width="282" height="58" rx="8" fill="#161B22" stroke="#30363D"/>
+  <text x="345" y="96" fill="#8B949E" font-family="system-ui, sans-serif" font-size="11.5">Paired Non-B1K (1,390 / 1,740 ep)</text>
+  <text x="345" y="119" fill="#E6EDF3" font-family="'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700">+0.14 pp / -0.06 pp (p = 0.94)</text>
+
+  <rect x="630" y="74" width="282" height="58" rx="8" fill="#12261E" stroke="#3FB950"/>
+  <text x="646" y="96" fill="#7EE787" font-family="system-ui, sans-serif" font-size="11.5" font-weight="600">TOST ±2 pp Equivalence Test</text>
+  <text x="646" y="119" fill="#7EE787" font-family="'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700">p = 0.0023 (Equivalent ✓)</text>
+
+  <!-- Legend -->
+  <rect x="240" y="148" width="12" height="12" rx="2" fill="#3FB950"/>
+  <text x="258" y="158" fill="#C9D1D9" font-family="system-ui, sans-serif" font-size="12">Anvil-1 (W8A8, 5 Euler steps)</text>
+  <rect x="468" y="148" width="12" height="12" rx="2" fill="#58A6FF"/>
+  <text x="486" y="158" fill="#C9D1D9" font-family="system-ui, sans-serif" font-size="12">Stock π0.5 (bf16, 10 Euler steps)</text>
+
+  <!-- Paired Bars: x0 = 240, max 100% = 520 px (5.2 px per %) -->
+  <!-- 1. LIBERO Plain: 96.0% (499) vs 97.5% (507) -->
+  <text x="228" y="188" fill="#E6EDF3" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" text-anchor="end">LIBERO (Plain)</text>
+  <rect x="240" y="173" width="499" height="10" rx="2" fill="#3FB950"/>
+  <rect x="240" y="185" width="507" height="10" rx="2" fill="#58A6FF" fill-opacity="0.8"/>
+  <text x="756" y="188" fill="#C9D1D9" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.5">96.0% vs 97.5% (95.5% Sealed)</text>
+
+  <!-- 2. LIBERO-Plus: 88.0% (458) vs 86.9% (452) -->
+  <text x="228" y="226" fill="#E6EDF3" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" text-anchor="end">LIBERO-Plus (Shift)</text>
+  <rect x="240" y="211" width="458" height="10" rx="2" fill="#3FB950"/>
+  <rect x="240" y="223" width="452" height="10" rx="2" fill="#58A6FF" fill-opacity="0.8"/>
+  <text x="708" y="226" fill="#7EE787" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.5">88.0% vs 86.9% (+1.1 pp)</text>
+
+  <!-- 3. RoboTwin 2.0: 78.0% (406) vs 72.0% (374) -->
+  <text x="228" y="264" fill="#E6EDF3" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" text-anchor="end">RoboTwin 2.0 (Bimanual)</text>
+  <rect x="240" y="249" width="406" height="10" rx="2" fill="#3FB950"/>
+  <rect x="240" y="261" width="374" height="10" rx="2" fill="#58A6FF" fill-opacity="0.8"/>
+  <text x="656" y="264" fill="#7EE787" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.5">78.0% vs 72.0% (+6.0 pp Dev · +5.0 pp Sealed)</text>
+
+  <!-- 4. LIBERO-PRO: 59.0% (307) vs 57.0% (296) -->
+  <text x="228" y="302" fill="#E6EDF3" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" text-anchor="end">LIBERO-PRO (Perturbed)</text>
+  <rect x="240" y="287" width="307" height="10" rx="2" fill="#3FB950"/>
+  <rect x="240" y="299" width="296" height="10" rx="2" fill="#58A6FF" fill-opacity="0.8"/>
+  <text x="557" y="302" fill="#7EE787" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.5">59.0% vs 57.0% (+2.0 pp)</text>
+
+  <!-- 5. RoboCasa365: 21.0% (109) vs 13.0% (68) -->
+  <text x="228" y="340" fill="#E6EDF3" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" text-anchor="end">RoboCasa365 (Kitchens)</text>
+  <rect x="240" y="325" width="109" height="10" rx="2" fill="#3FB950"/>
+  <rect x="240" y="337" width="68" height="10" rx="2" fill="#58A6FF" fill-opacity="0.8"/>
+  <text x="359" y="340" fill="#7EE787" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.5">21.0% vs 13.0% (+8.0 pp Dev, p = 0.039)</text>
+
+  <!-- 6. VLABench: 19.2% (100) vs 28.3% (147) -->
+  <text x="228" y="378" fill="#E3B341" font-family="system-ui, sans-serif" font-size="12.5" font-weight="600" text-anchor="end">VLABench (6-DoF IK)</text>
+  <rect x="240" y="363" width="100" height="10" rx="2" fill="#D29922"/>
+  <rect x="240" y="375" width="147" height="10" rx="2" fill="#58A6FF" fill-opacity="0.8"/>
+  <text x="397" y="378" fill="#E3B341" font-family="'SFMono-Regular', Consolas, monospace" font-size="11.5">19.2% vs 28.3% (-5.7 pp combined · 6-DoF IK precision caveat)</text>
+
+  <!-- Bottom 4-bit rejection banner -->
+  <rect x="28" y="408" width="884" height="46" rx="6" fill="#241417" stroke="#F85149" stroke-opacity="0.7" stroke-width="1"/>
+  <text x="44" y="428" fill="#FF7B72" font-family="system-ui, sans-serif" font-size="12" font-weight="700">Gate Caught &amp; Rejected 4-Bit VLM Weights (brain/QUANT-4BIT.md):</text>
+  <text x="44" y="445" fill="#C9D1D9" font-family="system-ui, sans-serif" font-size="11.5">Plain W4 induced step-0 gripper sign flips on contact-critical grasps despite looking benign on scalar MSE — proving why paired rollout gates are mandatory.</text>
+</svg>

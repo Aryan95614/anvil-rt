@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 455" width="940" height="455" role="img" aria-label="8 GB Jetson Unified Memory Gauntlet and PR 556 Bounded-LRU Fix">
+  <rect width="940" height="455" rx="12" fill="#0E1116" stroke="#21262D" stroke-width="1"/>
+
+  <text x="28" y="38" fill="#F0F6FC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="18" font-weight="700">8 GB Jetson Unified Memory Gauntlet &amp; Tegra NvMap Bounded-LRU Stability</text>
+  <text x="28" y="59" fill="#8B949E" font-family="system-ui, -apple-system, sans-serif" font-size="12.5">Left: Peak unified RAM vs 7,607 MiB physical ceiling · Right: Co-hosted MuJoCo LIBERO 600-episode prompt-churn stress test (PR #556)</text>
+
+  <!-- Left Panel -->
+  <rect x="24" y="76" width="468" height="354" rx="8" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <text x="40" y="102" fill="#E6EDF3" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="700">Unified Memory Budget (MemTotal = 7,607 MiB)</text>
+
+  <!-- Scale: x0=182, 0..12,000 MiB mapped to width 288 (0.024 px/MiB). 7,607 MiB -> x = 182 + 182.6 = 365 -->
+  <line x1="365" y1="116" x2="365" y2="392" stroke="#F85149" stroke-width="1.5" stroke-dasharray="4,3"/>
+  <text x="365" y="412" fill="#FF7B72" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" font-weight="600" text-anchor="middle">7,607 MiB Physical Ceiling</text>
+
+  <!-- Bar 1: Anvil-1 alone (4,835 MiB -> w=116) -->
+  <text x="174" y="142" fill="#7EE787" font-family="system-ui, sans-serif" font-size="12" font-weight="700" text-anchor="end">Anvil-1 3.3B (2-cam)</text>
+  <rect x="182" y="127" width="116" height="20" rx="3" fill="#3FB950"/>
+  <text x="304" y="141" fill="#7EE787" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" font-weight="600">4.72 GiB ✓</text>
+
+  <!-- Bar 2: Anvil-1 + Gemma 4 E2B (4,835 + 2,048 = 6,883 MiB -> w=116 + 49 = 165) -->
+  <text x="174" y="184" fill="#E6EDF3" font-family="system-ui, sans-serif" font-size="12" font-weight="600" text-anchor="end">Anvil-1 + Gemma 4 E2B</text>
+  <rect x="182" y="169" width="116" height="20" rx="3" fill="#2EA043"/>
+  <rect x="299" y="169" width="49" height="20" rx="3" fill="#58A6FF"/>
+  <text x="352" y="183" fill="#79C0FF" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" font-weight="600">6.72 GiB</text>
+
+  <!-- Bar 3: VLA-JEPA 1B bf16 (~8,400 MiB -> w=202) -->
+  <text x="174" y="232" fill="#C9D1D9" font-family="system-ui, sans-serif" font-size="12" text-anchor="end">VLA-JEPA (1B bf16)</text>
+  <rect x="182" y="217" width="202" height="20" rx="3" fill="#F85149" fill-opacity="0.75"/>
+  <text x="390" y="231" fill="#FF7B72" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" font-weight="600">OOM / Swap</text>
+
+  <!-- Bar 4: NVIDIA Cosmos 3 Edge 2B bf16 (~9,600 MiB -> w=230) -->
+  <text x="174" y="274" fill="#C9D1D9" font-family="system-ui, sans-serif" font-size="12" text-anchor="end">Cosmos 3 Edge (2B bf16)</text>
+  <rect x="182" y="259" width="230" height="20" rx="3" fill="#F85149" fill-opacity="0.82"/>
+  <text x="418" y="273" fill="#FF7B72" font-family="'SFMono-Regular', Consolas, monospace" font-size="11" font-weight="600">OOM / Swap</text>
+
+  <!-- Bar 5: Stock pi0.5 3.3B bf16 (7,463 + 3,990 = 11,453 MiB -> w=275) -->
+  <text x="174" y="316" fill="#C9D1D9" font-family="system-ui, sans-serif" font-size="12" text-anchor="end">Stock π0.5 (3.3B bf16)</text>
+  <rect x="182" y="301" width="275" height="20" rx="3" fill="#DA3633"/>
+  <text x="190" y="315" fill="#FFFFFF" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" font-weight="600">7.3G RAM + 3.9G Swap (81 s stall)</text>
+
+  <!-- Bar 6: LingBot-VLA v2 6B bf16 (11,380 MiB -> w=273) -->
+  <text x="174" y="358" fill="#C9D1D9" font-family="system-ui, sans-serif" font-size="12" text-anchor="end">LingBot-VLA v2 (6B bf16)</text>
+  <rect x="182" y="343" width="273" height="20" rx="3" fill="#B62324"/>
+  <text x="190" y="357" fill="#FFFFFF" font-family="'SFMono-Regular', Consolas, monospace" font-size="10.5" font-weight="600">7.3G RAM + 3.8G Swap (OOM killed)</text>
+
+  <!-- Right Panel -->
+  <rect x="508" y="76" width="408" height="354" rx="8" fill="#161B22" stroke="#30363D" stroke-width="1"/>
+  <text x="526" y="102" fill="#E6EDF3" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="700">Bounded-LRU Allocator (PR #556)</text>
+  <text x="526" y="121" fill="#8B949E" font-family="system-ui, sans-serif" font-size="11.5">Co-hosted with live MuJoCo LIBERO simulator across variable task lengths</text>
+
+  <!-- Before box -->
+  <rect x="526" y="136" width="372" height="108" rx="6" fill="#241417" stroke="#F85149" stroke-width="1"/>
+  <text x="542" y="158" fill="#FF7B72" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700">Before: Unbounded Exact-Size Pool Cache</text>
+  <text x="542" y="181" fill="#E6EDF3" font-family="'SFMono-Regular', Consolas, monospace" font-size="12">NvMap error 12 OOMs :  80,662 warnings</text>
+  <text x="542" y="202" fill="#E6EDF3" font-family="'SFMono-Regular', Consolas, monospace" font-size="12">Swap thrash         :  3.9 GiB swap</text>
+  <text x="542" y="223" fill="#FF7B72" font-family="'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="700">Tail latency (p99)  :  2,002.7 ms (violates RTC)</text>
+
+  <!-- Arrow -->
+  <text x="712" y="266" fill="#58A6FF" font-family="system-ui, sans-serif" font-size="13" font-weight="700" text-anchor="middle">↓ 256 MiB Bounded-LRU Eviction (pool 0) ↓</text>
+
+  <!-- After box -->
+  <rect x="526" y="278" width="372" height="132" rx="6" fill="#12261E" stroke="#3FB950" stroke-width="1.2"/>
+  <text x="542" y="300" fill="#7EE787" font-family="system-ui, sans-serif" font-size="12.5" font-weight="700">After: CUDARC_CACHE_MAX_MB=256 (Default)</text>
+  <text x="542" y="323" fill="#E6EDF3" font-family="'SFMono-Regular', Consolas, monospace" font-size="12">NvMap error 12 OOMs :  0 errors</text>
+  <text x="542" y="344" fill="#E6EDF3" font-family="'SFMono-Regular', Consolas, monospace" font-size="12">Co-hosted Peak RAM  :  5,120 MiB (Anvil-1 + MuJoCo)</text>
+  <text x="542" y="365" fill="#7EE787" font-family="'SFMono-Regular', Consolas, monospace" font-size="12" font-weight="700">Steady p50 / p99    :  326.8 ms / 369.0 ms</text>
+  <text x="542" y="392" fill="#A5D6FF" font-family="system-ui, sans-serif" font-size="11.5" font-weight="600">✓ Stays 26% below Physical Intelligence's &lt; 500 ms RTC gate</text>
+</svg>

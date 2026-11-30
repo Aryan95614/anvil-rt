@@ -446,7 +446,7 @@ impl Pi05 {
                     // Keys kept transposed, (1, 1, D, S), so a denoising step writes only its new columns instead of
                     // every step re-transposing the whole key buffer (183 copies per chunk; denoise -3 ms on the 3060,
                     // same actions). BRAIN_EXPERT_KT=0 restores the copy.
-                    let k = if expert_kt() && expert_real.is_none() { k.transpose(2, 3)?.contiguous()? } else { k };
+                    let k = if expert_kt() && crate::fused::half16(&k) && expert_real.is_none() { k.transpose(2, 3)?.contiguous()? } else { k };
                     Ok((k, full(&v)?))
                 })
                 .collect::<Result<_>>()?;
@@ -708,7 +708,7 @@ pub fn expert_step(
     let p = expert.project(h, Some(cond))?;
     let k_new = Rope::apply(&p.k, cos, sin)?;
     let (s_all, t) = (mask.dim(2)?, h.dim(1)?);
-    if expert_kt() && k_prefix.dim(3)? == s_all {
+    if expert_kt() && crate::fused::half16(&p.q) && k_prefix.dim(3)? == s_all {
         // Transposed key buffer (1, 1, D, S): write this step's keys as columns, attend with K^T as it is.
         let n_prefix = s_all - t.div_ceil(64) * 64;
         k_prefix.slice_set(&k_new.transpose(2, 3)?.contiguous()?, 3, n_prefix)?;
