@@ -6,16 +6,16 @@
 
   <!-- 3 KPI summary cards -->
   <rect x="28" y="74" width="282" height="58" rx="8" fill="#161B22" stroke="#30363D"/>
-  <text x="44" y="96" fill="#8B949E" font-family="system-ui, sans-serif" font-size="11.5">AnvilBench-Dev (n = 1,000, 7/7 suites)</text>
-  <text x="44" y="119" fill="#7EE787" font-family="'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700">60.58% vs 59.70% (+1.00 pp)</text>
+  <text x="44" y="96" fill="#8B949E" font-family="system-ui, sans-serif" font-size="11.5">AnvilBench-Dev (n = 994 pairs, 7/7)</text>
+  <text x="44" y="119" fill="#7EE787" font-family="'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700">60.56% vs 59.76% (+0.80 pp)</text>
 
   <rect x="329" y="74" width="282" height="58" rx="8" fill="#161B22" stroke="#30363D"/>
-  <text x="345" y="96" fill="#8B949E" font-family="system-ui, sans-serif" font-size="11.5">Paired Non-B1K (1,390 / 1,740 ep)</text>
-  <text x="345" y="119" fill="#E6EDF3" font-family="'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700">+0.14 pp / -0.06 pp (p = 0.94)</text>
+  <text x="345" y="96" fill="#8B949E" font-family="system-ui, sans-serif" font-size="11.5">Pooled All-7 / Non-B1K (1,936 / 1,740)</text>
+  <text x="345" y="119" fill="#E6EDF3" font-family="'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700">-0.05 / -0.06 pp (88 vs 89)</text>
 
   <rect x="630" y="74" width="282" height="58" rx="8" fill="#12261E" stroke="#3FB950"/>
-  <text x="646" y="96" fill="#7EE787" font-family="system-ui, sans-serif" font-size="11.5" font-weight="600">TOST ±2 pp Equivalence Test</text>
-  <text x="646" y="119" fill="#7EE787" font-family="'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700">p = 0.0023 (Equivalent ✓)</text>
+  <text x="646" y="96" fill="#7EE787" font-family="system-ui, sans-serif" font-size="11.5" font-weight="600">TOST ±2 pp Equivalence (All-7 / Non-B1K)</text>
+  <text x="646" y="119" fill="#7EE787" font-family="'SFMono-Regular', Consolas, monospace" font-size="14" font-weight="700">p = 0.0023 / 0.0055 ✓</text>
 
   <!-- Legend -->
   <rect x="240" y="148" width="12" height="12" rx="2" fill="#3FB950"/>

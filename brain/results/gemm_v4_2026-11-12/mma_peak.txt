@@ -1,0 +1,1 @@
+{"blocks": 64, "threads": 256, "int8_tops": 32.2, "bf16_tflops": 16.1, "int8_over_bf16": 2.01}

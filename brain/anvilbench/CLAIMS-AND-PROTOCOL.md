@@ -7,12 +7,15 @@ Authoritative reference for writing public copy, scorecards, PRs, or running fut
 ## 1. Non-Negotiable Scientific Claim Discipline
 
 1. **NEVER call Anvil-1 "lossless" (unqualified).**
-   - W8A8 quantization + 5 vs 10 denoise steps is *not* bit-identical (`80` Anvil-only wins vs `78` Stock-only wins across `1,390` completed non-B1K paired episodes; non-significant `-5.7 pp` dip on VLABench, `p = 0.18`).
-   - **Use instead:** *"zero measurable accuracy loss"*, *"empirically lossless"*, or *"quantization without regret"* — always paired with the exact numbers:
-     - **AnvilBench-Dev (1,000 vs 1,000, all 7 suites):** `+1.00 pp` (`60.58%` vs `59.70%`, 95% CI `[-0.88, +2.88]`, crash-inclusive McNemar `p = 0.348`).
-     - **All 1,390 completed non-B1K paired episodes (Dev + Sealed):** `+0.14 pp` (`62.52%` vs `62.37%`, `80` vs `78` flips, `p = 0.94`), ruling out any average drop `> ~1.2 pp`.
-     - **Always disclose the caveat:** VLABench shows `-5.7 pp` combined (`17.2%` vs `22.9%`, `p = 0.177`, driven by in-distribution 6-DoF IK precision `track_1`; Anvil-1 won unseen textures `track_6` `5–0`).
-     - **Always disclose open gaps:** 400 Stock Sealed `libero` + `libero_pro` rows queued until rerun; BEHAVIOR-1K (`max_steps=1200`) is `0.0%` for both models (`0/196` vs `0/196`).
+   - W8A8 quantization + 5 vs 10 denoise steps is *not* bit-identical (`88` Anvil-only wins vs `89` Stock-only wins across `1,936` completed Dev + Sealed paired episodes; non-significant `-5.7 pp` dip on VLABench, `p = 0.18`).
+   - **Use instead:** *"zero measurable accuracy loss"*, *"empirically lossless"*, or *"quantization without regret"* — always paired with the exact canonical numbers (Nov 29 run-of-record):
+     - **Pooled All-7 Suites (Dev + Sealed, `n = 1,936` completed pairs):** `58.47%` vs `58.52%`, **`Δ = −0.05 pp`** (`95% CI [−1.40, +1.30]`, `88` vs `89` flips, exact McNemar **`p = 1.000`**; **TOST equivalence at `±2 pp`: `p = 0.0023`**; **677-cluster task bootstrap: `[−1.40, +1.30] pp`, design effect `0.99`**; macro-average across 7 suites **`+0.11 pp [−1.54, +1.77]`**, heterogeneity `p = 0.27`).
+     - **Pooled Non-B1K (`n = 1,740` completed pairs, excluding 196 structural `0-0` B1K ties):** `65.06%` vs `65.11%`, **`Δ = −0.06 pp`** (`95% CI [−1.56, +1.44]`, `88` vs `89` flips, exact McNemar **`p = 1.000`**).
+     - **AnvilBench-Dev (`n = 994` completed / `1,000` crash-inclusive):** `+0.80 pp` completed (`60.58%` vs `59.70%`, `49` vs `41`, `p = 0.461`); `+1.00 pp` crash-inclusive (`[-0.88, +2.88]`, `51` vs `41`, `p = 0.348`).
+     - **AnvilBench-Sealed (`n = 942` completed pairs):** `56.26%` vs `57.22%`, `Δ = −0.96 pp` (`39` vs `48`, `p = 0.391`; Anvil-1 independent full-1000 completed rate `57.34%`, Sealed−Dev gap `−3.24 pp`; merged Stock independent `57.08%`).
+     - **Missing-data sensitivity (48 `libero_pro:object` Stock Sealed infra crashes):** Anvil-1 passed `40/48` (`83.3%`) on those rows. Even under adversarial worst-case imputation (assuming Stock passed `48/48`), pooled parity holds at `88 vs 97` (`p = 0.56`, CI `[−1.80, +0.89]`); worst-case over all 64 unpaired episodes is `88 vs 107` (`p = 0.20`).
+     - **Multiple-comparison control:** No individual slice survives Holm-Bonferroni correction across 25 slices (`min adj. p = 0.56`), including both RoboCasa `atomic_seen` Dev (`+22.2 pp` nominal `p = 0.039`, reverses on Sealed) and VLABench `track_1` pooled (`p = 0.023` nominal).
+     - **Always disclose open ceilings & caveats:** BEHAVIOR-1K (`max_steps=1200`) is `0.0%` (`0/196` vs `0/196`) and RoboCasa composite tasks are `0.0%` (`0/128`) for both models (base `pi0.5` ceiling, not quantization loss). Always quote the `n = 1,740` non-B1K parity CI alongside `n = 1,936`. *(Note: the earlier Nov 27 `1,390`-pair `80 vs 78` figure predated Box 1's Stock Sealed LIBERO/PRO rerun and is superseded by the canonical Nov 29 `1,936 / 1,740`-pair run-of-record ledger.)*
 
 2. **Make "Sim Is a Regression Gate, Not a SOTA Trophy" Self-Evident.**
    - Never frame AnvilBench as a general-purpose robotics SOTA leaderboard.
@@ -23,13 +26,15 @@ Authoritative reference for writing public copy, scorecards, PRs, or running fut
 
 3. **Strict Hardware Telemetry Separation (ZERO Cloud-to-Edge Mixing).**
    - **Never** report datacenter GPU (A100/A40/4090) latency, peak RAM, wattage, or throughput as Jetson edge numbers.
-   - Note that merged unified scorecards (`anvil1_*_paired_1000.json`) compute `max(peak_ram_mib)` across cloud OmniGibson + Jetson rows (`~35 GiB`) — always cite the **Jetson-only** hardware telemetry separately (`371.5 ms` steady p50, `7,485 MiB` peak RAM / 8 GB fit `True`, `8.35 W`, `0.060 Wh`/pass, `58.4 °C`, `171.8` successes/hr on LIBERO-family Dev).
+   - Note that merged unified scorecards (`anvil1_*_paired_1000.json`) compute `max(peak_ram_mib)` across cloud OmniGibson + Jetson rows (`~35 GiB`) — always cite **Jetson-only** hardware telemetry separately:
+     - **Pure-inference Edge-Bench v2 (`scorecards/jetson-edge-gauntlet/raw_v2/`, `sim_running = False`, `MAXN_SUPER`):** `323.4 ms` p50 / `327.8 ms` p99 (`n = 100`, 2-cam 5-step, `4,828 MiB`, `18.16 W` / `5.87 J` infer-only, `0` NvMap err-12); `394.9 ms` (10-step 2-cam); `432.2 ms` (5-step 3-cam); `505.4 ms` (10-step 3-cam iso-TRT).
+     - **Co-hosted MuJoCo LIBERO on Jetson:** Pre-fix (`n = 1,200`, TRT SigLIP) `371.5 ms` steady p50, `7,485 MiB` peak RAM, `8.35 W`, `0.060 Wh`/pass, `58.4 °C`, `80,662` NvMap err-12 across 600 Dev rollouts; post-fix PR #556 bounded-LRU (`CUDARC_CACHE_MAX_MB=64`, `scorecards/2026-11-30-cohosted-postfix-10ep/`) **10/10 (`100%`, `0` crashes)** at `398.0 ms` p50, `8.57 W`, `0.0616 Wh`/pass, `55.25 °C`, `7,488 MiB` peak RAM (Python+MuJoCo EGL itself uses `~2.6 GB`), `84%` reduction in alloc faults (`21.1/ep`, `0` in steady episodes 1–4).
 
 ---
 
 ## 2. Clean Two-Track Multi-Model Evaluation Protocol (Accuracy vs Edge Latency)
 
-To compare new VLA / World Models (`SmolVLA`, `GR00T N1.7`, `OpenVLA-OFT`, `V-JEPA 2`, `DreamZero`, `pi05_drift`, etc.) cleanly **without** forcing heavy 3D simulators onto the 8 GB Jetson or contaminating Jetson latency with sim RAM pressure:
+To compare new VLA / World Models (`SmolVLA`, `GR00T N1.7`, `OpenVLA-OFT`, `V-JEPA 2`, `DreamZero`, `pi05_drift`, etc.) cleanly **without** forcing heavy 3D simulators onto the 8 GB Jetson or contaminating Jetson latency with MuJoCo RAM pressure:
 
 ### Track A — Physical Jetson Orin Nano 8 GB (Pure Edge Hardware Bench, `$0`)
 Run sequentially on the Jetson (`~/anvilbench/run_jetson_hw_bench.sh`) for **every** candidate model:

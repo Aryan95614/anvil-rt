@@ -1,0 +1,10 @@
+peak (64 blocks x 8 warps, 8 accumulators): 22.9 TOPS
+warps per SM ->                    4       8      16      24      32
+16 accumulators,  0 FMA/mma       97%    100%    142%    142%     -4%
+ 8 accumulators,  0 FMA/mma      132%    140%    139%    141%    141%
+ 4 accumulators,  0 FMA/mma      125%    136%    134%    137%    137%
+16 accumulators,  2 FMA/mma      117%    124%    123%     -4%     -4%
+16 accumulators,  4 FMA/mma       99%    107%    105%     -4%     -4%
+16 accumulators, 12 FMA/mma       71%     74%     74%     -4%     -4%
+ 8 accumulators,  4 FMA/mma       89%     93%     93%     94%     94%
+ 8 accumulators, 12 FMA/mma       60%     68%     70%     70%     70%

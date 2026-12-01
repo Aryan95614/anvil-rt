@@ -87,14 +87,10 @@ compare against stock LeRobot outputs saved from Python (`brain/py/src/brain_ref
 ## Nov 1: int8 tensor cores (W8A8): step 23, opt-in
 
 Aryan asked for the Jetson's int8 tensor cores the way the M5's neural accelerators were used. Measured on the board
-(pinned clocks): int8 mma peak **32 TOPS = 2.0x bf16** (16 TFLOPS); cuBLAS bf16 in Anvil's layout already runs at 97 % of
-the bf16 peak, cuBLAS int8 at only 42 % of the int8 peak. The accuracy-passing W8A8 configuration (Oct 25: rotated
-weights + per-128 activation scales, 0.0055 / 0.038 emulated) needs group scales on both operands, so it needs our own
+(`MAXN_SUPER`, [`results/gemm_v4_2026-11-12/`](results/gemm_v4_2026-11-12/README.md)): int8 mma peak **32.2 TOPS = 2.01x bf16** (16.1 TFLOPS); cuBLAS int8 runs at **14.50 ms** per 7-GEMM VLM layer (`M = 832`, 38% of the 5.67 ms int8 theoretical peak) vs cuBLAS bf16 **19.00 ms** per layer. The accuracy-passing W8A8 configuration (Oct 25: rotated
+weights + per-128 activation scales, 0.0055 / 0.038 emulated; verified on-board in [`results/w8a8_rotation_2026-11-30/`](results/w8a8_rotation_2026-11-30/README.md)) needs group scales on both operands, so it needs our own
 kernel: `kernels/w8a8.cu` (rotation + quantization fused into one pass, mma.sync s8 GEMM with per-group int32 -> f32
-fold, exact against a CPU reference; `w8a8.rs`, `QLinear::W8A8`, `BRAIN_W8A8=1`). Best of ~40 configurations:
-**12.7 ms per layer-set vs 13.0 ms for the bf16 matmul it replaces** (cuBLAS int8 10.5, int8 peak ~5.6); the inner loop
-alone runs at 37 % of peak (a microbenchmark puts the group fold at 22 % and 64 x 32 warp tiles leave shared memory at
-76 %, and the exact dual accumulator cannot afford the 64 x 64 tiles cuBLAS uses).
+fold, exact against a CPU reference; `w8a8.rs`, `QLinear::W8A8`, `BRAIN_W8A8=1`). Across the 4-shape harness sum (`119.5 G` ops, peak `3.70 ms`), v1 took 12.7 ms vs 13.0 ms bf16 (cuBLAS int8 10.5 ms); with GEMM v4 (`M = 832`, 7-GEMM VLM layer = `183.2 G` ops, peak `5.67 ms`), **`w8a8_gemm4` runs in 13.59 ms/layer vs 14.50 ms/layer cuBLAS int8 (−6.3%) and 19.00 ms/layer cuBLAS bf16 (−28.5%)** (and **9.47 ms vs 9.96 ms** at 2-cam `M = 560`).
 
 | # | Step | Chunk time | Error vs stock (mean / max) | Lossless? |
 |---|---|---|---|---|
@@ -103,7 +99,7 @@ alone runs at 37 % of peak (a microbenchmark puts the group fold at 22 % and 64 
 End to end: 766 -> 661 ms with the first kernel (the dequantize pass and its traffic go away on top of the matmul),
 -> 655 with the packers fused into the norm / GELU, -> **578 ms with GEMM v3** (Nsight Compute showed ~12 instructions
 issued per mma, 1,200 integer / address ops per 64 mma, tensor pipe 30 %; v3 computes every address once, stages the
-scales through shared memory and walks the grid in 2-row groups: 10.1 ms per layer-set, cuBLAS int8 10.5, bf16 13.0).
+scales through shared memory and walks the grid in 2-row groups: 10.1 ms sum of the 4 harness shapes vs cuBLAS int8 9.7–10.5 ms, bf16 13.0–13.3 ms; weighted to all 7 GEMMs per VLM layer at `M = 832`: v3 15.83 ms, v4 **13.59 ms** vs cuBLAS int8 14.50 ms, bf16 19.00 ms).
 TensorRT fp16 end to end on this board: 542-567 ms. `results/w8a8_jetson_2026-11-01/` has the ceilings, floors and the
 end-to-end bench (`jetson/w8a8_bench.sh`).
 
@@ -137,5 +133,5 @@ TensorRT 542-567; tying needs a dequant-fused own GEMM (-76), glue fusion (-40) 
 | # | Step | Chunk time (Orin Nano Super, `MAXN_SUPER`) | Peak RAM | Notes |
 |---|---|---|---|---|
 | 24 | `BRAIN_ATTN=1` (own fused attention kernel, `kernels/attn.cu`) + `BRAIN_FUSE_GLUE=1` (fused gated residual + adaptive RMSNorm, `kernels/glue.cu`) | **550.8 ms** (3-cam, 10-step, W8A8) | ~4.8 GB | Actions bit-identical to unfused path (`tests/glue.rs`). |
-| 25 | **`BRAIN_GEMM_V4=1`** (`kernels/w8a8.cu` GEMM v4: `14.04 ms/layer` vs `cuBLAS int8` `14.89 ms/layer`, `111 KB` smem) | **511.4 ms** (3-cam, 10-step) | ~4.8 GB | Actions bit-identical to GEMM v3. |
-| 26 | **`BRAIN_FAST=1`** (`W8A8 + ATTN + GEMM_V4 + FUSE_GLUE + 5 denoise steps`) + bounded-LRU `NvMap` allocator (`src/alloc_cache.rs`, `0` error-12) | **431.9 ms** p50 (3-cam Base) · **324.4 ms** p50 (2-cam LIBERO) · **395.6 ms** p50 (2-cam, 10-step) | **4,835–4,886 MiB** (`11.7–13.1 W`) | Paired `AnvilBench-Dev` (`n=1,000`): **`+1.00 pp`** vs stock `pi0.5` (`p = 0.348`); `1,390` completed non-B1K paired episodes: **`+0.14 pp`** (`p = 0.94`). Full hardware gauntlet in `brain/anvilbench/scorecards/jetson-edge-gauntlet/README.md`. |
+| 25 | **`BRAIN_GEMM_V4=1`** (`kernels/w8a8.cu` GEMM v4: `13.59 ms/layer` vs `cuBLAS int8` `14.50 ms/layer` at `M=832`, `−6.3%`; `9.47 vs 9.96 ms/layer` at `M=560`, `111 KB` smem) | **505.4 ms** p50 (3-cam, 10-step, `raw_v2`) | **4,890 MiB** | Actions bit-identical to GEMM v3 (`v4_bad=0`). |
+| 26 | **`BRAIN_FAST=1`** (`W8A8 + ATTN + GEMM_V4 + FUSE_GLUE + 5 denoise steps`) + bounded-LRU `NvMap` allocator (`src/alloc_cache.rs`, `0` error-12) | **432.2 ms** p50 (3-cam Base) · **323.4 ms** p50 / **327.8 ms** p99 (2-cam LIBERO, `n=100`) · **394.9 ms** p50 (2-cam, 10-step) | **4,828–4,894 MiB** (`15.3–18.2 W` infer-only) | Paired `AnvilBench` (`n = 1,936` All-7 / `1,740` Non-B1K): **`−0.05 pp` / `−0.06 pp`** (`88 vs 89` flips, McNemar `p = 1.000`, **TOST `±2 pp` `p = 0.0023` / `0.0055`**). Full hardware gauntlet in `brain/anvilbench/scorecards/jetson-edge-gauntlet/README.md` (`raw_v2/`). |

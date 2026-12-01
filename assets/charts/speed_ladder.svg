@@ -2,7 +2,7 @@
   <rect width="920" height="430" rx="12" fill="#0E1116" stroke="#21262D" stroke-width="1"/>
 
   <text x="32" y="40" fill="#F0F6FC" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="700">Anvil-1 Speed Ladder on 8 GB Jetson Orin Nano Super (sm_87, CUDA 12.6)</text>
-  <text x="32" y="62" fill="#8B949E" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5">50-step action chunk wall latency (log10 scale, MAXN_SUPER, live tegrastats) · 81,000 ms stock offload to 324.4 ms</text>
+  <text x="32" y="62" fill="#8B949E" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5">50-step action chunk wall latency (log10 scale, MAXN_SUPER, live tegrastats) · 81,000 ms stock offload to 323.4 ms</text>
 
   <!-- Log10 grid: x = 265 + (log10(ms) - 2.0) * 185, covering 100 ms (x=265) to 100,000 ms (x=820) -->
   <g stroke="#21262D" stroke-width="1">
@@ -38,26 +38,26 @@
   <rect x="265" y="181" width="246" height="22" rx="4" fill="#6E7681"/>
   <text x="519" y="196" fill="#8B949E" font-family="'SFMono-Regular', Consolas, Menlo, monospace" font-size="12">2,130 ms (38.0×)</text>
 
-  <!-- Row 4: SmolVLA 968.1 ms -> log10 = 2.986 -> w = 182 -->
+  <!-- Row 4: SmolVLA 967.6 ms -> log10 = 2.986 -> w = 182 -->
   <text x="253" y="236" fill="#C9D1D9" font-family="system-ui, -apple-system, sans-serif" font-size="12.5" text-anchor="end">SmolVLA 0.45B (LeRobot bf16)</text>
   <rect x="265" y="221" width="182" height="22" rx="4" fill="#388BFD" fill-opacity="0.65"/>
-  <text x="455" y="236" fill="#79C0FF" font-family="'SFMono-Regular', Consolas, Menlo, monospace" font-size="12">968.1 ms (6.25 J/chunk)</text>
+  <text x="455" y="236" fill="#79C0FF" font-family="'SFMono-Regular', Consolas, Menlo, monospace" font-size="12">967.6 ms (7.48 J infer-only)</text>
 
-  <!-- Row 5: X-VLA 539.1 ms -> log10 = 2.732 -> w = 135 -->
+  <!-- Row 5: X-VLA 493.1 ms -> log10 = 2.693 -> w = 128 -->
   <text x="253" y="276" fill="#C9D1D9" font-family="system-ui, -apple-system, sans-serif" font-size="12.5" text-anchor="end">X-VLA 0.9B (LeRobot bf16)</text>
-  <rect x="265" y="261" width="135" height="22" rx="4" fill="#58A6FF" fill-opacity="0.8"/>
-  <text x="408" y="276" fill="#79C0FF" font-family="'SFMono-Regular', Consolas, Menlo, monospace" font-size="12">539.1 ms (5,747 MiB RAM)</text>
+  <rect x="265" y="261" width="128" height="22" rx="4" fill="#58A6FF" fill-opacity="0.8"/>
+  <text x="401" y="276" fill="#79C0FF" font-family="'SFMono-Regular', Consolas, Menlo, monospace" font-size="12">493.1 ms (6,373 MiB · 9.76 J)</text>
 
-  <!-- Row 6: Anvil-1 3-cam 431.9 ms -> log10 = 2.635 -> w = 118 -->
+  <!-- Row 6: Anvil-1 3-cam 432.2 ms -> log10 = 2.636 -> w = 118 -->
   <text x="253" y="316" fill="#E6EDF3" font-family="system-ui, -apple-system, sans-serif" font-size="12.5" font-weight="600" text-anchor="end">Anvil-1 3.3B (W8A8, 3-cam)</text>
   <rect x="265" y="301" width="118" height="22" rx="4" fill="#2EA043"/>
-  <text x="403" y="316" fill="#56D364" font-family="'SFMono-Regular', Consolas, Menlo, monospace" font-size="12" font-weight="600">431.9 ms (&lt; 500 ms RTC)</text>
+  <text x="403" y="316" fill="#56D364" font-family="'SFMono-Regular', Consolas, Menlo, monospace" font-size="12" font-weight="600">432.2 ms (&lt; 500 ms RTC)</text>
 
-  <!-- Row 7: Anvil-1 2-cam 324.4 ms -> log10 = 2.511 -> w = 95 -->
+  <!-- Row 7: Anvil-1 2-cam 323.4 ms -> log10 = 2.510 -> w = 94 -->
   <rect x="18" y="336" width="884" height="34" rx="6" fill="#12261E" stroke="#2EA043" stroke-width="1"/>
   <text x="253" y="358" fill="#56D364" font-family="system-ui, -apple-system, sans-serif" font-size="13" font-weight="700" text-anchor="end">Anvil-1 3.3B (W8A8, 2-cam)</text>
-  <rect x="265" y="342" width="95" height="22" rx="4" fill="#3FB950"/>
-  <text x="370" y="358" fill="#7EE787" font-family="'SFMono-Regular', Consolas, Menlo, monospace" font-size="12.5" font-weight="700">324.4 ms · 250× vs offload · 2.98× faster than SmolVLA (3.80 J)</text>
+  <rect x="265" y="342" width="94" height="22" rx="4" fill="#3FB950"/>
+  <text x="369" y="358" fill="#7EE787" font-family="'SFMono-Regular', Consolas, Menlo, monospace" font-size="12.5" font-weight="700">323.4 ms · 250× vs offload · 2.99× faster than SmolVLA (5.87 J)</text>
 
-  <text x="32" y="416" fill="#6E7681" font-family="system-ui, -apple-system, sans-serif" font-size="11">All 26 measured optimization steps documented in brain/SPEED-LADDER.md · Zero accuracy loss (+0.14 pp across 1,390 paired episodes)</text>
+  <text x="32" y="416" fill="#6E7681" font-family="system-ui, -apple-system, sans-serif" font-size="11">All 26 measured steps in brain/SPEED-LADDER.md · Zero measurable accuracy loss (−0.05 pp across 1,936 paired episodes, TOST p = 0.0023)</text>
 </svg>
