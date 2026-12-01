@@ -2,7 +2,7 @@
   <rect width="940" height="475" rx="10" fill="#FAF9F5" stroke="#E4E1D8" stroke-width="1.2"/>
 
   <text x="28" y="37" fill="#141413" font-family="Georgia, 'Times New Roman', serif" font-size="20" font-weight="700">AnvilBench: 2,000-Episode Paired Accuracy &amp; Equivalence Gate</text>
-  <text x="28" y="58" fill="#57534E" font-family="system-ui, -apple-system, sans-serif" font-size="12.5">1,000 Public Dev + 1,000 SHA-256 Sealed Test Episodes across 7 Robotics Suites · Anvil-1 (W8A8 5-step) vs Stock π0.5 (bf16 10-step)</text>
+  <text x="28" y="58" fill="#57534E" font-family="system-ui, -apple-system, sans-serif" font-size="12.5">1,000 Public Dev + 1,000 Held-Out Test Episodes (400 SHA-256 Pinned Ahead) across 7 Suites · Anvil-1 vs Stock π0.5</text>
 
   <!-- 3 KPI summary cards -->
   <rect x="28" y="74" width="282" height="58" rx="7" fill="#FFFFFF" stroke="#E4E1D8" stroke-width="1.1"/>

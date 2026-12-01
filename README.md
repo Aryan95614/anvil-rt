@@ -1,8 +1,8 @@
 # anvil-rt
 
-**Anvil-1** is a ground-up Rust + CUDA inference runtime for Physical Intelligence's 3.3B-parameter **`π0.5`** Vision-Language-Action (VLA) policy, engineered to run in **323.4 ms** p50 / **327.8 ms** p99 (2-camera, 5-step, `n = 100`) / **432.2 ms** (3-camera, 5-step) inside **4.8 GB** (`4,828 MiB`) of unified RAM on an 8 GB, \$249 **NVIDIA Jetson Orin Nano Super** (`sm_87`, JetPack 6 / CUDA 12.6) — **~187×–250× faster** than stock PyTorch SSD offload (`81 s`, 3-cam 10-step), **2.45× faster** than `SmolVLA 0.45B` at iso-10-step (**2.99×** at equivalence-tested 5-step), **1.25× faster** than clean 2-cam `X-VLA 0.9B` at iso-10-step (**1.52×** at 5-step), and statistically equivalent to stock `bf16` across **1,936 completed paired rollouts** (`2,000`-case manifest; **TOST `±2 pp` equivalence `p = 0.0023`**, `88 vs 89` flips, `−0.05 pp`, McNemar `p = 1.000`; `1,740` non-B1K pairs `−0.06 pp`, TOST `p = 0.0055`).
+**Anvil-1** is a ground-up Rust + CUDA inference runtime for Physical Intelligence's 3.3B-parameter **`π0.5`** Vision-Language-Action (VLA) policy, engineered to run in **323.4 ms** p50 / **327.8 ms** p99 (2-camera, 5-step, `n = 100`) / **432.2 ms** (3-camera, 5-step) inside **4.8 GB** (`4,828 MiB`) of unified RAM on an 8 GB, \$249 **NVIDIA Jetson Orin Nano Super** (`sm_87`, JetPack 6 / CUDA 12.6) — **beating NVIDIA's `cuBLAS int8` per VLM layer** (`13.59 ms` vs `14.50 ms`, `−6.3%`, and `−28.5%` vs `cuBLAS bf16`), **~187×–250× faster** than stock PyTorch SSD offload (`81 s`, 3-cam 10-step), **2.45× faster** than `SmolVLA 0.45B` at iso-10-step (**2.99×** at equivalence-tested 5-step), **1.25× faster** than clean 2-cam `X-VLA 0.9B` at iso-10-step (**1.52×** at 5-step), and statistically equivalent to stock `bf16` across **1,936 completed paired rollouts** (`2,000`-case manifest; **TOST `±2 pp` equivalence `p = 0.0023`**, `88 vs 89` flips, `−0.05 pp`, McNemar `p = 1.000`; `1,740` non-B1K pairs `−0.06 pp`, TOST `p = 0.0055`).
 
-**[Interactive Technical Report (`anvil-rt.vercel.app`)](https://anvil-rt.vercel.app)** · **[Pre-Rotated `W8T` Weights (`HF`)](https://huggingface.co/Aryan95614/pi05-libero-anvil-w8t)** · **[1-Click NVIDIA Brev Launchable (`L4`)](https://brev.nvidia.com/launchable/deploy?launchableID=env-3MqytKnPezgQ7l5qwHV8c8I1Il1)** · **[Colab Notebook](https://colab.research.google.com/github/Aryan95614/anvil-rt/blob/main/notebooks/anvil_rt_quickstart.ipynb)** · **[Modal Benchmark (`L4` + `A100`)](examples/modal_bench.py)** · **[CUDA Device Guide](docs/CUDA-DEVICES.md)**
+**[Pre-Rotated `W8T` Weights (`HF`)](https://huggingface.co/Aryan95614/pi05-libero-anvil-w8t)** · **[1-Click NVIDIA Brev Launchable (`L4`)](https://brev.nvidia.com/launchable/deploy?launchableID=env-3MqytKnPezgQ7l5qwHV8c8I1Il1)** · **[Colab Notebook](https://colab.research.google.com/github/Aryan95614/anvil-rt/blob/main/notebooks/anvil_rt_quickstart.ipynb)** · **[Modal Benchmark (`L4` + `A100`)](examples/modal_bench.py)** · **[CUDA Device Guide](docs/CUDA-DEVICES.md)**
 
 <p align="center">
   <img src="assets/charts/speed_ladder.svg" alt="Anvil-1 Speed Ladder on 8 GB Jetson Orin Nano Super" width="100%">
@@ -10,9 +10,9 @@
 
 This repository ships four integrated components:
 
-1. **`brain/rt/` (`brain-rt` + `libbrain_rt`)** — Pure Rust (`candle`) + custom Ampere/Ada/Orin CUDA kernels (`w8a8.cu` `mma.sync` GEMM v4, fused 128-pt Sylvester Hadamard activation quantization, token-major 1-KV-head attention, fused adaptive RMSNorm + gated residual, CUDA-graphed flow denoising, bounded-LRU `NvMap` allocator, and hardware-matched `<= 99 KB` vs `164 KB` shared-memory auto-dispatch).
-2. **`sdk/python/` & `include/anvil_rt.h`** — Zero-Python-overhead `ctypes` SDK (`pip install anvil-rt`, `AnvilEngine`, drop-in `LeRobot` `AnvilPi05Policy`) and zero-dependency C99/C++ `extern "C"` ABI (`anvil_rt_infer_raw`) for ROS 2 and real-time control loops.
-3. **`brain/anvilbench/` (`AnvilBench`)** — A 2,000-episode multi-suite VLA regression & equivalence gate (`1,000` public Dev + `1,000` SHA-256-sealed test episodes across 7 robotics benchmarks) plus an OOM-guarded **Jetson Orin Nano 8 GB Pure Edge Hardware Gauntlet**.
+1. **`brain/rt/` (`brain-rt` + `libbrain_rt`)** — Pure Rust (`candle`) + custom Ampere/Ada/Orin CUDA kernels (`w8a8.cu` `mma.sync` GEMM v4 beating NVIDIA `cuBLAS int8` at `13.59 ms` vs `14.50 ms` per VLM layer, fused 128-pt Sylvester Hadamard activation quantization, token-major 1-KV-head attention, fused adaptive RMSNorm + gated residual, CUDA-graphed flow denoising, bounded-LRU `NvMap` allocator, and hardware-matched `<= 99 KB` vs `164 KB` shared-memory auto-dispatch).
+2. **`sdk/python/` & `include/anvil_rt.h`** — Zero-Python-overhead `ctypes` SDK (`pip install "git+https://github.com/Aryan95614/anvil-rt.git#subdirectory=sdk/python"`, `AnvilEngine`, drop-in `LeRobot` `AnvilPi05Policy`) and zero-dependency C99/C++ `extern "C"` ABI (`anvil_rt_infer_raw`) for ROS 2 and real-time control loops.
+3. **`brain/anvilbench/` (`AnvilBench`)** — A 2,000-episode multi-suite VLA regression & equivalence gate (`1,000` public Dev + `1,000` held-out test episodes across 7 robotics benchmarks, with `400` LIBERO/LIBERO-PRO cases pinned ahead of time by SHA-256 hash `0b4f284c` + `sealed_guard.py`) plus an OOM-guarded **Jetson Orin Nano 8 GB Pure Edge Hardware Gauntlet**.
 4. **`cuda-oxide-orin/`** — Standalone `no_std` Rust GPU kernels compiled to `sm_87` PTX 7.4 via NVIDIA's [`cuda-oxide`](https://github.com/NVIDIA/cuda-rust) on stock JetPack 6 (CUDA 12.6), matching `nvcc` within 1% (`1.113 ms` vs `1.102 ms`) and unlocking `ld.global.nc` automatically (`21.6 ms` vs `66.0 ms` plain C++).
 
 ---
@@ -51,9 +51,13 @@ cargo build --release --manifest-path brain/rt/Cargo.toml
   --device cpu --dtype f32 --repeat 5
 ```
 
-### 2. Python SDK (`pip install anvil-rt`) & `LeRobot` Policy Adapter
+### 2. Python SDK (`sdk/python`) & `LeRobot` Policy Adapter
 
-Unified Linux release wheels bundle both `libbrain_rt_cuda.so` (`sm_80+` PTX) and `libbrain_rt.so` (pure-Rust CPU fallback), and installing from Git (`pip install "git+https://github.com/Aryan95614/anvil-rt.git#subdirectory=sdk/python"`) auto-compiles via Cargo (`hatch_build.py`), requiring only `numpy` and `huggingface-hub` at runtime:
+```bash
+pip install "git+https://github.com/Aryan95614/anvil-rt.git#subdirectory=sdk/python"
+```
+
+Unified Linux release wheels bundle both `libbrain_rt_cuda.so` (`sm_80+` PTX) and `libbrain_rt.so` (pure-Rust CPU fallback), and installing from Git auto-compiles via Cargo (`hatch_build.py`), requiring only `numpy` and `huggingface-hub` at runtime:
 
 ```python
 import anvil_rt
@@ -153,21 +157,21 @@ All measurements below were collected on a physical **8 GB NVIDIA Jetson Orin Na
 
 *Note: Power/energy in the top 6 rows (`raw_v2/`) are segmented strictly to the active inference loop (`infer_mean_power_w × p50_ms`); OOM rows (`*`) report whole-process mean power before swap-kill. Both v1 (`raw/`, 13 files) and v2 (`raw_v2/`, 6 files) raw JSONs are committed in [`scorecards/jetson-edge-gauntlet/`](brain/anvilbench/scorecards/jetson-edge-gauntlet/README.md).*
 
-**Tegra `NvMap error 12` root cause & fix (`PR #556`, [`alloc_cache.rs`](brain/rt/brain-rt/src/alloc_cache.rs)):** Across our pre-fix 600-episode co-hosted Dev LIBERO-family run (`1,000`-case Dev scorecard, `997` completed, `371.4 ms` p50), an unbounded exact-size free list retained stale prefix buffers across variable-length prompts until `cuMemAlloc_v2` hit kernel OOM (`80,662` `NvMap error 12` log lines, `3,885 MiB` swap, `2,826.4 ms` p99). Capping ordinary (`pool == 0`) cached free blocks (`CUDARC_CACHE_MAX_MB=256`, while keeping `pool != 0` CUDA-graph scratch pinned) eliminates unbounded free-list growth; pure-inference gauntlet runs log **`0` `NvMap` errors** (`323.4 ms` p50 / `327.8 ms` p99 over `n = 100` chunks, comfortably below Physical Intelligence's **`< 500 ms` Real-Time Chunking** `arXiv:2506.07339` horizon).
+**Tegra `NvMap error 12` root cause & fix (`PR #556`, [`alloc_cache.rs`](brain/rt/brain-rt/src/alloc_cache.rs)):** Across our pre-fix 600-episode co-hosted Dev LIBERO-family run on the board (`1,200` Dev + Sealed Jetson LIBERO-family rollouts total at `371.5 ms` steady p50 / `7,485 MiB` peak RAM), an unbounded exact-size free list retained stale prefix buffers across variable-length prompts until `cuMemAlloc_v2` hit kernel OOM (`80,662` Dev `NvMap error 12` log lines, `3,885 MiB` swap, `2,826.4 ms` pooled p99). Capping ordinary (`pool == 0`) cached free blocks (`CUDARC_CACHE_MAX_MB=256`, while keeping `pool != 0` CUDA-graph scratch pinned) eliminates unbounded free-list growth; pure-inference gauntlet runs log **`0` `NvMap` errors** (`323.4 ms` p50 / `327.8 ms` p99 over `n = 100` chunks, comfortably below Physical Intelligence's **`< 500 ms` Real-Time Chunking** `arXiv:2506.07339` horizon).
 
 Full gauntlet report and protocol: [jetson-edge-gauntlet/README.md](brain/anvilbench/scorecards/jetson-edge-gauntlet/README.md) · [post-fix co-hosted 10/10 LIBERO](brain/anvilbench/scorecards/2026-11-30-cohosted-postfix-10ep/summary.md) · [SPEED-LADDER.md](brain/SPEED-LADDER.md) (`81,000 ms → 323.4 ms`, 26 measured steps).
 
 ---
 
-## Fused Hadamard `W8A8` & Custom `mma.sync` GEMM v4 vs `cuBLAS`
+## Fused Hadamard `W8A8` & Custom `mma.sync` GEMM v4 vs NVIDIA `cuBLAS`
 
 <p align="center">
   <img src="assets/charts/hadamard_spinquant.svg" alt="Fused 128-pt Walsh-Hadamard W8A8 and Custom mma.sync GEMM v4" width="100%">
 </p>
 
-Hardware microbenchmarks (`brain/results/gemm_v4_2026-11-12/mma_peak.txt`) measure Orin Nano's `int8` `mma.sync.aligned.m16n8k32` ceiling at **32.2 TOPS** (`2.01×` bf16's `16.1 TFLOPS`). Naive per-token `int8` activation quantization suffers `0.0116` mean / `0.097` max action drift due to 3 outlier activation channels, while plain `cuBLAS int8` (`14.50 ms` per VLM layer at `M = 832`) cannot fuse per-128 group scales.
+Hardware microbenchmarks (`brain/results/gemm_v4_2026-11-12/mma_peak.txt`) measure Orin Nano's `int8` `mma.sync.aligned.m16n8k32` ceiling at **32.2 TOPS** (`2.01×` bf16's `16.1 TFLOPS`). Naive per-token `int8` VLM quantization introduces `0.0081` mean action error on the 6-frame LIBERO reference grid (`0.0100` across all layers) due to outlier activation channels, while plain NVIDIA `cuBLAS int8` (`14.50 ms` per VLM layer at `M = 832`) cannot fuse per-128 group scales.
 
-Following **SpinQuant** (Liu et al., ICLR 2025) and **QuaRot** (Ashkboos et al., NeurIPS 2024), `brain/rt/brain-rt/kernels/w8a8.cu` rotates every 128-element activation block by a normalized Sylvester Walsh-Hadamard butterfly (`H_128`, 7 `__shfl_xor_sync` stages) **directly inside the `RMSNorm` and `GeGLU` epilogue registers** (`0` extra HBM passes; combined rotation + per-128 group scales cut VLM activation quantization error **`5.7×`** from `0.0081` to **`0.0014`** mean / `8.3×` max on 6 real LIBERO frames, and `4.6×` across all layers `0.0100 → 0.0022`), paired with `w8a8_gemm4`:
+Following **SpinQuant** (Liu et al., ICLR 2025) and **QuaRot** (Ashkboos et al., NeurIPS 2024), `brain/rt/brain-rt/kernels/w8a8.cu` rotates every 128-element activation block by a normalized Sylvester Walsh-Hadamard butterfly (`H_128`, 7 stages: **2 inside each thread's registers + 5 across the warp via `__shfl_xor_sync`**) **directly inside the `RMSNorm` and `GeGLU` epilogues** (`0` extra HBM passes; combined rotation + per-128 group scales cut VLM activation quantization error **`5.7×`** from `0.0081` to **`0.0014`** mean / `8.3×` max on 6 real LIBERO frames, and `4.6×` across all layers `0.0100 → 0.0022`), paired with `w8a8_gemm4`:
 - **13.59 ms per VLM layer** (`MAXN_SUPER`, `M = 832`, 7 GEMMs/layer; [`brain/results/gemm_v4_2026-11-12/`](brain/results/gemm_v4_2026-11-12/README.md)) vs `cuBLAS int8` **14.50 ms** (**`−6.3%` faster**) and `cuBLAS bf16` **19.00 ms** (**`−28.5%` faster**) — and **9.47 ms vs 9.96 ms (`−4.9%`)** at 2-cam `M = 560` — while applying per-128 group scales inline via shared memory and replacing `I2F` conversions with the `0x4B400000` IEEE-754 magic-bias trick. On-board Orin 7-cell Hadamard rotation JSONs: [`brain/results/w8a8_rotation_2026-11-30/`](brain/results/w8a8_rotation_2026-11-30/README.md).
 - **Dual hardware shared-memory tiers:** `111 KB` 3-stage pipeline on Orin / A100 / H100 (`>= 164 KB` smem) and automatic **`74 KB` 2-stage pipeline** (`w8a8_gemm4_s2_bf16`, bit-identical output) + **`97 KB` `BN=32` fused attention** (`attn_k32_bf16`) on GeForce RTX 30xx/40xx/50xx & L4 (`<= 99 KB` smem).
 - Every CUDA kernel has an exact Rust CPU twin verified in `cargo test` (`brain/rt/brain-rt/tests/`).
@@ -193,7 +197,7 @@ Following **SpinQuant** (Liu et al., ICLR 2025) and **QuaRot** (Ashkboos et al.,
 
 > *Simulation cannot prove a robot works in the real world — only physical deployment does. What 2,000 paired simulation rollouts **can** prove is whether compressing a 3.3B policy onto a \$249, 8 GB edge board silently breaks it before it ever touches a real arm.*
 
-**AnvilBench** (`brain/anvilbench/`) splits **2,000** episodes evenly into **1,000 public Dev** (`dev_manifest.csv`) and **1,000 private Sealed** (`.sealed/anvilbench_sealed.csv`, kept offline and hash-locked by `manifest.sha256` + `sealed_guard.py`) across 7 public benchmarks:
+**AnvilBench** (`brain/anvilbench/`) splits **2,000** episodes evenly into **1,000 public Dev** (`dev_manifest.csv`) and **1,000 held-out test episodes** (`.sealed/anvilbench_sealed.csv`, kept offline from tuning; the `400` held-out LIBERO and LIBERO-PRO cases were SHA-256 pinned ahead of time by `0b4f284c` in `manifest.sha256` + `sealed_guard.py`, and the remaining `600` slots were filled across the other 5 benchmarks) across 7 public benchmarks:
 
 | Split / Cohort | Anvil-1 (`W8A8` 5-step) | Stock `π0.5` (`bf16` 10-step) | Paired Δ & Equivalence (`scorer.py`) |
 | :--- | ---: | ---: | :--- |
@@ -212,16 +216,16 @@ Following **SpinQuant** (Liu et al., ICLR 2025) and **QuaRot** (Ashkboos et al.,
 - **VLABench (reasoning & 6-DoF IK):** `19.2%` vs `28.3%` Dev · `14.9%` vs `17.0%` Sealed *(zero of 25 sub-slices survive Holm-Bonferroni correction, `min adj. p = 0.56`; Sealed partial progress tied `36.7%` vs `36.1%`)*
 - **BEHAVIOR-1K (`max_steps=1200`):** `0.0%` vs `0.0%` (`0/196` vs `0/196`, base checkpoint ceiling; excluded in `n = 1,740` co-primary cohort)
 
-**Hardware telemetry separation:** Cloud GPU runs (`RTX 4090` / `A100` / `A40`, running Rust W8 SigLIP without `BRAIN_TRT_SIGLIP`) are used strictly for paired accuracy and McNemar/TOST statistics and are never mixed with Jetson Orin Nano hardware metrics. Pre-fix co-hosted Jetson LIBERO-family rollouts (`n = 1,200`, TRT SigLIP, live `tegrastats`) measured `371.5 ms` steady p50, `8.35 W` mean power, `0.060 Wh/success`, `58.4 °C` peak, and `0` thermal throttles; post-fix bounded-LRU co-hosted verification (`CUDARC_CACHE_MAX_MB=64`, [`2026-11-30-cohosted-postfix-10ep`](brain/anvilbench/scorecards/2026-11-30-cohosted-postfix-10ep/summary.md)) completed **10/10 (`100%`, `0` crashes)** at `398.0 ms` p50, `8.57 W`, `55.25 °C`, cutting `gpu_alloc_errors` by **84%** (`21.1/ep`, `0` across steady-state episodes 1–4 of batch 0). Canonical SHA-256 ledger & scorecards: [2026-11-29-canonical-2000/](brain/anvilbench/scorecards/2026-11-29-canonical-2000/RUN_LEDGER.json) · [CLAIMS-AND-PROTOCOL.md](brain/anvilbench/CLAIMS-AND-PROTOCOL.md).
+**Hardware telemetry separation:** Cloud GPU runs (`RTX 4090` / `A100` / `A40`, running Rust W8 SigLIP without `BRAIN_TRT_SIGLIP`) are used strictly for paired accuracy and McNemar/TOST statistics and are never mixed with Jetson Orin Nano hardware metrics. Pre-fix co-hosted Jetson LIBERO-family rollouts (`600` Dev + `600` Sealed = `1,200` total, TRT SigLIP, live `tegrastats`) measured `371.5 ms` steady p50, `7,485 MiB` peak RAM, `8.35 W` mean power, `0.060 Wh/success`, `58.4 °C` peak, and `0` thermal throttles (`80,662` `NvMap error 12` faults across the `600` Dev rollouts); post-fix bounded-LRU co-hosted verification (`CUDARC_CACHE_MAX_MB=64`, [`2026-11-30-cohosted-postfix-10ep`](brain/anvilbench/scorecards/2026-11-30-cohosted-postfix-10ep/summary.md)) completed **10/10 (`100%`, `0` crashes)** at `398.0 ms` p50, `8.57 W`, `55.25 °C`, cutting `gpu_alloc_errors` by **84%** (`21.1/ep`, `0` across steady-state episodes 1–4 of batch 0). Canonical SHA-256 ledger & scorecards: [2026-11-29-canonical-2000/](brain/anvilbench/scorecards/2026-11-29-canonical-2000/RUN_LEDGER.json) · [CLAIMS-AND-PROTOCOL.md](brain/anvilbench/CLAIMS-AND-PROTOCOL.md).
 
 ---
 
 ## Silicon Paper Trial: What Worked vs What Failed on Hardware
 
 Every recent VLA/LLM acceleration technique was implemented on `sm_87` and judged against hardware wall-clock and the 2,000-episode gate:
-- **Kept — `SpinQuant` (ICLR '25) & `QuaRot` (NeurIPS '24):** Block-128 Hadamard rotation fused into `RMSNorm`/`GeGLU` warp shuffles with per-128 group scales cut activation quantization error (`0.0081 → 0.0014` VLM, `5.7×` CPU f32 grid; `0.0029` LIBERO / `0.0059` Base mean L1 on-board `sm_87` in [`brain/results/w8a8_rotation_2026-11-30/`](brain/results/w8a8_rotation_2026-11-30/README.md)) with `0` extra HBM passes.
+- **Kept — `SpinQuant` (ICLR '25) & `QuaRot` (NeurIPS '24):** Block-128 Hadamard rotation (2 stages in thread registers + 5 via `__shfl_xor_sync`) fused into `RMSNorm`/`GeGLU` with per-128 group scales cut activation quantization error (`0.0081 → 0.0014` VLM, `5.7×` CPU f32 grid; `0.0029` LIBERO / `0.0059` Base mean L1 on-board `sm_87` in [`brain/results/w8a8_rotation_2026-11-30/`](brain/results/w8a8_rotation_2026-11-30/README.md)) with `0` extra HBM passes.
 - **Kept — `Real-Time Chunking` (`arXiv:2506.07339`):** Sub-`500 ms` chunk latency (`323.4 ms` p50 / `327.8 ms` p99 2-cam `n = 100`; `432.2 ms` p50 / `447.9 ms` p99 3-cam) plus native `RtcMode::Inpaint` and `RtcMode::Trained` continuation (`pi05.rs`).
-- **Rejected — `VLA-Cache` (NeurIPS '25, `arXiv:2502.02175`):** Implemented and profiled on LIBERO rollouts; moving wrist cameras + full-image SigLIP self-attention yielded a **`0%` token cache hit rate**.
+- **Rejected — `VLA-Cache` (NeurIPS '25, `arXiv:2502.02175`):** Whole-camera caching (`BRAIN_CAM_CACHE`) hit **`0%`** across closed-loop LIBERO chunks, and patch-level profiling (`brain_ref.token_reuse`) showed that while **`78–83%`** of patches stay still on a fixed camera, only **`1–4%`** stay still on the moving wrist camera alongside full-image SigLIP self-attention.
 - **Rejected — Plain 4-Bit VLM Weights (`W4`):** Induced step-0 gripper sign flips on contact-critical grasps despite benign scalar MSE ([`brain/QUANT-4BIT.md`](brain/QUANT-4BIT.md)).
 - **10 Additional Measured Dead Ends:** `cudaHostAllocMapped` zero-copy (`+2.2 ms`), TensorRT 10.3 `DequantizeLinear` folding back to FP16 ([`brain/TENSORRT-AUDIT.md`](brain/TENSORRT-AUDIT.md)), side-stream weight prefetch (`+11 ms` under bandwidth saturation), and more in [`docs/ABLATIONS-AND-DEAD-ENDS.md`](docs/ABLATIONS-AND-DEAD-ENDS.md).
 
@@ -237,7 +241,7 @@ anvil-rt/
 ├── include/
 │   └── anvil_rt.h                     # Zero-dependency C99/C++ extern "C" ABI
 ├── sdk/
-│   └── python/                        # `pip install anvil-rt` ctypes SDK + LeRobot adapter
+│   └── python/                        # Zero-Python-overhead ctypes SDK + LeRobot adapter
 ├── assets/
 │   ├── sample_obs.safetensors         # 597 KB deterministic 2-cam observation fixture
 │   └── charts/                        # Embedded benchmark & architecture SVGs

@@ -24,8 +24,8 @@
 
 ## Hardware Telemetry Boundary (Strict Separation)
 - **Physical 8 GB Jetson Orin Nano Super** (1,200 LIBERO-family rollouts, live `tegrastats`): steady p50 **371.5 ms**, **171.8 successes/hr** (Dev LIBERO-family), peak RAM **7,485 MiB** (`<= 7,607 MiB`, 8 GB fit `True`), mean power **8.35 W**, **0.060 Wh/success**, peak **58.4 °C** (0 thermal throttles).
-- **Cloud Simulation Hosts** (Vast 1 RTX 4090, Vast 2 A100 80 GB `sm_80` running exact same `brain-rt` W8A8 111 KB-smem kernel, Vast 3 A40 48 GB for RoboTwin/OmniGibson): cloud RAM/latency are **never** reported as Jetson edge metrics. *(Note: the merged `anvil1_*_paired_1000.json/.md` files compute `max(peak_ram_mib)` across all merged rows, which reflects cloud OmniGibson RAM ~35 GiB rather than Jetson RAM.)*
+- **Cloud Simulation Hosts** (RTX 4090, A100 80 GB `sm_80` running exact same `brain-rt` W8A8 111 KB-smem kernel, and A40 48 GB for RoboTwin/OmniGibson): cloud RAM/latency are **never** reported as Jetson edge metrics. *(Note: the merged `anvil1_*_paired_1000.json/.md` files compute `max(peak_ram_mib)` across all merged rows, which reflects cloud OmniGibson RAM ~35 GiB rather than Jetson RAM.)*
 
 ## Provenance & Open Coverage Gap
 - Raw per-episode JSONLs (4,000 total rows) and all 4 quantized `rotmix2` 8-bit checkpoints are archived in off-box object storage and synced locally outside git (`~/.cache/brain/anvilbench/`).
-- **Known gap (400 rows):** Stock Sealed `libero` (200) and `libero_pro` (200) crashed on Vast 1 (Pod 1 setup exited early before downloading `LIBERO-Pro`); queued for a ~45-min rerun to complete 1,000-vs-1,000 Sealed parity.
+- **Known gap in Nov 27 snapshot (400 rows, subsequently closed in `2026-11-29-canonical-2000/`):** Stock held-out `libero` (200) and `libero_pro` (200) failed initial environment setup before downloading `LIBERO-Pro` and were completed in the canonical Nov 29 run.

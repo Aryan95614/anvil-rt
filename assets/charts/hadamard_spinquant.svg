@@ -25,14 +25,14 @@
 
   <rect x="40" y="264" width="252" height="124" rx="6" fill="#FDF2F0" stroke="#E7C1BA" stroke-width="1"/>
   <text x="54" y="290" fill="#292524" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="11.5">Quant step   : amax / 127 (wide)</text>
-  <text x="54" y="314" fill="#9E2F1E" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="12" font-weight="700">Mean |Δa|    : 0.0116</text>
-  <text x="54" y="336" fill="#9E2F1E" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="12">Max  |Δa|    : 0.0970</text>
-  <text x="54" y="366" fill="#57534E" font-family="system-ui, sans-serif" font-size="11">Exceeds stock bf16 drift bar (0.052)</text>
+  <text x="54" y="314" fill="#9E2F1E" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="12" font-weight="700">VLM |Δa|     : 0.0081 (per-token)</text>
+  <text x="54" y="336" fill="#9E2F1E" font-family="'SFMono-Regular', Menlo, Consolas, monospace" font-size="11.5">All-layer    : 0.0100 mean</text>
+  <text x="54" y="366" fill="#57534E" font-family="system-ui, sans-serif" font-size="11">Exceeds stock bf16 noise floor (0.0042)</text>
 
   <!-- Card 2: Fused Sylvester Hadamard -->
   <rect x="328" y="78" width="284" height="328" rx="8" fill="#FFFFFF" stroke="#A7D7BC" stroke-width="1.3"/>
   <text x="344" y="104" fill="#135332" font-family="Georgia, 'Times New Roman', serif" font-size="14.5" font-weight="700">2. Fused Hadamard H_128 W8A8</text>
-  <text x="344" y="123" fill="#57534E" font-family="system-ui, sans-serif" font-size="11.5">7-stage __shfl_xor_sync butterfly in norm/GELU</text>
+  <text x="344" y="123" fill="#57534E" font-family="system-ui, sans-serif" font-size="11.5">2 reg + 5 __shfl_xor_sync stages in norm/GELU</text>
 
   <line x1="348" y1="226" x2="592" y2="226" stroke="#D6D3CB" stroke-width="1.2"/>
   <g fill="#238451">

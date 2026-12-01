@@ -15,7 +15,7 @@ Verify which backend, shared-memory tier, dtype, and kernels `anvil-rt` selects 
 ```
 
 ```python
-# Python SDK (`pip install anvil-rt` or source install)
+# Python SDK (git+https://github.com/Aryan95614/anvil-rt.git#subdirectory=sdk/python)
 import anvil_rt
 print(anvil_rt.device_info("auto"))
 ```
