@@ -80,12 +80,14 @@ class EpisodeRecord:
     # Optional video path (always outside git; never training data on sealed runs)
     video_path: str | None = None
     schema_version: int = SCHEMA_VERSION
+    # True only for MockLiberoBackend (`--dry-run`) rows: sha256-derived placeholders, never a measurement.
+    synthetic: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
 
 
-REQUIRED_KEYS = frozenset(EpisodeRecord.__dataclass_fields__.keys())
+REQUIRED_KEYS = frozenset(EpisodeRecord.__dataclass_fields__.keys()) - {"synthetic"}
 
 
 def _is_finite_number(val: object) -> bool:

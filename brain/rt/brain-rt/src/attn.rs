@@ -17,8 +17,11 @@ pub const SMEM: u32 = (BM * (HEAD_DIM + 8) * 2 + 4 * 64 * HEAD_DIM * 2) as u32;
 /// Dynamic shared memory of `attn_k32_bf16`: the q tile (64 x 264 bf16) and two stages of 32 x 256 bf16 k/v tiles (99,328 B).
 pub const SMEM_32: u32 = (BM * (HEAD_DIM + 8) * 2 + 4 * 32 * HEAD_DIM * 2) as u32;
 
-/// Whether the fused attention is on (`BRAIN_ATTN=1`; CUDA, bf16 only).
+/// Whether the fused attention is on (`BRAIN_ATTN=1` or per-engine `RuntimeOptions.attn`; CUDA, bf16 only).
 pub fn enabled() -> bool {
+    if let Some(opts) = crate::config::active_options() {
+        return cfg!(feature = "cuda") && opts.attn;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| cfg!(feature = "cuda") && std::env::var("BRAIN_ATTN").is_ok_and(|v| v == "1"))
 }
@@ -27,7 +30,7 @@ pub fn enabled() -> bool {
 pub fn attention(q: &Tensor, k: &Tensor, v: &Tensor, kv_real: usize, scale: f64) -> Result<Tensor> {
     let (b, t, h, d) = q.dims4()?;
     let s = k.dim(2)?;
-    if b != 1 || d != HEAD_DIM || k.dims4()? != (1, 1, s, HEAD_DIM) || v.dims4()? != (1, 1, s, HEAD_DIM) || kv_real == 0 || kv_real > s || s % 8 != 0 {
+    if b != 1 || t == 0 || h == 0 || d != HEAD_DIM || k.dims4()? != (1, 1, s, HEAD_DIM) || v.dims4()? != (1, 1, s, HEAD_DIM) || kv_real == 0 || kv_real > s {
         candle_core::bail!("fused attention: q {:?} k {:?} v {:?} kv_real {kv_real}", q.dims(), k.dims(), v.dims());
     }
     q.contiguous()?
@@ -114,9 +117,26 @@ impl CustomOp3 for Attn {
         if candle_core::backend::BackendStorage::dtype(s1) != candle_core::DType::BF16 {
             candle_core::bail!("fused attention: bf16 only on CUDA");
         }
+        if !l1.is_contiguous()
+            || !l2.is_contiguous()
+            || !l3.is_contiguous()
+            || l1.start_offset() % 8 != 0
+            || l2.start_offset() % 8 != 0
+            || l3.start_offset() % 8 != 0
+        {
+            candle_core::bail!(
+                "fused attention: q/k/v must be contiguous and 8-element (16-byte) aligned, got offsets ({}, {}, {})",
+                l1.start_offset(),
+                l2.start_offset(),
+                l3.start_offset()
+            );
+        }
         let (_, t, h, d) = l1.shape().dims4()?;
         let s = l2.shape().dims4()?.2;
         let m = t * h;
+        if m == 0 || s == 0 {
+            candle_core::bail!("fused attention: empty q/k (m={m}, s={s})");
+        }
         let dev = &s1.device;
         let q = s1.as_cuda_slice::<half::bf16>()?.slice(l1.start_offset()..);
         let k = s2.as_cuda_slice::<half::bf16>()?.slice(l2.start_offset()..);

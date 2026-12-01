@@ -22,8 +22,11 @@ const THREADS: usize = 256;
 /// Widest row the kernel takes: threads times the columns each keeps in registers (`GLUE_PER` = 8).
 const MAX_W: usize = 8 * THREADS;
 
-/// `BRAIN_FUSE_GLUE=1`. Read once per process; says on stderr, once, when the flag is set (see [`note`]).
+/// `BRAIN_FUSE_GLUE=1` or per-engine `RuntimeOptions.fuse_glue`.
 pub fn enabled() -> bool {
+    if let Some(opts) = crate::config::active_options() {
+        return opts.fuse_glue;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let v = std::env::var_os("BRAIN_FUSE_GLUE");

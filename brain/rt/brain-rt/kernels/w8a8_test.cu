@@ -81,6 +81,12 @@ int main(int argc, char** argv) {
     printf("{\"gpu\": \"%s\", \"sms\": %d, \"l2_bytes\": %d, \"smem_per_block_optin\": %zu}\n", prop.name, prop.multiProcessorCount, prop.l2CacheSize, prop.sharedMemPerBlockOptin);
     cublasHandle_t cb; cublasCreate(&cb);
     double sum_ours = 0, sum_i8 = 0, sum_bf = 0;
+    // One PaliGemma layer runs the four shapes 2, 2, 2, 1 times: q,o / k,v / gate,up / down = 7 int8 GEMMs.
+    static const int PER_LAYER[] = {2, 2, 2, 1};
+    const int NV = (int)(sizeof(VARIANTS) / sizeof(VARIANTS[0]));
+    std::vector<double> layer_v(NV, 0.0);
+    double layer_i8 = 0, layer_bf = 0;
+    int si = 0;
     int bad = 0;
     for (auto& sh : shapes) {
         const int K = sh[0], N = sh[1], G = K / 128;
@@ -201,6 +207,7 @@ int main(int argc, char** argv) {
             }
             float tv = 1e9; for (int rr = 0; rr < 3; rr++) tv = std::fmin(tv, time_ms(run));
             snprintf(vbuf + strlen(vbuf), sizeof(vbuf) - strlen(vbuf), " \"%s_ms\": %.3f, \"%s_bad\": %d,", v.name, tv, v.name, vb);
+            layer_v[&v - VARIANTS] += PER_LAYER[si] * tv;
             if (v.checked) bad += vb;
         }
         // 4. Timing.
@@ -222,9 +229,13 @@ int main(int argc, char** argv) {
                vbuf, M, K, N, tbad, sbad, qbad, qoff1, maxrel, gbad, t_quant, t_gemm, t_i8, t_bf, (int)st8);
         bad += tbad + (int)sbad + (int)qbad + gbad;
         sum_ours += t_quant + t_gemm; sum_i8 += t_i8; sum_bf += t_bf;
+        layer_i8 += PER_LAYER[si] * t_i8; layer_bf += PER_LAYER[si] * t_bf; si++;
         cudaFree(dx); cudaFree(dqt); cudaFree(dW); cudaFree(dA); cudaFree(dsa); cudaFree(dsw); cudaFree(dswc); cudaFree(dsw2); cudaFree(dsa2); cudaFree(dout); cudaFree(dC32);
         cudaFree(dout_bf); cudaFree(dWb); cudaFree(dxb);
     }
+    printf("{\"M\": %d, \"gemms_per_layer\": 7,", M);
+    for (int i = 0; i < NV; i++) printf(" \"%s_per_layer_ms\": %.2f,", VARIANTS[i].name, layer_v[i]);
+    printf(" \"cublas_int8_per_layer_ms\": %.2f, \"cublas_bf16_per_layer_ms\": %.2f}\n", layer_i8, layer_bf);
     printf("{\"sum_quant_plus_gemm_ms\": %.2f, \"sum_cublas_int8_ms\": %.2f, \"sum_cublas_bf16_ms\": %.2f, \"bad\": %d}\n", sum_ours, sum_i8, sum_bf, bad);
     return bad != 0;
 }

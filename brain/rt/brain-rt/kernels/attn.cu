@@ -6,7 +6,7 @@
 // Shapes. q is token-major (T, H, 256) after RoPE = a plain (M = T * H, 256) row matrix (every query row attends the
 // same keys, since there is one KV head); k, v are (S, 256) after RoPE / as projected; out (M, 256) = (T, H * 256).
 // Only keys [0, kv_real) count; keys in [kv_real, S) are padding and get zero weight (so the prefix needs no mask and
-// the expert's padded 896-key buffer with 882 real keys works as is). Requires S % 8 == 0 (cp.async rows), any M.
+// the expert's padded 896-key buffer with 882 real keys works as is). Any S >= 1 (rows >= S are zero-filled), any M.
 //
 // Tiles: block 64 query rows (4 warps x 16 rows), 64 keys per step; q tile in shared memory (padded rows), k / v
 // tiles in shared memory (XOR-swizzled 16-byte chunks, no padding), both double-buffered: 64 x 528 + 4 x 32,768 =

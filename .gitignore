@@ -1,6 +1,8 @@
 # Build artifacts
 target/
 **/target/
+.cargo/
+**/.cargo/
 *.o
 *.so
 *.dylib

@@ -24,8 +24,8 @@ pub struct CudaCaps {
     pub compute_cap: u32,
     pub max_optin_smem: u32,
     pub integrated: bool,
-    pub total_vram_mib: u64,
-    pub free_vram_mib: u64,
+    pub total_vram_mib: Option<u64>,
+    pub free_vram_mib: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -51,36 +51,90 @@ pub fn cuda(ordinal: usize) -> Result<Device> {
     Device::new_cuda(ordinal)
 }
 
-/// Parse `"cpu"`, `"cuda"`, or `"cuda:N"` into a `candle_core::Device`.
+/// Parse `"auto"`, `"cpu"`, `"cuda"`, or `"cuda:N"` into a `candle_core::Device`.
 pub fn parse_spec(d: &str) -> std::result::Result<Device, String> {
     match d {
+        "auto" => {
+            if cfg!(feature = "cuda") {
+                Ok(cuda(0).unwrap_or(Device::Cpu))
+            } else {
+                Ok(Device::Cpu)
+            }
+        }
         "cpu" => Ok(Device::Cpu),
-        "cuda" => cuda(0).map_err(|e| e.to_string()),
+        "cuda" => {
+            if !cfg!(feature = "cuda") {
+                return Err("this brain-rt binary was built without --features cuda; rebuild with it, or use --device cpu --dtype f32".into());
+            }
+            cuda(0).map_err(|e| e.to_string())
+        }
         _ if d.starts_with("cuda:") => {
+            if !cfg!(feature = "cuda") {
+                return Err("this brain-rt binary was built without --features cuda; rebuild with it, or use --device cpu --dtype f32".into());
+            }
             let ord: usize = d["cuda:".len()..].parse().map_err(|_| format!("invalid cuda ordinal in {d:?}"))?;
             cuda(ord).map_err(|e| e.to_string())
         }
-        _ => Err(format!("unknown device {d:?} (expected \"cpu\", \"cuda\", or \"cuda:N\")")),
+        _ => Err(format!("unknown device {d:?} (expected \"auto\", \"cpu\", \"cuda\", or \"cuda:N\")")),
     }
 }
 
-/// Parse `"cpu"`, `"cuda"`, or `"cuda:N"` into `None` (CPU) or `Some(ordinal)` without initializing cuBLAS/cuRAND.
+/// Parse `"auto"`, `"cpu"`, `"cuda"`, or `"cuda:N"` into `None` (CPU) or `Some(ordinal)` without initializing cuBLAS/cuRAND.
 pub fn parse_ordinal(d: &str) -> std::result::Result<Option<usize>, String> {
     match d {
+        "auto" => {
+            #[cfg(feature = "cuda")]
+            {
+                if candle_core::cuda_backend::cudarc::driver::CudaContext::new(0).is_ok() {
+                    return Ok(Some(0));
+                }
+            }
+            Ok(None)
+        }
         "cpu" => Ok(None),
         "cuda" => Ok(Some(0)),
         _ if d.starts_with("cuda:") => {
             let ord: usize = d["cuda:".len()..].parse().map_err(|_| format!("invalid cuda ordinal in {d:?}"))?;
             Ok(Some(ord))
         }
-        _ => Err(format!("unknown device {d:?} (expected \"cpu\", \"cuda\", or \"cuda:N\")")),
+        _ => Err(format!("unknown device {d:?} (expected \"auto\", \"cpu\", \"cuda\", or \"cuda:N\")")),
     }
 }
 
-/// Parse `nvidia-smi --query-gpu=compute_cap --format=csv,noheader,nounits` output (`"8.9\n"` -> `Some("89")`).
+/// Resolve `"auto"`, `"f32"`, `"bf16"`, or `"f16"` against `device`, failing early on unsupported CPU dtypes.
+pub fn parse_dtype_for_device(d: &str, device: &Device) -> std::result::Result<candle_core::DType, String> {
+    match d {
+        "auto" => {
+            #[cfg(feature = "cuda")]
+            if let Device::Cuda(dev) = device {
+                let caps = cuda_caps(dev);
+                return Ok(if caps.compute_cap < 80 { candle_core::DType::F16 } else { candle_core::DType::BF16 });
+            }
+            let _ = device;
+            Ok(candle_core::DType::F32)
+        }
+        "f32" => Ok(candle_core::DType::F32),
+        "bf16" | "f16" if !device.is_cuda() => {
+            Err("bf16/f16 matmul is unsupported on CPU; use --dtype f32".into())
+        }
+        "bf16" => Ok(candle_core::DType::BF16),
+        "f16" => Ok(candle_core::DType::F16),
+        _ => Err(format!("unknown dtype {d:?} (expected \"auto\", \"bf16\", \"f16\", or \"f32\")")),
+    }
+}
+
+/// Parse `nvidia-smi --query-gpu=compute_cap --format=csv,noheader,nounits` output (`"8.9\n8.6\n"` -> `Some("86")`).
+/// On mixed multi-GPU hosts, selects the minimum numeric capability so PTX stays forward-compatible across all GPUs.
 pub fn parse_compute_cap(raw: &str) -> Option<String> {
-    let s: String = raw.lines().map(str::trim).find(|l| !l.is_empty())?.chars().filter(|c| !c.is_whitespace() && *c != '.').collect();
-    (s.len() >= 2 && s.bytes().all(|b| b.is_ascii_digit())).then_some(s)
+    raw.lines()
+        .filter_map(|line| {
+            let s: String = line.trim().chars().filter(|c| !c.is_whitespace() && *c != '.').collect();
+            (s.len() >= 2 && s.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| s.parse::<u32>().ok().map(|num| (num, s)))
+                .flatten()
+        })
+        .min_by_key(|(num, _)| *num)
+        .map(|(_, s)| s)
 }
 
 /// Clamp `build.rs` PTX compilation target to `>= 80` so pre-Ampere hosts still compile `sm_80` PTX cleanly.
@@ -101,23 +155,27 @@ pub fn should_use_99k(env_val: Option<&str>, dev_optin_smem: u32, needed_smem: u
     }
 }
 
-/// Whether `caps` has enough VRAM to load the 3.3B `pi0.5` W8T checkpoint.
+/// Whether `caps` has enough VRAM to load the 3.3B `pi0.5` W8T checkpoint (`None` if VRAM telemetry is unavailable).
 /// On Tegra unified memory (`integrated == true`), Linux file page cache sits inside `cuMemGetInfo_v2` until reclaimed
 /// via `POSIX_FADV_DONTNEED`, so total unified RAM governs fit; on discrete PCIe GPUs, live free VRAM is checked too.
-pub fn fits_pi05_w8t(caps: &CudaCaps) -> bool {
+pub fn fits_pi05_w8t(caps: &CudaCaps) -> Option<bool> {
+    let total = caps.total_vram_mib?;
     if caps.compute_cap < 80 {
-        return caps.total_vram_mib >= MIN_PRE_AMPERE_VRAM_MIB
-            && (caps.integrated || caps.free_vram_mib >= MIN_PRE_AMPERE_VRAM_MIB);
+        let free_ok = if caps.integrated { true } else { caps.free_vram_mib? >= MIN_PRE_AMPERE_VRAM_MIB };
+        return Some(total >= MIN_PRE_AMPERE_VRAM_MIB && free_ok);
     }
-    if caps.total_vram_mib < MIN_TOTAL_VRAM_MIB {
-        return false;
+    if total < MIN_TOTAL_VRAM_MIB {
+        return Some(false);
     }
-    caps.integrated || caps.free_vram_mib >= MIN_DISCRETE_FREE_VRAM_MIB
+    if caps.integrated {
+        return Some(true);
+    }
+    Some(caps.free_vram_mib? >= MIN_DISCRETE_FREE_VRAM_MIB)
 }
 
 /// Actionable preflight VRAM check before reading 4.1 GiB of tensors (`BRAIN_SKIP_VRAM_CHECK=1` overrides).
 pub fn check_vram_budget(caps: &CudaCaps, skip_env: Option<&str>) -> std::result::Result<(), String> {
-    if skip_env == Some("1") || fits_pi05_w8t(caps) {
+    if skip_env == Some("1") || fits_pi05_w8t(caps) != Some(false) {
         return Ok(());
     }
     let req = if caps.compute_cap < 80 {
@@ -125,12 +183,14 @@ pub fn check_vram_budget(caps: &CudaCaps, skip_env: Option<&str>) -> std::result
     } else {
         format!(">= {MIN_DISCRETE_FREE_VRAM_MIB} MiB free and >= {MIN_TOTAL_VRAM_MIB} MiB total")
     };
+    let free_mib = caps.free_vram_mib.unwrap_or(0);
+    let total_mib = caps.total_vram_mib.unwrap_or(0);
     Err(format!(
         "insufficient CUDA memory on cuda:{} ({}, sm_{}): {} MiB free / {} MiB total \
          (3.3B pi0.5 W8T requires {req}). Close GPU apps to free VRAM, run on CPU \
          (`--device cpu --dtype f32`, ~4.5 GB RAM), benchmark on cloud (`modal run examples/modal_bench.py`), \
          or set BRAIN_SKIP_VRAM_CHECK=1 to override.",
-        caps.ordinal, caps.name, caps.compute_cap, caps.free_vram_mib, caps.total_vram_mib
+        caps.ordinal, caps.name, caps.compute_cap, free_mib, total_mib
     ))
 }
 
@@ -155,7 +215,7 @@ pub fn report_from_caps(device_label: &str, caps: Option<&CudaCaps>, env_99k: Op
             attn_smem_bytes: 0,
         };
     };
-    let fits = Some(fits_pi05_w8t(c));
+    let fits = fits_pi05_w8t(c);
     if c.compute_cap < 80 {
         return DeviceReport {
             backend: "cuda",
@@ -164,8 +224,8 @@ pub fn report_from_caps(device_label: &str, caps: Option<&CudaCaps>, env_99k: Op
             compute_cap: Some(c.compute_cap),
             integrated_memory: c.integrated,
             max_optin_smem_bytes: Some(c.max_optin_smem),
-            total_vram_mib: Some(c.total_vram_mib),
-            free_vram_mib: Some(c.free_vram_mib),
+            total_vram_mib: c.total_vram_mib,
+            free_vram_mib: c.free_vram_mib,
             fits_pi05_w8t: fits,
             tier: "cuda_pre_ampere_f16_cublas",
             recommended_dtype: "f16",
@@ -203,8 +263,8 @@ pub fn report_from_caps(device_label: &str, caps: Option<&CudaCaps>, env_99k: Op
         compute_cap: Some(c.compute_cap),
         integrated_memory: c.integrated,
         max_optin_smem_bytes: Some(c.max_optin_smem),
-        total_vram_mib: Some(c.total_vram_mib),
-        free_vram_mib: Some(c.free_vram_mib),
+        total_vram_mib: c.total_vram_mib,
+        free_vram_mib: c.free_vram_mib,
         fits_pi05_w8t: fits,
         tier,
         recommended_dtype: "bf16",
@@ -216,12 +276,11 @@ pub fn report_from_caps(device_label: &str, caps: Option<&CudaCaps>, env_99k: Op
 }
 
 #[cfg(feature = "cuda")]
-fn query_vram_mib(ctx: &candle_core::cuda_backend::cudarc::driver::CudaContext) -> (u64, u64) {
-    let (free_b, total_b) = ctx
-        .mem_get_info()
-        .or_else(|_| ctx.total_mem().map(|t| (t, t)))
-        .unwrap_or((0, 0));
-    ((free_b as u64) / (1024 * 1024), (total_b as u64) / (1024 * 1024))
+fn query_vram_mib(ctx: &candle_core::cuda_backend::cudarc::driver::CudaContext) -> (Option<u64>, Option<u64>) {
+    match ctx.mem_get_info() {
+        Ok((free_b, total_b)) => (Some((free_b as u64) / (1024 * 1024)), Some((total_b as u64) / (1024 * 1024))),
+        Err(_) => (None, None),
+    }
 }
 
 #[cfg(feature = "cuda")]
@@ -270,9 +329,7 @@ pub fn cuda_caps_live(dev: &candle_core::cuda_backend::CudaDevice) -> CudaCaps {
     let mut map = caps_cache().lock().unwrap();
     let entry = map.entry(ordinal).or_insert_with(|| query_ctx_caps(ctx));
     entry.free_vram_mib = free_mib;
-    if total_mib > 0 {
-        entry.total_vram_mib = total_mib;
-    }
+    entry.total_vram_mib = total_mib;
     entry.clone()
 }
 
@@ -306,7 +363,11 @@ pub fn device_supports_sm80_ptx(device: &Device) -> bool {
 #[cfg(feature = "cuda")]
 pub fn use_99k_kernel(dev: &candle_core::cuda_backend::CudaDevice, needed_smem: u32) -> bool {
     let caps = cuda_caps(dev);
-    let env_val = std::env::var("BRAIN_RTX_99K").ok();
+    let env_val = if let Some(opts) = crate::config::active_options() {
+        opts.rtx_99k.map(|b| if b { "1".to_string() } else { "0".to_string() })
+    } else {
+        std::env::var("BRAIN_RTX_99K").ok()
+    };
     let use_99k = should_use_99k(env_val.as_deref(), caps.max_optin_smem, needed_smem);
     if use_99k {
         static LOGGED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<usize>>> = std::sync::OnceLock::new();
@@ -335,9 +396,7 @@ pub fn doctor(device_spec: &str) -> std::result::Result<DeviceReport, String> {
                 let mut map = caps_cache().lock().unwrap();
                 let entry = map.entry(ordinal).or_insert_with(|| query_ctx_caps(&ctx));
                 entry.free_vram_mib = free_mib;
-                if total_mib > 0 {
-                    entry.total_vram_mib = total_mib;
-                }
+                entry.total_vram_mib = total_mib;
                 entry.clone()
             };
             Ok(report_from_caps(&format!("cuda:{ordinal}"), Some(&caps), env_99k.as_deref(), gemm_v4))
@@ -358,6 +417,9 @@ mod tests {
     fn compute_cap_parser_and_ptx_clamp_cover_turing_through_blackwell() {
         assert_eq!(parse_compute_cap("8.9\n").as_deref(), Some("89"));
         assert_eq!(parse_compute_cap("8.6\n8.6\n").as_deref(), Some("86"));
+        assert_eq!(parse_compute_cap("8.9\n8.6\n").as_deref(), Some("86"));
+        assert_eq!(parse_compute_cap("12.0\n8.9\n").as_deref(), Some("89"));
+        assert_eq!(parse_compute_cap("8.9\n7.5\n").as_deref(), Some("75"));
         assert_eq!(parse_compute_cap(" 12.0 \n").as_deref(), Some("120"));
         assert_eq!(parse_compute_cap("7.5\n").as_deref(), Some("75"));
         assert_eq!(parse_compute_cap("[N/A]\n"), None);
@@ -392,8 +454,8 @@ mod tests {
             compute_cap: 75,
             max_optin_smem: 65_536,
             integrated: false,
-            total_vram_mib: 15_360,
-            free_vram_mib: 14_900,
+            total_vram_mib: Some(15_360),
+            free_vram_mib: Some(14_900),
         };
         let r_t4 = report_from_caps("cuda:0", Some(&t4), None, true);
         assert_eq!(
@@ -408,8 +470,8 @@ mod tests {
             compute_cap: 89,
             max_optin_smem: 101_376,
             integrated: false,
-            total_vram_mib: 24_564,
-            free_vram_mib: 23_800,
+            total_vram_mib: Some(24_564),
+            free_vram_mib: Some(23_800),
         };
         let r_rtx = report_from_caps("cuda:1", Some(&rtx), None, true);
         assert_eq!(
@@ -424,8 +486,8 @@ mod tests {
             compute_cap: 87,
             max_optin_smem: 166_912,
             integrated: true,
-            total_vram_mib: 7_607,
-            free_vram_mib: 2_100,
+            total_vram_mib: Some(7_607),
+            free_vram_mib: Some(2_100),
         };
         let r_orin = report_from_caps("cuda:0", Some(&orin), None, true);
         assert_eq!((r_orin.tier, r_orin.w8a8_kernel, r_orin.attn_kernel, r_orin.fits_pi05_w8t), ("cuda_tegra_164k", "w8a8_gemm4_bf16", "attn_bf16", Some(true)));
@@ -437,11 +499,25 @@ mod tests {
             compute_cap: 90,
             max_optin_smem: 232_448,
             integrated: false,
-            total_vram_mib: 81_559,
-            free_vram_mib: 80_900,
+            total_vram_mib: Some(81_559),
+            free_vram_mib: Some(80_900),
         };
         let r_h100 = report_from_caps("cuda:2", Some(&h100), None, true);
         assert_eq!((r_h100.tier, r_h100.w8a8_smem_bytes, r_h100.attn_smem_bytes), ("cuda_datacenter_164k", 113_664, 164_864));
+
+        // 6. Unavailable VRAM telemetry (`cuMemGetInfo_v2` error) yields honest `None` (`null` in JSON) without blocking load
+        let no_vram = CudaCaps {
+            ordinal: 0,
+            name: "NVIDIA A100".into(),
+            compute_cap: 80,
+            max_optin_smem: 166_912,
+            integrated: false,
+            total_vram_mib: None,
+            free_vram_mib: None,
+        };
+        let r_unknown = report_from_caps("cuda:0", Some(&no_vram), None, true);
+        assert_eq!((r_unknown.total_vram_mib, r_unknown.free_vram_mib, r_unknown.fits_pi05_w8t), (None, None, None));
+        assert!(check_vram_budget(&no_vram, None).is_ok());
 
         assert_eq!(parse_ordinal("cuda:3").unwrap(), Some(3));
         assert!(parse_ordinal("cuda:bad").is_err());
@@ -456,10 +532,10 @@ mod tests {
             compute_cap: 86,
             max_optin_smem: 101_376,
             integrated: false,
-            total_vram_mib: 4_096,
-            free_vram_mib: 3_500,
+            total_vram_mib: Some(4_096),
+            free_vram_mib: Some(3_500),
         };
-        assert!(!fits_pi05_w8t(&rtx3050_4gb));
+        assert_eq!(fits_pi05_w8t(&rtx3050_4gb), Some(false));
         let err = check_vram_budget(&rtx3050_4gb, None).unwrap_err();
         assert!(err.contains("RTX 3050 Laptop GPU") && err.contains("--device cpu") && err.contains("BRAIN_SKIP_VRAM_CHECK=1"), "{err}");
         assert!(check_vram_budget(&rtx3050_4gb, Some("1")).is_ok());
@@ -471,11 +547,11 @@ mod tests {
             compute_cap: 89,
             max_optin_smem: 101_376,
             integrated: false,
-            total_vram_mib: 6_144,
-            free_vram_mib: 4_900,
+            total_vram_mib: Some(6_144),
+            free_vram_mib: Some(4_900),
         };
         assert!(check_vram_budget(&rtx4050_6gb, None).is_ok());
-        rtx4050_6gb.free_vram_mib = 3_600;
+        rtx4050_6gb.free_vram_mib = Some(3_600);
         assert!(check_vram_budget(&rtx4050_6gb, None).is_err());
     }
 }

@@ -605,7 +605,7 @@ struct W8TDequant {
 fn dims_t(l1: &Layout, l2: &Layout) -> Result<(usize, usize, usize)> {
     let (rows, cols) = l1.shape().dims2()?;
     let (groups, scols) = l2.shape().dims2()?;
-    if scols != cols || groups == 0 || rows % groups != 0 || cols % 8 != 0 {
+    if rows == 0 || cols == 0 || scols != cols || groups == 0 || rows % groups != 0 || cols % 8 != 0 {
         candle_core::bail!("w8t dequant: weight {:?} and scale {:?} do not fit", l1.dims(), l2.dims());
     }
     if !l1.is_contiguous() || !l2.is_contiguous() {
@@ -660,6 +660,13 @@ impl W8TDequant {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (rows, cols, group) = dims_t(l1, l2)?;
+        if l1.start_offset() % 8 != 0 || l2.start_offset() % 4 != 0 {
+            candle_core::bail!(
+                "w8t dequant: qt/st start_offset ({}, {}) must be (8, 4)-element aligned",
+                l1.start_offset(),
+                l2.start_offset()
+            );
+        }
         let dev = &s1.device;
         let q = s1.as_cuda_slice::<u8>()?.slice(l1.start_offset()..);
         let s = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
@@ -734,7 +741,7 @@ impl W4TDequant {
         let (p, cols) = l1.shape().dims2()?;
         let (groups, scols) = l2.shape().dims2()?;
         let rows = 2 * p;
-        if scols != cols || groups == 0 || rows % groups != 0 || (rows / groups) % 2 != 0 || cols % 16 != 0 {
+        if p == 0 || cols == 0 || scols != cols || groups == 0 || rows % groups != 0 || (rows / groups) % 2 != 0 || cols % 16 != 0 {
             candle_core::bail!("w4t dequant: weight {:?} and scale {:?} do not fit", l1.dims(), l2.dims());
         }
         if !l1.is_contiguous() || !l2.is_contiguous() || l1.start_offset() % 16 != 0 || l2.start_offset() % 4 != 0 {
@@ -816,9 +823,31 @@ impl candle_core::CustomOp3 for W8Gemm {
         use candle_core::cuda_backend::WrapErr;
         let (m, k) = l1.shape().dims2()?;
         let (k2, n) = l2.shape().dims2()?;
-        let group = k / l3.shape().dims2()?.0;
-        if k2 != k || n % 128 != 0 || k % 32 != 0 || group % 32 != 0 || !l1.is_contiguous() || !l2.is_contiguous() || !l3.is_contiguous() {
+        let (sgroups, sn) = l3.shape().dims2()?;
+        if m == 0 || k == 0 || n == 0 || sgroups == 0 || sn != n || k % sgroups != 0 {
             candle_core::bail!("w8 gemm: x {:?} qt {:?} st {:?}", l1.dims(), l2.dims(), l3.dims());
+        }
+        let group = k / sgroups;
+        if k2 != k
+            || n % 128 != 0
+            || k % 32 != 0
+            || group % 32 != 0
+            || !l1.is_contiguous()
+            || !l2.is_contiguous()
+            || !l3.is_contiguous()
+            || l1.start_offset() % 8 != 0
+            || l2.start_offset() % 16 != 0
+            || l3.start_offset() % 4 != 0
+        {
+            candle_core::bail!(
+                "w8 gemm: x {:?} qt {:?} st {:?} offsets ({}, {}, {})",
+                l1.dims(),
+                l2.dims(),
+                l3.dims(),
+                l1.start_offset(),
+                l2.start_offset(),
+                l3.start_offset()
+            );
         }
         let dev = &s1.device;
         let x = s1.as_cuda_slice::<half::bf16>()?.slice(l1.start_offset()..);
@@ -853,7 +882,7 @@ const W8_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/w8_dequant.ptx"));
 fn dims(l1: &Layout, l2: &Layout) -> Result<(usize, usize, usize)> {
     let (rows, cols) = l1.shape().dims2()?;
     let (srows, groups) = l2.shape().dims2()?;
-    if srows != rows || groups == 0 || cols % groups != 0 || (cols / groups) % 4 != 0 {
+    if rows == 0 || cols == 0 || srows != rows || groups == 0 || cols % groups != 0 || (cols / groups) % 4 != 0 {
         candle_core::bail!("w8 dequant: weight {:?} and scale {:?} do not fit", l1.dims(), l2.dims());
     }
     if !l1.is_contiguous() || !l2.is_contiguous() {
@@ -889,6 +918,9 @@ impl CustomOp2 for W8Dequant {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (rows, cols, group) = dims(l1, l2)?;
+        if l1.start_offset() % 4 != 0 {
+            candle_core::bail!("w8 dequant: q start_offset ({}) must be 4-byte aligned", l1.start_offset());
+        }
         let dev = &s1.device;
         let q = s1.as_cuda_slice::<u8>()?.slice(l1.start_offset()..);
         let s = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);

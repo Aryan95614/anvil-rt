@@ -15,7 +15,7 @@ mod kernels {
         let mut k = 0usize;
         while k < chunk as usize {
             // SAFETY: each thread owns `chunk` consecutive outputs.
-            unsafe { *out.get_unchecked_mut(base + k) = a[base + k] * s + b[base + k] };
+            unsafe { *out.get_unchecked_mut(base + k) = a[base + k].mul_add(s, b[base + k]) };
             k += 1;
         }
     }

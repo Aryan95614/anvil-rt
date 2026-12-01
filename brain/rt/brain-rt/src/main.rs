@@ -31,9 +31,9 @@ enum Cmd {
     Bench {
         #[arg(long)]
         weights: PathBuf,
-        #[arg(long, default_value = "cpu")]
+        #[arg(long, default_value = "auto")]
         device: String,
-        #[arg(long, default_value = "f32")]
+        #[arg(long, default_value = "auto")]
         dtype: String,
         /// prefix length: 3 x 256 image tokens + 200 prompt tokens
         #[arg(long, default_value_t = 968)]
@@ -49,9 +49,9 @@ enum Cmd {
         /// directory of frame_*.safetensors
         #[arg(long)]
         dir: PathBuf,
-        #[arg(long, default_value = "cpu")]
+        #[arg(long, default_value = "auto")]
         device: String,
-        #[arg(long, default_value = "f32")]
+        #[arg(long, default_value = "auto")]
         dtype: String,
         /// real action dimensions to score (LIBERO: 7; the model pads to 32)
         #[arg(long, default_value_t = 7)]
@@ -75,9 +75,9 @@ enum Cmd {
         noise: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
-        #[arg(long, default_value = "cpu")]
+        #[arg(long, default_value = "auto")]
         device: String,
-        #[arg(long, default_value = "f32")]
+        #[arg(long, default_value = "auto")]
         dtype: String,
         /// timed repeats after one warm-up; timings go to stderr as JSON
         #[arg(long, default_value_t = 0)]
@@ -95,9 +95,9 @@ enum Cmd {
     Serve {
         #[arg(long)]
         weights: PathBuf,
-        #[arg(long, default_value = "cpu")]
+        #[arg(long, default_value = "auto")]
         device: String,
-        #[arg(long, default_value = "f32")]
+        #[arg(long, default_value = "auto")]
         dtype: String,
     },
     /// Inspect compute backend, GPU compute capability, shared-memory tier, and selected kernels (JSON, zero weights).
@@ -110,7 +110,8 @@ enum Cmd {
 fn serve(weights: PathBuf, device: &str, dtype: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use std::io::{BufRead, Write};
     let device = parse_device(device)?;
-    let model = Pi05::load(&weights, &config_for(&device), parse_dtype(dtype)?, &device)?;
+    let dtype = parse_dtype(dtype, &device)?;
+    let model = Pi05::load(&weights, &config_for(&device), dtype, &device)?;
     let dump_memory = std::env::var("BRAIN_DUMP_MEMORY").is_ok_and(|v| !v.is_empty());
     let answer = |path: &str| -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let inputs = candle_core::safetensors::load(path, &candle_core::Device::Cpu)?;
@@ -166,20 +167,16 @@ fn config_for(device: &candle_core::Device) -> Pi05Config {
     Pi05Config::for_device(device)
 }
 
-fn parse_dtype(d: &str) -> Result<candle_core::DType, Box<dyn std::error::Error + Send + Sync>> {
-    Ok(match d {
-        "f32" => candle_core::DType::F32,
-        "bf16" => candle_core::DType::BF16,
-        "f16" => candle_core::DType::F16,
-        d => return Err(format!("unknown dtype {d}").into()),
-    })
+fn parse_dtype(d: &str, device: &candle_core::Device) -> Result<candle_core::DType, Box<dyn std::error::Error + Send + Sync>> {
+    Ok(brain_rt::device::parse_dtype_for_device(d, device)?)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn eval(weights: PathBuf, dir: PathBuf, device: &str, dtype: &str, dims: usize, seeds: Option<usize>, a8: bool) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     brain_rt::qlinear::set_a8(a8);
     let dev = parse_device(device)?;
-    let model = Pi05::load(&weights, &config_for(&dev), parse_dtype(dtype)?, &dev)?;
+    let dt = parse_dtype(dtype, &dev)?;
+    let model = Pi05::load(&weights, &config_for(&dev), dt, &dev)?;
     let mut files: Vec<_> = std::fs::read_dir(&dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "safetensors")).collect();
     files.sort();
     let mut frames = Vec::new();
@@ -202,7 +199,8 @@ fn eval(weights: PathBuf, dir: PathBuf, device: &str, dtype: &str, dims: usize, 
 }
 
 fn bench(weights: PathBuf, device: &str, dtype: &str, prefix: usize, iters: usize) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let (device, dtype) = (parse_device(device)?, parse_dtype(dtype)?);
+    let device = parse_device(device)?;
+    let dtype = parse_dtype(dtype, &device)?;
     let vb = Weights::open(&weights)?.var_builder(dtype, &device)?;
     let timings = brain_rt::bench::run(vb, &device, dtype, prefix, iters)?;
     let chunk = brain_rt::bench::chunk_estimate_ms(&timings);
@@ -221,7 +219,8 @@ fn run(
     repeat: usize,
     task: Option<String>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let (run_device, run_dtype) = (parse_device(device)?, parse_dtype(dtype)?);
+    let run_device = parse_device(device)?;
+    let run_dtype = parse_dtype(dtype, &run_device)?;
     let cfg = config_for(&run_device);
     let device = candle_core::Device::Cpu;
     let mut inputs = candle_core::safetensors::load(&obs, &device)?;
@@ -229,7 +228,7 @@ fn run(
         let vec = |k: &str| -> Result<Vec<f64>, Box<dyn std::error::Error + Send + Sync>> {
             Ok(inputs.get(k).ok_or(format!("obs file lacks `{k}`"))?.to_dtype(candle_core::DType::F64)?.flatten_all()?.to_vec1()?)
         };
-        let tok = brain_rt::prompt::PromptTokenizer::from_default_dir()?;
+        let tok = brain_rt::prompt::PromptTokenizer::for_checkpoint(&weights)?;
         let (ids, mask) = brain_rt::prompt::prompt_tensors(&tok, &task, &vec("state")?, &vec("state_q01")?, &vec("state_q99")?)?;
         inputs.insert("ids".into(), ids);
         inputs.insert("id_mask".into(), mask);
@@ -251,7 +250,7 @@ fn run(
     for _ in 0..repeat {
         timed.push(model.sample_actions_timed(&observation, &noise)?.1);
     }
-    eprintln!("{}", serde_json::json!({ "load_s": load_s, "first": first, "timed": timed }));
+    eprintln!("{}", serde_json::json!({ "load_s": load_s, "siglip_backend": model.siglip_backend(), "first": first, "timed": timed }));
     let rows: Vec<Vec<f32>> = actions.squeeze(0)?.to_vec2()?;
     std::fs::write(&out, serde_json::json!({ "actions": rows }).to_string())?;
     println!("wrote {} x {} actions to {}", rows.len(), rows[0].len(), out.display());

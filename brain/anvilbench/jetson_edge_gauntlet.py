@@ -89,6 +89,18 @@ MODELS: list[dict] = [
         "repeats": 30,
     },
     {
+        "id": "anvil1_w8a8_10step_3cam",
+        "name": "Anvil-1 (W8A8 10-step, 3-cam Base)",
+        "kind": "brain_rt",
+        "params_b": 3.0,
+        "steps": 10,
+        "cameras": 3,
+        "trt_dir": str(ANVIL_TRT_ROOT / "base"),
+        "obs": str(ANVIL_OBS_ROOT / "e2e_three_cameras.safetensors"),
+        "weights": ANVIL_WEIGHTS,
+        "repeats": 30,
+    },
+    {
         "id": "smolvla_450m",
         "name": "SmolVLA (0.45B, LeRobot bf16)",
         "kind": "lerobot",
@@ -263,7 +275,7 @@ class TegrastatsMonitor:
         self.peak_ram_mib = 0.0
         self.peak_swap_mib = 0.0
         self.peak_temp_c = 0.0
-        self.power_samples_w: list[float] = []
+        self.power_samples_w: list[tuple[float, float]] = []
         self._proc: subprocess.Popen | None = None
         self._thread: threading.Thread | None = None
 
@@ -282,6 +294,7 @@ class TegrastatsMonitor:
         for line in self._proc.stdout:
             if self.stop_ev.is_set():
                 break
+            ts = time.time()
             m = re.search(r"RAM\s+(\d+)/(\d+)MB", line)
             if m:
                 self.peak_ram_mib = max(self.peak_ram_mib, float(m.group(1)))
@@ -292,9 +305,9 @@ class TegrastatsMonitor:
                 self.peak_temp_c = max(self.peak_temp_c, float(tm.group(1)))
             m = re.search(r"VDD_IN\s+(\d+)mW", line)
             if m:
-                self.power_samples_w.append(float(m.group(1)) / 1000.0)
+                self.power_samples_w.append((ts, float(m.group(1)) / 1000.0))
 
-    def stop(self) -> dict[str, float]:
+    def stop(self, infer_window: tuple[float, float] | None = None) -> dict[str, float | None]:
         self.stop_ev.set()
         if self._proc is not None:
             try:
@@ -307,16 +320,24 @@ class TegrastatsMonitor:
                     pass
         if self._thread is not None:
             self._thread.join(timeout=2)
-        mean_w = round(sum(self.power_samples_w) / len(self.power_samples_w), 3) if self.power_samples_w else 0.0
+        all_w = [w for _, w in self.power_samples_w]
+        mean_w = round(sum(all_w) / len(all_w), 3) if all_w else 0.0
+        infer_mean_w = None
+        if infer_window is not None:
+            t_start, t_end = infer_window
+            win_w = [w for ts, w in self.power_samples_w if t_start <= ts <= t_end]
+            if win_w:
+                infer_mean_w = round(sum(win_w) / len(win_w), 3)
         return {
             "peak_ram_mib": round(self.peak_ram_mib, 1),
             "peak_swap_mib": round(self.peak_swap_mib, 1),
             "peak_temp_c": round(self.peak_temp_c, 2),
             "mean_power_w": mean_w,
+            "infer_mean_power_w": infer_mean_w,
         }
 
 
-def run_worker_brain_rt(spec: dict, out_json: Path) -> None:
+def run_worker_brain_rt(spec: dict, out_json: Path, *, repeats_override: int | None = None) -> None:
     env = os.environ.copy()
     env.update({
         "BRAIN_TRT_SIGLIP": spec["trt_dir"],
@@ -327,6 +348,7 @@ def run_worker_brain_rt(spec: dict, out_json: Path) -> None:
         "BRAIN_FUSE_GLUE": "1",
         "BRAIN_DENOISE_STEPS": str(spec["steps"]),
     })
+    repeats = repeats_override if repeats_override is not None else int(spec["repeats"])
     out_tmp = Path(tempfile.mktemp(prefix="brt_", suffix=".json", dir=str(SSD_ROOT / "tmp")))
     cmd = [
         BRAIN_RT_BIN,
@@ -336,9 +358,11 @@ def run_worker_brain_rt(spec: dict, out_json: Path) -> None:
         "--out", str(out_tmp),
         "--device", "cuda",
         "--dtype", "bf16",
-        "--repeat", str(spec["repeats"]),
+        "--repeat", str(repeats),
     ]
+    t_proc0 = time.time()
     res = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    t_proc1 = time.time()
     out_tmp.unlink(missing_ok=True)
     err12 = res.stderr.count("error 12")
     if res.returncode != 0:
@@ -354,12 +378,25 @@ def run_worker_brain_rt(spec: dict, out_json: Path) -> None:
     if not parsed or not parsed.get("timed"):
         out_json.write_text(json.dumps({"status": "error", "error": "No timed JSON in stderr", "gpu_err12": err12}))
         return
+    siglip_backend = parsed.get("siglip_backend", "unknown")
+    if env.get("BRAIN_TRT_SIGLIP") and siglip_backend != "tensorrt-fp16":
+        out_json.write_text(json.dumps({
+            "status": "error",
+            "error": f"Expected siglip_backend='tensorrt-fp16' when BRAIN_TRT_SIGLIP is set, got {siglip_backend!r}",
+            "siglip_backend": siglip_backend,
+            "gpu_err12": err12,
+        }))
+        return
+    load_s = round(float(parsed.get("load_s", 0.0)), 2)
     totals = [float(t["prefix_ms"]) + float(t["denoise_ms"]) for t in parsed["timed"]]
     img_ms = [float(t.get("images_ms", 0.0)) for t in parsed["timed"]]
     den_ms = [float(t["denoise_ms"]) for t in parsed["timed"]]
     out_json.write_text(json.dumps({
         "status": "ok",
-        "load_s": round(float(parsed.get("load_s", 0.0)), 2),
+        "siglip_backend": siglip_backend,
+        "load_s": load_s,
+        "infer_t_start": t_proc0 + load_s,
+        "infer_t_end": t_proc1,
         "n_chunks": len(totals),
         "latencies_ms": [round(x, 2) for x in totals],
         "p50_ms": percentile(totals, 50),
@@ -371,7 +408,7 @@ def run_worker_brain_rt(spec: dict, out_json: Path) -> None:
     }))
 
 
-def run_worker_lerobot(spec: dict, out_json: Path) -> None:
+def run_worker_lerobot(spec: dict, out_json: Path, *, repeats_override: int | None = None, warmup: int = 3) -> None:
     import torch
     from lerobot.configs.policies import PreTrainedConfig
     from lerobot.policies.factory import get_policy_class, make_pre_post_processors
@@ -390,22 +427,31 @@ def run_worker_lerobot(spec: dict, out_json: Path) -> None:
         preprocess = None
     load_s = round(time.monotonic() - t_load0, 2)
 
-    # Synthesize valid raw observation matching cfg.input_features
+    # Synthesize valid raw observation matching cfg.input_features (skip empty_camera_* padding keys!)
     raw_batch: dict = {"task": "pick up the black bowl on the stove and place it on the plate"}
+    live_cams = 0
     for key, feat in (cfg.input_features or {}).items():
+        if "empty_camera" in key:
+            continue
         shape = tuple(feat.shape)
         ftype = str(getattr(feat, "type", "")).upper()
         if "VISUAL" in ftype or key.startswith("observation.images"):
             raw_batch[key] = torch.rand((1, *shape), device="cuda", dtype=torch.float32)
+            live_cams += 1
         else:
             raw_batch[key] = torch.zeros((1, *shape), device="cuda", dtype=torch.float32)
 
-    # Warmup (3 chunks) + timed repeats (timing full preprocess + forward end-to-end!)
+    repeats = repeats_override if repeats_override is not None else int(spec["repeats"])
+    # Warmup + timed repeats (timing full preprocess + forward end-to-end, with explicit inference power window!)
     latencies: list[float] = []
+    infer_t_start = 0.0
+    infer_t_end = 0.0
     with torch.inference_mode(), torch.amp.autocast("cuda", dtype=torch.bfloat16):
-        for i in range(3 + int(spec["repeats"])):
+        for i in range(warmup + repeats):
             policy.reset()
             torch.cuda.synchronize()
+            if i == warmup:
+                infer_t_start = time.time()
             t0 = time.monotonic()
             if preprocess is not None:
                 inp = preprocess(dict(raw_batch))
@@ -421,12 +467,14 @@ def run_worker_lerobot(spec: dict, out_json: Path) -> None:
                 _ = policy.select_action(inp)
             torch.cuda.synchronize()
             ms = (time.monotonic() - t0) * 1000.0
-            if i >= 3:
+            if i >= warmup:
                 latencies.append(round(ms, 2))
+                infer_t_end = time.time()
             if ms > 15000.0:
                 out_json.write_text(json.dumps({
                     "status": "swap_thrash_slow",
                     "load_s": load_s,
+                    "live_cameras": live_cams,
                     "n_chunks": len(latencies),
                     "p50_ms": round(ms, 2),
                     "error": f"Single chunk took {ms:.0f} ms (>15s real-time cap)",
@@ -436,6 +484,9 @@ def run_worker_lerobot(spec: dict, out_json: Path) -> None:
     out_json.write_text(json.dumps({
         "status": "ok",
         "load_s": load_s,
+        "live_cameras": live_cams,
+        "infer_t_start": infer_t_start,
+        "infer_t_end": infer_t_end,
         "n_chunks": len(latencies),
         "latencies_ms": latencies,
         "p50_ms": percentile(latencies, 50),
@@ -524,9 +575,7 @@ def run_one_model_guarded(spec: dict) -> dict:
     else:
         w_stdout, w_stderr = proc.communicate(timeout=5)
 
-    hw = mon.stop()
-    wall_s = round(time.monotonic() - t0, 2)
-
+    hw_win = None
     wdata: dict = {}
     if w_out.exists() and w_out.stat().st_size > 0:
         try:
@@ -534,6 +583,10 @@ def run_one_model_guarded(spec: dict) -> dict:
         except Exception:
             pass
     w_out.unlink(missing_ok=True)
+    if wdata.get("infer_t_start") and wdata.get("infer_t_end"):
+        hw_win = (float(wdata["infer_t_start"]), float(wdata["infer_t_end"]))
+    hw = mon.stop(infer_window=hw_win)
+    wall_s = round(time.monotonic() - t0, 2)
 
     if killed_reason is not None:
         status = "oom_or_swap_killed"
@@ -553,11 +606,13 @@ def run_one_model_guarded(spec: dict) -> dict:
         err = wdata.get("error")
     else:
         status = "error"
-        fits = False
+        fits = None
         err = (wdata.get("error") or w_stderr or f"exit={proc.returncode}")[-500:]
 
     p50 = float(wdata.get("p50_ms", 0.0))
     mj_per_chunk = round(hw["mean_power_w"] * p50, 1) if (status == "ok" and p50 > 0) else None
+    infer_w = hw.get("infer_mean_power_w")
+    infer_mj = round(float(infer_w) * p50, 1) if (status == "ok" and p50 > 0 and infer_w is not None) else None
 
     # 3. Relinquish cache AFTER model & manage /ssd space
     post_cache = relinquish_page_cache()
@@ -584,7 +639,11 @@ def run_one_model_guarded(spec: dict) -> dict:
         "peak_ram_mib": hw["peak_ram_mib"],
         "peak_swap_mib": hw["peak_swap_mib"],
         "mean_power_w": hw["mean_power_w"],
+        "infer_mean_power_w": infer_w,
         "energy_mj_per_chunk": mj_per_chunk,
+        "infer_energy_mj_per_chunk": infer_mj,
+        "siglip_backend": wdata.get("siglip_backend"),
+        "live_cameras": wdata.get("live_cameras", spec.get("cameras")),
         "peak_temp_c": hw["peak_temp_c"],
         "gpu_err12": wdata.get("gpu_err12", 0),
         "wall_s": wall_s,

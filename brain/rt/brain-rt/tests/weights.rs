@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use brain_rt::config::Pi05Config;
-use brain_rt::weights::{default_checkpoint_dir, Inventory, Weights};
+use brain_rt::weights::{default_checkpoint_dir, resolve_home_dir, Inventory, Weights};
 use candle_core::{DType, Device, Tensor};
 
 fn inventory_path() -> PathBuf {
@@ -103,4 +103,37 @@ fn read_backend_loads_like_mmap_and_checks_shapes() {
     assert!(err.contains("[2, 3]") && err.contains("[3, 2]"), "{err}");
     assert!(vb.pp("b").get(1, "weight").is_err());
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn read_backend_rejects_inverted_and_out_of_bounds_safetensors_offsets_without_oom() {
+    let dir = std::env::temp_dir().join(format!("brain-rt-bounds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let header = br#"{"inv":{"dtype":"F32","shape":[1],"data_offsets":[16,4]},"oob":{"dtype":"F32","shape":[1],"data_offsets":[0,999999999]}}"#;
+    let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+    bytes.extend_from_slice(header);
+    bytes.extend_from_slice(&[0u8; 32]);
+    std::fs::write(dir.join("model.safetensors"), bytes).unwrap();
+
+    let vb = Weights::open(&dir).unwrap().var_builder(DType::F32, &Device::Cpu).unwrap();
+    let err_inv = vb.get(1, "inv").err().expect("from > to must error").to_string();
+    assert!(err_inv.contains("from > to"), "got: {err_inv}");
+
+    let err_oob = vb.get(1, "oob").err().expect("to > file_len must error").to_string();
+    assert!(err_oob.contains("exceed file length"), "got: {err_oob}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn windows_prefers_userprofile_while_unix_prefers_home() {
+    use std::ffi::OsStr;
+    assert_eq!(
+        resolve_home_dir(true, Some(OsStr::new("/msys/home")), Some(OsStr::new("C:\\Users\\demo"))),
+        Some(PathBuf::from("C:\\Users\\demo"))
+    );
+    assert_eq!(
+        resolve_home_dir(false, Some(OsStr::new("/home/demo")), Some(OsStr::new("C:\\Users\\demo"))),
+        Some(PathBuf::from("/home/demo"))
+    );
+    assert_eq!(resolve_home_dir(true, Some(OsStr::new("C:\\Fallback")), Some(OsStr::new(""))), Some(PathBuf::from("C:\\Fallback")));
 }

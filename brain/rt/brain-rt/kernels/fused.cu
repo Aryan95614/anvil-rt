@@ -1,3 +1,4 @@
+#define _USE_MATH_DEFINES
 // Fused element-wise kernels for brain-rt (bf16 in/out, f32 math, one rounding). Each replaces several candle ops
 // that each made a full pass over memory (measured on the Orin: RMSNorm 4.4 ms, gelu then multiply 7.9 ms per layer).
 #include <cuda_bf16.h>
@@ -231,7 +232,7 @@ __device__ __forceinline__ E gelu_candle(E x) {
     const E x_sq = x * x;
     const E x_cube = x_sq * x;
     const E alpha = x + static_cast<E>(0.044715) * x_cube;
-    const E t = Half16<E>::rd(tanhf(Half16<E>::f(static_cast<E>(M_2_SQRTPI * M_SQRT1_2) * alpha)));
+    const E t = Half16<E>::rd(tanhf(Half16<E>::f(static_cast<E>(0.7978845608028654) * alpha)));
     return static_cast<E>(0.5) * x * (static_cast<E>(1.0) + t);
 }
 

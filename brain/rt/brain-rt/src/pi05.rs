@@ -169,6 +169,7 @@ fn vlm_dequant_once_layers() -> usize {
 
 pub struct Pi05 {
     cfg: Pi05Config,
+    opts: crate::config::RuntimeOptions,
     one_step: OneStepMode,
     device: Device,
     dtype: DType,
@@ -192,6 +193,23 @@ impl Pi05 {
     /// Loads the f32 checkpoint or its W8 conversion (`brain_ref.w8`) onto `device`, activations in `dtype`.
     /// The token embedding is never loaded: the prompt's rows are read from the mmapped file and moved to `device`.
     pub fn load(dir: &Path, cfg: &Pi05Config, dtype: DType, device: &Device) -> crate::weights::anyhow_like::Result<Self> {
+        let opts = crate::config::RuntimeOptions::from_env(cfg.steps);
+        Self::load_with_options(dir, cfg, dtype, device, opts)
+    }
+
+    /// Loads the checkpoint with explicit per-engine `RuntimeOptions` (no global env-var mutation).
+    pub fn load_with_options(
+        dir: &Path,
+        cfg: &Pi05Config,
+        dtype: DType,
+        device: &Device,
+        opts: crate::config::RuntimeOptions,
+    ) -> crate::weights::anyhow_like::Result<Self> {
+        #[cfg(not(feature = "trt"))]
+        if std::env::var_os("BRAIN_TRT_SIGLIP").is_some_and(|v| !v.is_empty()) {
+            return Err("BRAIN_TRT_SIGLIP is set, but this binary was built without the `trt` feature: rebuild with --features cuda,trt (TensorRT 10 SigLIP engine), or unset it to run the Rust W8 SigLIP".into());
+        }
+        let _scope = crate::config::OptionsScope::enter(&opts);
         let weights = Weights::open(dir)?;
         if weights.total_params() >= 1_000_000_000 {
             crate::device::preflight_vram(device)?;
@@ -208,15 +226,17 @@ impl Pi05 {
         let pg = vb.pp(ROOT).pp("paligemma");
         let ex = vb.pp(ROOT).pp("gemma_expert").pp("model");
         let (e, a) = (cfg.expert.width, cfg.max_action_dim);
-        let one_step = OneStepMode::from_env();
-        let steps = if one_step != OneStepMode::Off {
-            1
+        let one_step = if opts.drift_1step {
+            let env_mode = OneStepMode::from_env();
+            if env_mode != OneStepMode::Off { env_mode } else { OneStepMode::Direct }
         } else {
-            std::env::var("BRAIN_DENOISE_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(cfg.steps)
+            OneStepMode::Off
         };
+        let steps = if one_step != OneStepMode::Off { 1 } else { opts.denoise_steps };
         Ok(Self {
             // BRAIN_DENOISE_STEPS=n: fewer (or more) flow-matching steps than pi0.5's 10; BRAIN_DRIFT_1STEP forces 1.
             cfg: Pi05Config { steps, ..*cfg },
+            opts,
             one_step,
             device: device.clone(),
             dtype,
@@ -262,6 +282,16 @@ impl Pi05 {
             time_mlp_in: QLinear::load(e, e, true, vb.pp("time_mlp_in"), true)?,
             time_mlp_out: QLinear::load(e, e, true, vb.pp("time_mlp_out"), true)?,
         })
+    }
+
+    /// Which SigLIP vision backend this loaded engine actually executes (`"tensorrt-fp16"` or `"rust-w8"`).
+    pub fn siglip_backend(&self) -> &'static str {
+        if self.siglip.is_none() { "tensorrt-fp16" } else { "rust-w8" }
+    }
+
+    /// Resolved per-engine runtime options.
+    pub fn options(&self) -> &crate::config::RuntimeOptions {
+        &self.opts
     }
 
     /// SigLIP over the real cameras: our kernels, or the TensorRT engine (`trt`, `BRAIN_TRT_SIGLIP`).
@@ -369,6 +399,7 @@ impl Pi05 {
         keep_memory: bool,
         rtc: Option<&RtcPrefix>,
     ) -> Result<(Tensor, StepTimes, Option<PrefixMemory>)> {
+        let _scope = crate::config::OptionsScope::enter(&self.opts);
         let device = &self.device;
         let t0 = std::time::Instant::now();
         let (mut x, prefix_pad, real_prefix) = self.embed_prefix(obs)?;
@@ -642,6 +673,20 @@ impl Pi05 {
                 g.cache.first().map(|c| c.0.dims()) == cache.first().map(|c| c.0.dims()) && g.temb_in.dims() == temb.dims() && g.kv_real == kv_real
             });
             if !fits {
+                static GRAPH_CAPTURE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                struct BlockPoolGuard;
+                impl BlockPoolGuard {
+                    fn enter_pool_1() -> Self {
+                        set_block_pool(1);
+                        Self
+                    }
+                }
+                impl Drop for BlockPoolGuard {
+                    fn drop(&mut self) {
+                        set_block_pool(0);
+                    }
+                }
+                let _capture_serial = GRAPH_CAPTURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
                 // Graph buffers: own, contiguous storage (refilled in place with slice_set on later calls).
                 let own = |t: &Tensor| t.contiguous()?.copy();
                 let g_cache: Vec<(Tensor, Tensor)> = cache.iter().map(|(k, v)| Ok((own(k)?, own(v)?))).collect::<Result<_>>()?;
@@ -657,15 +702,21 @@ impl Pi05 {
                 // SAFETY: brain-rt uses one stream per device.
                 unsafe { stream.context().disable_event_tracking() };
                 // Everything allocated during capture goes to pool 1 and stays the graph's (see jetson-sync-alloc.sh).
-                set_block_pool(1);
-                stream.begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_RELAXED).map_err(|e| candle_core::Error::Msg(format!("{e:?}")))?;
-                let out = self.velocity(&x_in, &temb_in, &g_cache, &g_cos, &g_sin, &g_mask, scale, kv_real);
-                set_block_pool(0);
-                let graph = stream
-                    .end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)
-                    .map_err(|e| candle_core::Error::Msg(format!("{e:?}")))?
-                    .ok_or_else(|| candle_core::Error::Msg("empty CUDA graph".into()))?;
-                *slot = Some(DenoiseGraph { graph, kv_real, x_in, temb_in, cache: g_cache, cos: g_cos, sin: g_sin, mask: g_mask, out: out? });
+                // `BlockPoolGuard` guarantees `set_block_pool(0)` on any error or unwind path.
+                let (graph, out) = {
+                    let _pool_guard = BlockPoolGuard::enter_pool_1();
+                    stream
+                        .begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_RELAXED)
+                        .map_err(|e| candle_core::Error::Msg(format!("{e:?}")))?;
+                    let out = self.velocity(&x_in, &temb_in, &g_cache, &g_cos, &g_sin, &g_mask, scale, kv_real);
+                    let end = stream.end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH);
+                    let out = out?;
+                    let graph = end
+                        .map_err(|e| candle_core::Error::Msg(format!("{e:?}")))?
+                        .ok_or_else(|| candle_core::Error::Msg("empty CUDA graph".into()))?;
+                    (graph, out)
+                };
+                *slot = Some(DenoiseGraph { graph, kv_real, x_in, temb_in, cache: g_cache, cos: g_cos, sin: g_sin, mask: g_mask, out });
             } else {
                 let g = slot.as_ref().unwrap();
                 g.x_in.slice_set(&x_t.contiguous()?, 0, 0)?;

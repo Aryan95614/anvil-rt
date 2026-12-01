@@ -36,6 +36,8 @@ pub struct Weights {
     pub header: BTreeMap<String, TensorInfo>,
     /// Byte offset where tensor data starts (8 + header length).
     pub data_start: usize,
+    /// Total file size on disk in bytes (bounds-checked before tensor buffer allocation).
+    pub file_len: u64,
 }
 
 impl Weights {
@@ -43,11 +45,12 @@ impl Weights {
     pub fn open(dir: &Path) -> anyhow_like::Result<Self> {
         let file = dir.join(CHECKPOINT_FILE);
         let mut f = std::fs::File::open(&file)?;
+        let file_len = f.metadata()?.len();
         let mut len = [0u8; 8];
         f.read_exact(&mut len)?;
         let header_len = u64::from_le_bytes(len);
-        // safetensors caps headers at 100 MB; anything larger is not a safetensors file.
-        if header_len > 100_000_000 {
+        // safetensors caps headers at 100 MB; anything larger or exceeding file length is not a safetensors file.
+        if header_len > 100_000_000 || 8u64.checked_add(header_len).is_none_or(|end| end > file_len) {
             return Err(format!("{} is not a safetensors file (header length {header_len})", file.display()).into());
         }
         let mut buf = vec![0u8; header_len as usize];
@@ -59,7 +62,7 @@ impl Weights {
             .filter(|(k, _)| k != "__metadata__")
             .map(|(k, v)| Ok((k, serde_json::from_value(v)?)))
             .collect::<Result<_, serde_json::Error>>()?;
-        Ok(Self { file, header, data_start: 8 + header_len as usize })
+        Ok(Self { file, header, data_start: 8 + header_len as usize, file_len })
     }
 
     /// Every inventory entry that is missing or differs (shape, dtype) in this checkpoint.
@@ -86,10 +89,13 @@ impl Weights {
     /// A VarBuilder that reads each tensor once with plain reads and then asks the kernel to drop those file pages.
     /// Not mmap: on the Jetson the CUDA allocator does not evict page cache, so a mapped 4 GB checkpoint starves it.
     pub fn var_builder(&self, dtype: DType, device: &Device) -> candle_core::Result<VarBuilder<'static>> {
+        let file = std::fs::File::open(&self.file)?;
+        let file_len = file.metadata().map(|m| m.len()).unwrap_or(self.file_len);
         let backend = ReadBackend {
-            file: std::fs::File::open(&self.file)?,
+            file,
             header: self.header.clone(),
             data_start: self.data_start,
+            file_len,
         };
         Ok(VarBuilder::from_backend(Box::new(backend), dtype, device.clone()))
     }
@@ -99,12 +105,28 @@ struct ReadBackend {
     file: std::fs::File,
     header: BTreeMap<String, TensorInfo>,
     data_start: usize,
+    file_len: u64,
 }
 
 impl ReadBackend {
     fn read(&self, name: &str) -> candle_core::Result<Tensor> {
         let info = self.header.get(name).ok_or_else(|| candle_core::Error::CannotFindTensor { path: name.to_string() })?;
         let [from, to] = info.data_offsets.ok_or_else(|| candle_core::Error::Msg(format!("{name}: no data offsets")))?;
+        if from > to {
+            candle_core::bail!("{name}: invalid data_offsets [{from}, {to}] (from > to)");
+        }
+        let start = (self.data_start as u64)
+            .checked_add(from as u64)
+            .ok_or_else(|| candle_core::Error::Msg(format!("{name}: data_offsets [{from}, {to}] overflow")))?;
+        let end = (self.data_start as u64)
+            .checked_add(to as u64)
+            .ok_or_else(|| candle_core::Error::Msg(format!("{name}: data_offsets [{from}, {to}] overflow")))?;
+        if end > self.file_len {
+            candle_core::bail!(
+                "{name}: data_offsets [{from}, {to}] exceed file length ({end} > {})",
+                self.file_len
+            );
+        }
         let dtype = match info.dtype.as_str() {
             "F32" => DType::F32,
             "BF16" => DType::BF16,
@@ -112,9 +134,10 @@ impl ReadBackend {
             "U8" => DType::U8,
             d => candle_core::bail!("{name}: unsupported dtype {d}"),
         };
-        let mut buf = vec![0u8; to - from];
-        read_exact_at_portable(&self.file, &mut buf, (self.data_start + from) as u64)?;
-        drop_pages(&self.file, self.data_start + from, to - from);
+        let byte_len = to - from;
+        let mut buf = vec![0u8; byte_len];
+        read_exact_at_portable(&self.file, &mut buf, start)?;
+        drop_pages(&self.file, start as usize, byte_len);
         Tensor::from_raw_buffer(&buf, dtype, &info.shape, &Device::Cpu)
     }
 }
@@ -176,12 +199,28 @@ impl candle_nn::var_builder::SimpleBackend for ReadBackend {
     }
 }
 
-/// Cross-platform user home directory (`$HOME` on Unix/macOS, `%USERPROFILE%` fallback on native Windows).
+/// Resolve home directory with platform-native precedence (`%USERPROFILE%` before `$HOME` on Windows,
+/// `$HOME` before `%USERPROFILE%` on Unix/macOS so MSYS/Git-Bash `$HOME` never shadows native Windows caches).
+pub fn resolve_home_dir(
+    is_windows: bool,
+    home: Option<&std::ffi::OsStr>,
+    userprofile: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    let non_empty = |v: Option<&std::ffi::OsStr>| v.filter(|s| !s.is_empty()).map(PathBuf::from);
+    if is_windows {
+        non_empty(userprofile).or_else(|| non_empty(home))
+    } else {
+        non_empty(home).or_else(|| non_empty(userprofile))
+    }
+}
+
+/// Cross-platform user home directory (`%USERPROFILE%` first on Windows, `$HOME` first on Unix/macOS).
 pub fn user_home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
+    resolve_home_dir(
+        cfg!(windows),
+        std::env::var_os("HOME").as_deref(),
+        std::env::var_os("USERPROFILE").as_deref(),
+    )
 }
 
 /// `$BRAIN_PI05_DIR`, else the Hugging Face cache snapshot of lerobot/pi05_base, if it holds the checkpoint.

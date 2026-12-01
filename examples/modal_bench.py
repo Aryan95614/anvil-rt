@@ -60,6 +60,8 @@ def _run_gpu_suite(gpu_label: str, smoke: bool, repo_id: str, iters: int, hf_tok
     import anvil_rt
     from anvil_rt import AnvilEngine
 
+    assert anvil_rt.has_cuda(), "Expected CUDA-enabled libbrain_rt on Modal GPU container"
+
     smi = subprocess.check_output(
         ["nvidia-smi", "--query-gpu=name,compute_cap,memory.total", "--format=csv,noheader"],
         text=True,

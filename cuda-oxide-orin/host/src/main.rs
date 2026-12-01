@@ -82,7 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (n, chunk, sc) = (1usize << 25, 64u32, 1.25f32);
             let ah: Vec<f32> = (0..n).map(|_| (next() >> 40) as f32 / 16777216.0).collect();
             let bh: Vec<f32> = (0..n).map(|_| (next() >> 40) as f32 / 16777216.0).collect();
-            let cpu: Vec<f32> = (0..n).map(|i| ah[i] * sc + bh[i]).collect();
+            let cpu: Vec<f32> = (0..n).map(|i| ah[i].mul_add(sc, bh[i])).collect();
             let (ad, bd) = (stream.memcpy_stod(&ah)?, stream.memcpy_stod(&bh)?);
             let len = n as u64;
             let cfg = LaunchConfig { grid_dim: ((n as u32 / chunk).div_ceil(256), 1, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 };

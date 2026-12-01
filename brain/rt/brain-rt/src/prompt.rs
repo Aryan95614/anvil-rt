@@ -41,9 +41,21 @@ impl PromptTokenizer {
         Ok(Self { tok: tokenizers::Tokenizer::from_file(path)? })
     }
 
+    /// `$BRAIN_TOKENIZER`, else `<weights_dir>/tokenizer.json` if bundled, else `~/.cache/brain/tokenizer/tokenizer.json`.
+    pub fn for_checkpoint(weights_dir: &Path) -> Result<Self> {
+        if let Some(p) = std::env::var_os("BRAIN_TOKENIZER").filter(|v| !v.is_empty()) {
+            return Self::from_file(Path::new(&p));
+        }
+        let bundled = weights_dir.join("tokenizer.json");
+        if bundled.is_file() {
+            return Self::from_file(&bundled);
+        }
+        Self::from_default_dir()
+    }
+
     /// `$BRAIN_TOKENIZER`, else `~/.cache/brain/tokenizer/tokenizer.json`.
     pub fn from_default_dir() -> Result<Self> {
-        let path = match std::env::var_os("BRAIN_TOKENIZER") {
+        let path = match std::env::var_os("BRAIN_TOKENIZER").filter(|v| !v.is_empty()) {
             Some(p) => PathBuf::from(p),
             None => crate::weights::user_home_dir()
                 .ok_or("neither HOME nor USERPROFILE is set")?

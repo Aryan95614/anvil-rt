@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -44,25 +45,42 @@ def find_nvcc(env: dict[str, str], plat: str = sys.platform) -> str | None:
 
 
 def parse_compute_cap(raw: str) -> str | None:
+    """Parse `nvidia-smi` compute_cap lines, selecting the minimum numeric cap across mixed multi-GPU hosts."""
+    candidates: list[tuple[int, str]] = []
     for line in raw.splitlines():
         s = "".join(ch for ch in line.strip() if not ch.isspace() and ch != ".")
-        if s:
-            return s if (len(s) >= 2 and s.isdigit()) else None
-    return None
+        if len(s) >= 2 and s.isdigit():
+            candidates.append((int(s), s))
+    if not candidates:
+        return None
+    return min(candidates, key=lambda item: item[0])[1]
 
 
 def nvcc_supports_arch(nvcc: str, arch: str, env: dict[str, str]) -> bool:
     try:
-        res = subprocess.run(
-            [nvcc, "--ptx", f"-arch={arch}", "-x", "cu", os.devnull, "-o", os.devnull],
-            env=env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        return res.returncode == 0
+        with tempfile.TemporaryDirectory(prefix="anvil_nvcc_probe_") as tmp:
+            probe_cu = Path(tmp) / "probe.cu"
+            probe_ptx = Path(tmp) / "probe.ptx"
+            probe_cu.write_text("", encoding="utf-8")
+            res = subprocess.run(
+                [nvcc, "--ptx", f"-arch={arch}", str(probe_cu), "-o", str(probe_ptx)],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            return res.returncode == 0
     except OSError:
         return False
+
+
+def resolve_cargo_target_dir(rt_dir: Path, env: dict[str, str]) -> Path:
+    """Resolve Cargo's target directory, honoring `CARGO_TARGET_DIR` (absolute or relative to `rt_dir`)."""
+    override = env.get("CARGO_TARGET_DIR", "").strip()
+    if override:
+        p = Path(override).expanduser()
+        return p if p.is_absolute() else (rt_dir / p)
+    return rt_dir / "target"
 
 
 def resolve_cuda_compute_cap(
@@ -93,6 +111,32 @@ def resolve_cuda_compute_cap(
     candle_arch = f"compute_{cap}a" if cap_num >= 90 else f"compute_{cap}"
     if not probe_fn(nvcc, candle_arch, env) or (cap_num >= 80 and not probe_fn(nvcc, f"sm_{cap}", env)):
         return "80"
+    return None
+
+
+MAX_CUDARC_CUDA_VERSION = (13, 4)
+
+
+def resolve_cudarc_cuda_version(
+    nvcc: str,
+    env: dict[str, str],
+    version_output: str | None = None,
+) -> str | None:
+    """Clamp `CUDARC_CUDA_VERSION` when `nvcc` is newer than the pinned cudarc build.rs table (e.g. CUDA 13.5+)."""
+    if env.get("CUDARC_CUDA_VERSION", "").strip():
+        return env["CUDARC_CUDA_VERSION"].strip()
+    raw = version_output
+    if raw is None:
+        try:
+            raw = subprocess.check_output([nvcc, "--version"], env=env, stderr=subprocess.STDOUT, text=True)
+        except Exception:
+            return None
+    m = re.search(r"release\s+(\d+)\.(\d+)", raw)
+    if not m:
+        return None
+    ver = (int(m.group(1)), int(m.group(2)))
+    if ver > MAX_CUDARC_CUDA_VERSION:
+        return f"{MAX_CUDARC_CUDA_VERSION[0]}.{MAX_CUDARC_CUDA_VERSION[1]}"
     return None
 
 
@@ -137,29 +181,39 @@ class CustomBuildHook(BuildHookInterface):
             raise RuntimeError("`cargo` not found on PATH; install Rust via https://rustup.rs to build anvil-rt from source.")
 
         cargo_lib, cuda_dest, cpu_dest = shared_lib_names()
-        target_release = repo_root / "brain" / "rt" / "target" / "release"
+        rt_dir = repo_root / "brain" / "rt"
+        target_root = resolve_cargo_target_dir(rt_dir, env)
+        target_release = target_root / "release"
         self._stage_dir = Path(tempfile.mkdtemp(prefix="anvil_rt_wheel_"))
         force_include = build_data.setdefault("force_include", {})
 
         nvcc = find_nvcc(env)
         if nvcc is not None:
-            rt_dir = repo_root / "brain" / "rt"
             if Path("/etc/nv_tegra_release").exists() and not (rt_dir / ".cargo" / "config.toml").exists():
                 subprocess.check_call(["bash", str(rt_dir / "jetson-sync-alloc.sh")], cwd=str(rt_dir), env=env)
+            cudarc_ver = resolve_cudarc_cuda_version(nvcc, env)
+            if cudarc_ver:
+                env["CUDARC_CUDA_VERSION"] = cudarc_ver
             cap_override = resolve_cuda_compute_cap(nvcc, env)
             if cap_override:
                 env["CUDA_COMPUTE_CAP"] = cap_override
             subprocess.check_call(
                 [cargo, "build", "--release", "--manifest-path", str(manifest), "--lib", "--features", "cuda"],
                 env=env,
+                cwd=str(rt_dir),
             )
             staged_cuda = self._stage_dir / cuda_dest
             shutil.copy2(target_release / cargo_lib, staged_cuda)
             force_include[str(staged_cuda)] = f"anvil_rt/_lib/{cuda_dest}"
 
-        subprocess.check_call([cargo, "build", "--release", "--manifest-path", str(manifest), "--lib"], env=env)
+        cpu_target = target_root / "wheel-cpu"
+        subprocess.check_call(
+            [cargo, "build", "--release", "--manifest-path", str(manifest), "--lib", "--target-dir", str(cpu_target)],
+            env=env,
+            cwd=str(rt_dir),
+        )
         staged_cpu = self._stage_dir / cpu_dest
-        shutil.copy2(target_release / cargo_lib, staged_cpu)
+        shutil.copy2(cpu_target / "release" / cargo_lib, staged_cpu)
         force_include[str(staged_cpu)] = f"anvil_rt/_lib/{cpu_dest}"
 
     def finalize(self, version: str, build_data: dict[str, Any], artifact_path: str) -> None:

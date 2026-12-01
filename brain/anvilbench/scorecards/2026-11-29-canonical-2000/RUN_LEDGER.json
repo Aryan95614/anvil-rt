@@ -1,0 +1,244 @@
+{
+  "schema_version": 1,
+  "canonical_id": "2026-11-29-canonical-2000",
+  "supersedes": [
+    "2026-11-27-baseline-2000"
+  ],
+  "generated_utc": "2026-11-29T17:08:05Z",
+  "merge_rule_stock_sealed_libero_family": "Prefer completed rows when merging pod1 (LIBERO-Plus 200/200) with Box 1 rerun (Plain LIBERO 200/200 + LIBERO-PRO 152/200; 48 libero_pro:object rows crashed due to missing LIBERO-PRO repo clone).",
+  "outside_suite_slot_fill_ledger": {
+    "file": "OUTSIDE_SUITE_CASE_IDS.json",
+    "dev_count": 400,
+    "sealed_count": 400,
+    "sha256": "6d91cb0cbd5907700029af11fb785428346328c8d9e5f740a719e113d4863976"
+  },
+  "inputs": {
+    "anvil_dev_libero_family": {
+      "rel_path": "runs/anvilbench_dev_libero_family_fast/results.jsonl",
+      "rows": 600,
+      "completed": 600,
+      "sha256": "4d1f61bc0cc33369b9857fa41f2eebcada53a3d2fd0987538639bb151b7ee60b"
+    },
+    "anvil_dev_robocasa": {
+      "rel_path": "runs/anvil1_fast_dev_robocasa/results.jsonl",
+      "rows": 100,
+      "completed": 100,
+      "sha256": "44586c1cd0bd55cb2bb5d052593c6810202c82c0aefc6c03d55d9279854d5362"
+    },
+    "anvil_dev_vlabench": {
+      "rel_path": "runs/anvil1_fast_dev_vlabench/results.jsonl",
+      "rows": 100,
+      "completed": 99,
+      "sha256": "6aae974ce847894b8d64a1c5b98c2e162028bacc790d3b7735d9c8a6b2712399"
+    },
+    "anvil_dev_robotwin": {
+      "rel_path": "runs/anvil1_fast_dev_robotwin/results.jsonl",
+      "rows": 100,
+      "completed": 100,
+      "sha256": "0fe4c7c2055862a6c31c11cc0d2850ca2767407520baba9895c78ce999af809a"
+    },
+    "anvil_dev_behavior1k": {
+      "rel_path": "runs/anvil1_fast_dev_behavior1k/results.jsonl",
+      "rows": 100,
+      "completed": 98,
+      "sha256": "e6133481d98884351ce73cc951c7c90360385b0ffa0444e146738623a6cabbc3"
+    },
+    "stock_dev_libero_family": {
+      "rel_path": "azure_sync/extract_pod1/runs/stock_dev_libero_family/results.jsonl",
+      "rows": 600,
+      "completed": 598,
+      "sha256": "579a046c11999c41effaf1849c28ef60bfbcd4b8a5237cbbba4ed19b012c7185"
+    },
+    "stock_dev_robocasa": {
+      "rel_path": "runs/stock_dev_robocasa/results.jsonl",
+      "rows": 100,
+      "completed": 100,
+      "sha256": "2f1a59efd0ff57a7abb8d7886f6719fd4537e659f2601248e2af7aaeadf83f71"
+    },
+    "stock_dev_vlabench": {
+      "rel_path": "runs/stock_dev_vlabench/results.jsonl",
+      "rows": 100,
+      "completed": 99,
+      "sha256": "1b3ec6fa9ca095a9004e21a3f96aa749c8a1e53adb67f5291744ac1d2aa05b42"
+    },
+    "stock_dev_robotwin": {
+      "rel_path": "runs/stock_dev_robotwin/results.jsonl",
+      "rows": 100,
+      "completed": 100,
+      "sha256": "e4e2d060c368b5fe8415de0ea2e7d2640c6aa9176ac2d74185bbbcb27f34aa0a"
+    },
+    "stock_dev_behavior1k": {
+      "rel_path": "runs/stock_dev_behavior1k/results.jsonl",
+      "rows": 100,
+      "completed": 98,
+      "sha256": "e4bcc93caf7a92ffc5ddf818ee352a513a6963bca8d7b029ba6b7e7bd24e0b0f"
+    },
+    "anvil_sealed_libero_family": {
+      "rel_path": "runs/anvilbench_sealed_libero_family_fast/results.jsonl",
+      "rows": 600,
+      "completed": 598,
+      "sha256": "98b3cf47a47ed0c7222420dd1bf6cc551be0e36109d5bc6767ee64ace2d5019b"
+    },
+    "anvil_sealed_robocasa": {
+      "rel_path": "runs/anvil1_fast_sealed_robocasa/results.jsonl",
+      "rows": 100,
+      "completed": 100,
+      "sha256": "befc0b9bc11befab7126e41432bf1d0eb73508e9f118711ad55217021d57d48a"
+    },
+    "anvil_sealed_vlabench": {
+      "rel_path": "runs/anvil1_fast_sealed_vlabench/results.jsonl",
+      "rows": 100,
+      "completed": 98,
+      "sha256": "f0812c443b4b49faf3bf8502a0efc23c40877366a67bca32f2f6e4cf5556da3a"
+    },
+    "anvil_sealed_robotwin": {
+      "rel_path": "runs/anvil1_fast_sealed_robotwin/results.jsonl",
+      "rows": 100,
+      "completed": 100,
+      "sha256": "1f84f90fee1a6ddb173cc5e0c958b40b86bcb43ba6dd154f11295b6f40205d2c"
+    },
+    "anvil_sealed_behavior1k": {
+      "rel_path": "runs/anvil1_fast_sealed_behavior1k/results.jsonl",
+      "rows": 100,
+      "completed": 98,
+      "sha256": "d01120a96983ef47b57043738e3bde956d0e2b6ab5978bd03502f4be8344d422"
+    },
+    "stock_sealed_libero_family_pod1_plus": {
+      "rel_path": "azure_sync/extract_pod1/runs/stock_sealed_libero_family/results.jsonl",
+      "rows": 600,
+      "completed": 200,
+      "sha256": "3941b473ec22c2098d4443715f1aad63ba4aed5646c0d9404a77335bbec31e3c"
+    },
+    "stock_sealed_libero_family_box1_rerun": {
+      "rel_path": "runs/stock_sealed_libero_family/results.jsonl",
+      "rows": 400,
+      "completed": 352,
+      "sha256": "c18fc955e8a6d8a0016585d329bf920dcbc7e4cbf9e6f57f426e01ed4a630296"
+    },
+    "stock_sealed_robocasa": {
+      "rel_path": "runs/stock_sealed_robocasa/results.jsonl",
+      "rows": 100,
+      "completed": 100,
+      "sha256": "1d9e617aeeb7b1a8345b100b8f146fb29b4c4ba99fbb28c2e09289126f5cf105"
+    },
+    "stock_sealed_vlabench": {
+      "rel_path": "runs/stock_sealed_vlabench/results.jsonl",
+      "rows": 100,
+      "completed": 96,
+      "sha256": "01437736c99b55e29bbab756c7b033af20504322c2d25176e2105df7d0ca0994"
+    },
+    "stock_sealed_robotwin": {
+      "rel_path": "runs/stock_sealed_robotwin/results.jsonl",
+      "rows": 100,
+      "completed": 100,
+      "sha256": "0223c02bedbf85f49fd87dcac8cb3729f4eb99ebd611f99c9cd6d4f50861a81d"
+    },
+    "stock_sealed_behavior1k": {
+      "rel_path": "runs/stock_sealed_behavior1k/results.jsonl",
+      "rows": 100,
+      "completed": 98,
+      "sha256": "44b424c9d273358dd21a83b0a18de8933969b4c801315656c90cbb3afd4fdd23"
+    },
+    "robotwin_lingbot_vla_v2": {
+      "rel_path": "runs/lingbot_vla_v2_dev_robotwin/results.jsonl",
+      "rows": 100,
+      "completed": 100,
+      "sha256": "d0e4959d190b7f01c9044b0e9309ab9935b7945a4ce0771d38085f6a1ea1d56f"
+    },
+    "robotwin_smolvla_450m": {
+      "rel_path": "runs/smolvla_450m_dev_robotwin/results.jsonl",
+      "rows": 100,
+      "completed": 100,
+      "sha256": "658d1bbf308a8fcace0571c120a565a7b19223a560d7cbc51a7a3052a4c9c764"
+    },
+    "libero_pi0_dev": {
+      "rel_path": "runs/pi0_libero_dev_libero_family/results.jsonl",
+      "rows": 400,
+      "completed": 351,
+      "sha256": "fd1895b2ccf6cd988a11ead8f8d9f803a4ac62732abcb397b615cd7a0fb3af88"
+    },
+    "libero_cosmos3_edge_dev": {
+      "rel_path": "runs/cosmos3_edge_dev_libero_family/results.jsonl",
+      "rows": 400,
+      "completed": 351,
+      "sha256": "0877b54ed28c67171e128721c24ba3c24f2d19d99e2cd8117a359ba797652976"
+    }
+  },
+  "headline_verified": {
+    "pooled_all_completed": {
+      "n": 1936,
+      "both_pass": 1044,
+      "only_anvil": 88,
+      "only_stock": 89,
+      "both_fail": 715,
+      "diff_pp": -0.05,
+      "ci95_wald_pp": [
+        -1.4,
+        1.3
+      ],
+      "ci95_cluster_677_pp": [
+        -1.4,
+        1.3
+      ],
+      "mcnemar_p": 1.0,
+      "tost_2pp_p": 0.0023
+    },
+    "pooled_non_b1k_completed": {
+      "n": 1740,
+      "only_anvil": 88,
+      "only_stock": 89,
+      "diff_pp": -0.06,
+      "ci95_wald_pp": [
+        -1.56,
+        1.44
+      ],
+      "mcnemar_p": 1.0
+    },
+    "worst_case_48_object_imputation": {
+      "n": 1984,
+      "only_anvil": 88,
+      "only_stock": 97,
+      "diff_pp": -0.45,
+      "ci95_pp": [
+        -1.8,
+        0.89
+      ],
+      "mcnemar_p": 0.557
+    },
+    "worst_case_all_64_unpaired": {
+      "n": 2000,
+      "only_anvil": 88,
+      "only_stock": 107,
+      "diff_pp": -0.95,
+      "ci95_pp": [
+        -2.32,
+        0.42
+      ],
+      "mcnemar_p": 0.197
+    },
+    "macro_avg_7_suites": {
+      "diff_pp": 0.11,
+      "ci95_pp": [
+        -1.54,
+        1.77
+      ],
+      "heterogeneity_p": 0.27
+    },
+    "holm_min_adj_p_25_slices": 0.56
+  },
+  "jetson_edge_hw_hashes": {
+    "anvil1_w8a8_10step_2cam": "b4fccc5904a4186e0f9810d1465153d4776a87b437610ade2b86fa4a07ac913e",
+    "anvil1_w8a8_5step_2cam": "104ed50481286785786134657907f2c90fbdc84bb43bc0a9ea761dff27af23a8",
+    "anvil1_w8a8_5step_3cam": "14f9b86e53c6ef1878a88feaa680ab6bdfdacbf09c810b33fef731d5b7403337",
+    "cosmos3_edge": "23e0a3fbfd2d79be6564a94f6ff08cbc872c0810ab7d2c9bc2f38d70fb12cfee",
+    "groot_n16_3b": "e74d23caff36943b2cb28c235aa5b4ad395d31d453730f5b086f77bbacc6b3f4",
+    "lingbot_vla_v2_6b": "38335b887588b286453776830678f2f523c2a3ec6534142867c49c01bf27ecc3",
+    "molmoact2": "64fd713db9563852cb4e5975a0134b4a46fc0604ea98d4af112097748b947e0b",
+    "pi0_fast_libero": "bb76f29a6f552bb067f90191cd50b806fee16ef5edf78e8d90a966785cd91749",
+    "pi0_libero": "e7961573434764e70fc280df196383681e14f5893425a2fc435f712622eadfa8",
+    "smolvla_450m": "92d4cd5bf95ce8645f76c4918d3658a98faefc8e19c45f94f00474dd8af11e15",
+    "stock_pi05_bf16": "2ac62c9629789c75522fc0470b67f70462b9af57c5f33427d0ed7c8b1431460a",
+    "vla_jepa": "3bb7a4ad53d09a3b7497711f9054c5ad5800028b10f36e3daa3bc57a0d7e2ae4",
+    "xvla_900m": "c270ae7a2b21f9771dc9394ef5e593ce3cae353640f92c19695661350eea5226"
+  }
+}

@@ -7,7 +7,10 @@ Collects peak RAM, swap, power (W), peak temperature (C), thermal throttling, an
 from __future__ import annotations
 
 import re
-import resource
+try:
+    import resource
+except ImportError:  # Windows has no POSIX `resource` module
+    resource = None  # type: ignore[assignment]
 import shutil
 import subprocess
 import sys
@@ -66,7 +69,9 @@ def count_gpu_alloc_errors(log_text: str) -> int:
 
 
 def current_process_peak_ram_mib() -> float:
-    """Portable peak RSS of the current process in MiB (Linux kB vs macOS bytes)."""
+    """Portable peak RSS of the current process in MiB (Linux kB vs macOS bytes; fallback on Windows)."""
+    if resource is None:
+        return 1.0
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     if sys.platform == "darwin":
         return max(1.0, rss / (1024.0 * 1024.0))

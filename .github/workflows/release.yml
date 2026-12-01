@@ -12,6 +12,8 @@ jobs:
   build-macos:
     name: macOS ARM64 Native & Wheel
     runs-on: macos-14
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -28,7 +30,7 @@ jobs:
           cp brain/rt/target/release/libbrain_rt.a dist/pkg/lib/
           cp include/anvil_rt.h dist/pkg/include/
           cp assets/sample_obs.safetensors dist/pkg/assets/
-          cp LICENSE README.md dist/pkg/
+          cp LICENSE NOTICE README.md dist/pkg/
           tar -C dist/pkg -czf dist/anvil-rt-macos-arm64-cpu.tar.gz .
 
           cp brain/rt/target/release/libbrain_rt.dylib sdk/python/src/anvil_rt/_lib/
@@ -82,7 +84,7 @@ jobs:
           cp brain/rt/target/release/libbrain_rt.a dist/pkg/lib/
           cp include/anvil_rt.h dist/pkg/include/
           cp assets/sample_obs.safetensors dist/pkg/assets/
-          cp LICENSE README.md dist/pkg/
+          cp LICENSE NOTICE README.md dist/pkg/
           tar -C dist/pkg -czf dist/anvil-rt-${{ matrix.arch }}-cpu.tar.gz .
           cp brain/rt/target/release/libbrain_rt.so dist/cpu-lib/libbrain_rt.so
       - uses: actions/upload-artifact@v4
@@ -108,30 +110,57 @@ jobs:
             label: linux-x86_64-cuda126
             cap: "80"
             rustflags: ""
+            libname: libbrain_rt_cuda.so
+            artifact_name: cuda-lib-linux-x86_64
+            publish_tarball: true
+          - os: ubuntu-22.04
+            arch: linux-x86_64
+            label: linux-x86_64-cuda126-sm70
+            cap: "70"
+            rustflags: ""
+            libname: libbrain_rt_cuda_sm70.so
+            artifact_name: cuda-lib-linux-x86_64-sm70
+            publish_tarball: false
           - os: ubuntu-24.04-arm
             arch: linux-aarch64
             label: linux-aarch64-cuda126
             cap: "87"
             rustflags: "-C target-feature=+fp16"
+            libname: libbrain_rt_cuda.so
+            artifact_name: cuda-lib-linux-aarch64
+            publish_tarball: true
     steps:
       - name: Install build prerequisites
         run: |
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates git pkg-config libssl-dev build-essential
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates git pkg-config libssl-dev build-essential python3 binutils
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: Patch cudarc with bounded-LRU allocator (aarch64 / Tegra)
+        if: matrix.arch == 'linux-aarch64'
+        working-directory: brain/rt
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          CUDARC_PATCH_DST="$RUNNER_TEMP/cudarc-0.19.10-sync-alloc" bash jetson-sync-alloc.sh
+          test -f .cargo/config.toml
       - name: Build brain-rt with CUDA 12.6 (PTX sm_${{ matrix.cap }}+)
+        working-directory: brain/rt
         env:
           CUDA_HOME: /usr/local/cuda
           CUDA_COMPUTE_CAP: ${{ matrix.cap }}
           RUSTFLAGS: ${{ matrix.rustflags }}
         run: |
           export PATH="$HOME/.cargo/bin:/usr/local/cuda/bin:$PATH"
-          cargo build --release --manifest-path brain/rt/Cargo.toml --features cuda
-      - name: Package CUDA tarball and stage libbrain_rt_cuda.so
+          cargo build --release --manifest-path Cargo.toml --features cuda
+      - name: Verify bounded-LRU allocator patch in aarch64 artifact
+        if: matrix.arch == 'linux-aarch64'
+        run: |
+          strings brain/rt/target/release/libbrain_rt.so | grep -q CUDARC_ASYNC_ALLOC
+          strings brain/rt/target/release/libbrain_rt.so | grep -q 'CUDARC_CACHE_MAX_MB'
+      - name: Package CUDA tarball and stage ${{ matrix.libname }}
         run: |
           mkdir -p dist/pkg/bin dist/pkg/lib dist/pkg/include dist/pkg/assets dist/cuda-lib
           cp brain/rt/target/release/brain-rt dist/pkg/bin/
@@ -139,17 +168,37 @@ jobs:
           cp brain/rt/target/release/libbrain_rt.a dist/pkg/lib/
           cp include/anvil_rt.h dist/pkg/include/
           cp assets/sample_obs.safetensors dist/pkg/assets/
-          cp LICENSE README.md dist/pkg/
-          tar -C dist/pkg -czf dist/anvil-rt-${{ matrix.label }}.tar.gz .
-          cp brain/rt/target/release/libbrain_rt.so dist/cuda-lib/libbrain_rt_cuda.so
+          cp LICENSE NOTICE README.md dist/pkg/
+          if [ "${{ matrix.publish_tarball }}" = "true" ]; then
+            tar -C dist/pkg -czf dist/anvil-rt-${{ matrix.label }}.tar.gz .
+          fi
+          cp brain/rt/target/release/libbrain_rt.so dist/cuda-lib/${{ matrix.libname }}
       - uses: actions/upload-artifact@v4
+        if: matrix.publish_tarball
         with:
           name: release-${{ matrix.label }}
           path: dist/*.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: cuda-lib-${{ matrix.arch }}
-          path: dist/cuda-lib/libbrain_rt_cuda.so
+          name: ${{ matrix.artifact_name }}
+          path: dist/cuda-lib/${{ matrix.libname }}
+
+  build-sdist:
+    name: Python Source Distribution (sdist)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build sdist
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --sdist sdk/python --outdir dist/sdist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-sdist
+          path: dist/sdist/*.tar.gz
 
   build-linux-wheels:
     name: Unified CUDA+CPU Wheel (${{ matrix.arch }})
@@ -161,8 +210,10 @@ jobs:
         include:
           - arch: linux-x86_64
             wheel_plat: manylinux_2_28_x86_64
+            has_sm70: true
           - arch: linux-aarch64
             wheel_plat: manylinux_2_28_aarch64
+            has_sm70: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -176,10 +227,18 @@ jobs:
         with:
           name: cuda-lib-${{ matrix.arch }}
           path: sdk/python/src/anvil_rt/_lib
+      - uses: actions/download-artifact@v4
+        if: matrix.has_sm70
+        with:
+          name: cuda-lib-${{ matrix.arch }}-sm70
+          path: sdk/python/src/anvil_rt/_lib
       - name: Build unified CUDA + CPU wheel
         run: |
           test -f sdk/python/src/anvil_rt/_lib/libbrain_rt.so
           test -f sdk/python/src/anvil_rt/_lib/libbrain_rt_cuda.so
+          if [ "${{ matrix.has_sm70 }}" = "true" ]; then
+            test -f sdk/python/src/anvil_rt/_lib/libbrain_rt_cuda_sm70.so
+          fi
           mkdir -p dist
           python -m pip install --upgrade pip build wheel
           python -m build --wheel sdk/python --outdir dist/raw_wheel
@@ -192,7 +251,7 @@ jobs:
 
   publish-release:
     name: Publish GitHub Release
-    needs: [build-macos, build-cpu, build-cuda, build-linux-wheels]
+    needs: [build-macos, build-cpu, build-cuda, build-sdist, build-linux-wheels]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -207,3 +266,27 @@ jobs:
             release-assets/*.tar.gz
             release-assets/*.whl
           generate_release_notes: true
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: [build-macos, build-sdist, build-linux-wheels]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Filter wheels and Python sdist for PyPI
+        run: |
+          mkdir -p pypi
+          cp dist/*.whl pypi/ 2>/dev/null || true
+          cp dist/anvil_rt-*.tar.gz pypi/ 2>/dev/null || true
+          ls -lh pypi
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: pypi

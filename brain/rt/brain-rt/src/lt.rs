@@ -57,17 +57,25 @@ impl CustomOp3 for LtLinear {
         use candle_core::cuda_backend::WrapErr;
         use half::bf16;
         let ((rows, k), (k2, n)) = (l1.shape().dims2()?, l2.shape().dims2()?);
-        if k != k2 || l3.dims() != [n] || !(l1.is_contiguous() && l2.is_contiguous() && l3.is_contiguous()) {
+        if rows == 0 || k == 0 || n == 0 || k != k2 || l3.dims() != [n] || !(l1.is_contiguous() && l2.is_contiguous() && l3.is_contiguous()) {
             candle_core::bail!("lt linear: x {:?}, wt {:?}, bias {:?}", l1.dims(), l2.dims(), l3.dims());
         }
         let dev = &s1.device;
         let stream = dev.cuda_stream();
-        static LT: std::sync::OnceLock<CudaBlasLT> = std::sync::OnceLock::new();
-        let lt = match LT.get() {
-            Some(lt) => lt,
-            None => {
-                let lt = CudaBlasLT::new(stream.clone()).map_err(|e| candle_core::Error::Msg(format!("cublasLt: {e:?}")))?;
-                LT.get_or_init(|| lt)
+        let ordinal = stream.context().ordinal();
+        static LT: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<usize, std::sync::Arc<CudaBlasLT>>>> =
+            std::sync::OnceLock::new();
+        let lt = {
+            let map_mutex = LT.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+            let mut map = map_mutex.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(existing) = map.get(&ordinal) {
+                existing.clone()
+            } else {
+                let created = std::sync::Arc::new(
+                    CudaBlasLT::new(stream.clone()).map_err(|e| candle_core::Error::Msg(format!("cublasLt: {e:?}")))?,
+                );
+                map.insert(ordinal, created.clone());
+                created
             }
         };
         let x = s1.as_cuda_slice::<bf16>()?.slice(l1.start_offset()..);

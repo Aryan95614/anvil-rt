@@ -1,0 +1,53 @@
+{
+  "anvil_vs_smolvla": {
+    "status": "paired",
+    "n_paired": 100,
+    "both_pass": 56,
+    "only_ours": 22,
+    "only_stock": 5,
+    "both_fail": 17,
+    "ours_pct": 78.0,
+    "stock_pct": 61.0,
+    "diff_pp": 17.0,
+    "diff_ci95_pp": [
+      7.38,
+      26.62
+    ],
+    "mcnemar_p": 0.001514,
+    "tost_2pp_p": 0.998874
+  },
+  "anvil_vs_lingbot": {
+    "status": "paired",
+    "n_paired": 100,
+    "both_pass": 68,
+    "only_ours": 10,
+    "only_stock": 13,
+    "both_fail": 9,
+    "ours_pct": 78.0,
+    "stock_pct": 81.0,
+    "diff_pp": -3.0,
+    "diff_ci95_pp": [
+      -12.38,
+      6.38
+    ],
+    "mcnemar_p": 0.677639,
+    "tost_2pp_p": 0.582746
+  },
+  "anvil_vs_stock": {
+    "status": "paired",
+    "n_paired": 100,
+    "both_pass": 64,
+    "only_ours": 14,
+    "only_stock": 8,
+    "both_fail": 14,
+    "ours_pct": 78.0,
+    "stock_pct": 72.0,
+    "diff_pp": 6.0,
+    "diff_ci95_pp": [
+      -3.12,
+      15.12
+    ],
+    "mcnemar_p": 0.286279,
+    "tost_2pp_p": 0.805069
+  }
+}

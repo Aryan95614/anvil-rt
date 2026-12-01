@@ -100,10 +100,13 @@ impl RmsNorm {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let cols = l2.shape().elem_count();
-        if !l1.is_contiguous() || !l2.is_contiguous() || l1.dims().last() != Some(&cols) {
+        if cols == 0 || !l1.is_contiguous() || !l2.is_contiguous() || l1.dims().last() != Some(&cols) {
             candle_core::bail!("rmsnorm: x {:?} vs w {:?} (contiguous bf16 required)", l1.dims(), l2.dims());
         }
         let rows = l1.shape().elem_count() / cols;
+        if rows == 0 {
+            candle_core::bail!("rmsnorm: empty x {:?}", l1.dims());
+        }
         let dev = &s1.device;
         let x = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
         let w = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
@@ -175,6 +178,9 @@ impl GeGlu {
             candle_core::bail!("geglu: gate {:?} vs up {:?} (contiguous bf16 required)", l1.dims(), l2.dims());
         }
         let n = l1.shape().elem_count();
+        if n == 0 {
+            candle_core::bail!("geglu: empty input {:?}", l1.dims());
+        }
         let dev = &s1.device;
         let g = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
         let u = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
@@ -226,10 +232,13 @@ impl GegluSplit {
         use candle_core::cuda_backend::WrapErr;
         let two = *l1.dims().last().unwrap_or(&0);
         let cols = two / 2;
-        if !l1.is_contiguous() || two % 16 != 0 || l1.start_offset() % 8 != 0 {
+        if cols == 0 || !l1.is_contiguous() || two % 16 != 0 || l1.start_offset() % 8 != 0 {
             candle_core::bail!("geglu_split: y {:?} (contiguous, last dim a multiple of 16)", l1.dims());
         }
         let rows = l1.shape().elem_count() / two;
+        if rows == 0 {
+            candle_core::bail!("geglu_split: empty y {:?}", l1.dims());
+        }
         let dev = &s1.device;
         let y = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
         // SAFETY: every element is written by the kernel.
@@ -353,8 +362,8 @@ impl RopeOp {
         let cos = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
         let sin = s3.as_cuda_slice::<f32>()?.slice(l3.start_offset()..);
         let n = b * h * t * d;
-        if d > 1024 || d % 2 != 0 {
-            candle_core::bail!("rope: head dim {d}");
+        if n == 0 || d == 0 || d > 1024 || d % 2 != 0 || !l2.is_contiguous() || !l3.is_contiguous() {
+            candle_core::bail!("rope: invalid shape {:?} or head dim {d}", l1.dims());
         }
         // SAFETY: every element is written by the kernel.
         let out = unsafe { dev.alloc::<T>(n)? };
@@ -460,6 +469,9 @@ impl MaskedSoftmax {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (b, h, t, s) = self.dims(l1, l2)?;
+        if b * h * t == 0 || s == 0 || !l2.is_contiguous() {
+            candle_core::bail!("masked softmax: empty or non-contiguous input {:?} / {:?}", l1.dims(), l2.dims());
+        }
         let dev = &s1.device;
         let raw = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
         let mask = s2.as_cuda_slice::<f32>()?.slice(l2.start_offset()..);
@@ -563,6 +575,9 @@ impl BiasAct {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (n, cols) = epilogue_dims(l1, l2)?;
+        if n == 0 || l1.start_offset() % 2 != 0 || l2.start_offset() % 2 != 0 {
+            candle_core::bail!("bias_act: empty or misaligned inputs {:?} / {:?}", l1.dims(), l2.dims());
+        }
         let dev = &s1.device;
         let y = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
         let b = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
@@ -627,8 +642,14 @@ impl BiasResidual {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (n, cols) = epilogue_dims(l1, l2)?;
-        if l3.dims() != l1.dims() || !l3.is_contiguous() {
-            candle_core::bail!("bias residual: y {:?} vs res {:?}", l1.dims(), l3.dims());
+        if n == 0
+            || l3.dims() != l1.dims()
+            || !l3.is_contiguous()
+            || l1.start_offset() % 2 != 0
+            || l2.start_offset() % 2 != 0
+            || l3.start_offset() % 2 != 0
+        {
+            candle_core::bail!("bias residual: y {:?} vs res {:?} (non-empty, contiguous, 2-elem aligned)", l1.dims(), l3.dims());
         }
         let dev = &s1.device;
         let y = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
@@ -663,7 +684,7 @@ const SA_D: usize = 72;
 impl SiglipAttn {
     fn dims(&self, l: [&Layout; 3]) -> Result<(usize, usize)> {
         let (b, t, w) = l[0].shape().dims3()?;
-        if w != self.heads * SA_D || l.iter().any(|x| x.dims() != l[0].dims() || !x.is_contiguous()) {
+        if b == 0 || t == 0 || self.heads == 0 || w != self.heads * SA_D || l.iter().any(|x| x.dims() != l[0].dims() || !x.is_contiguous()) {
             candle_core::bail!("siglip attention: q {:?} k {:?} v {:?}, {} heads of {SA_D}", l[0].dims(), l[1].dims(), l[2].dims(), self.heads);
         }
         Ok((b, t))
@@ -730,6 +751,14 @@ impl SiglipAttn {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (b, t) = self.dims([l1, l2, l3])?;
+        if l1.start_offset() % 8 != 0 || l2.start_offset() % 8 != 0 || l3.start_offset() % 8 != 0 {
+            candle_core::bail!(
+                "siglip attention: q/k/v start_offset ({}, {}, {}) must be 8-element (16-byte) aligned",
+                l1.start_offset(),
+                l2.start_offset(),
+                l3.start_offset()
+            );
+        }
         let dev = &s1.device;
         let q = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
         let k = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);
@@ -826,8 +855,8 @@ impl AdaRms {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (b, t, w) = l1.shape().dims3()?;
-        if !l1.is_contiguous() || !l2.is_contiguous() || l2.shape().elem_count() != b * 3 * w {
-            candle_core::bail!("ada rms: x {:?} vs m {:?} (contiguous bf16)", l1.dims(), l2.dims());
+        if b == 0 || t == 0 || w == 0 || !l1.is_contiguous() || !l2.is_contiguous() || l2.shape().elem_count() != b * 3 * w {
+            candle_core::bail!("ada rms: x {:?} vs m {:?} (non-empty contiguous bf16)", l1.dims(), l2.dims());
         }
         let dev = &s1.device;
         let x = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
@@ -894,8 +923,19 @@ impl GatedResidual {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (b, t, w) = l1.shape().dims3()?;
-        if l2.dims() != l1.dims() || l3.shape().elem_count() != b * w || w % 2 != 0
-            || !l1.is_contiguous() || !l2.is_contiguous() || !l3.is_contiguous() {
+        if b == 0
+            || t == 0
+            || w == 0
+            || l2.dims() != l1.dims()
+            || l3.shape().elem_count() != b * w
+            || w % 2 != 0
+            || !l1.is_contiguous()
+            || !l2.is_contiguous()
+            || !l3.is_contiguous()
+            || l1.start_offset() % 2 != 0
+            || l2.start_offset() % 2 != 0
+            || l3.start_offset() % 2 != 0
+        {
             candle_core::bail!("gated residual: x {:?} y {:?} gate {:?}", l1.dims(), l2.dims(), l3.dims());
         }
         let n = b * t * w;
@@ -963,9 +1003,9 @@ impl Add8 {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let n = l1.shape().elem_count();
-        if l1.dims() != l2.dims() || n % 8 != 0 || !l1.is_contiguous() || !l2.is_contiguous()
+        if n == 0 || l1.dims() != l2.dims() || n % 8 != 0 || !l1.is_contiguous() || !l2.is_contiguous()
             || l1.start_offset() % 8 != 0 || l2.start_offset() % 8 != 0 {
-            candle_core::bail!("add8: {:?} vs {:?} (contiguous bf16, multiple of 8)", l1.dims(), l2.dims());
+            candle_core::bail!("add8: {:?} vs {:?} (non-empty contiguous bf16, multiple of 8)", l1.dims(), l2.dims());
         }
         let dev = &s1.device;
         let x = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
@@ -1045,10 +1085,18 @@ impl LayerNormOp {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let cols = l2.shape().elem_count();
-        if l1.dims().last() != Some(&cols) || l3.shape().elem_count() != cols || cols > 2048 || !l1.is_contiguous() {
+        let n = l1.shape().elem_count();
+        if cols == 0
+            || n == 0
+            || l1.dims().last() != Some(&cols)
+            || l3.shape().elem_count() != cols
+            || cols > 2048
+            || !l1.is_contiguous()
+            || !l2.is_contiguous()
+            || !l3.is_contiguous()
+        {
             candle_core::bail!("layernorm: x {:?} vs w {:?}, b {:?}", l1.dims(), l2.dims(), l3.dims());
         }
-        let n = l1.shape().elem_count();
         let dev = &s1.device;
         let x = s1.as_cuda_slice::<T>()?.slice(l1.start_offset()..);
         let w = s2.as_cuda_slice::<T>()?.slice(l2.start_offset()..);

@@ -4,8 +4,15 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn parse_compute_cap(raw: &str) -> Option<String> {
-    let s: String = raw.lines().map(str::trim).find(|l| !l.is_empty())?.chars().filter(|c| !c.is_whitespace() && *c != '.').collect();
-    (s.len() >= 2 && s.bytes().all(|b| b.is_ascii_digit())).then_some(s)
+    raw.lines()
+        .filter_map(|line| {
+            let s: String = line.trim().chars().filter(|c| !c.is_whitespace() && *c != '.').collect();
+            (s.len() >= 2 && s.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| s.parse::<u32>().ok().map(|num| (num, s)))
+                .flatten()
+        })
+        .min_by_key(|(num, _)| *num)
+        .map(|(_, s)| s)
 }
 
 fn clamp_ptx_arch(arch: &str) -> String {
@@ -73,7 +80,7 @@ fn main() {
     };
     for name in ["w8_dequant", "fused", "w8_gemm", "w8a8", "attn", "glue"] {
         let st = Command::new(&nvcc)
-            .args(["--ptx", "-O3", "-std=c++17", &format!("-arch=sm_{ptx_arch}"), &format!("kernels/{name}.cu"), "-o"])
+            .args(["--ptx", "-O3", "-std=c++17", "-D_USE_MATH_DEFINES", &format!("-arch=sm_{ptx_arch}"), &format!("kernels/{name}.cu"), "-o"])
             .arg(out.join(format!("{name}.ptx")))
             .status()
             .expect("run nvcc (set CUDA_HOME or CUDA_PATH)");

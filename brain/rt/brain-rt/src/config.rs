@@ -174,6 +174,116 @@ pub fn cli_flag_env(fast: bool, rtx_99k: bool, get: impl Fn(&str) -> Option<Stri
     out
 }
 
+/// Per-engine runtime options resolved once at load without mutating global process environment variables.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RuntimeOptions {
+    pub fast: bool,
+    pub fuse_glue: bool,
+    pub rtx_99k: Option<bool>,
+    pub drift_1step: bool,
+    pub w8a8: bool,
+    pub attn: bool,
+    pub gemm_v4: bool,
+    pub denoise_steps: usize,
+}
+
+impl RuntimeOptions {
+    /// Resolve options purely from explicit flags + an environment getter (explicit env vars override flags).
+    pub fn resolve(
+        fast: bool,
+        rtx_99k: bool,
+        drift_1step: bool,
+        default_steps: usize,
+        get: impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        let fast_on = match get("BRAIN_FAST").as_deref() {
+            Some(v) => v == "1",
+            None => fast,
+        };
+        let fuse_glue = match get("BRAIN_FUSE_GLUE").as_deref() {
+            Some(v) => v == "1",
+            None => fast,
+        };
+        let rtx_99k_opt = match get("BRAIN_RTX_99K").as_deref() {
+            Some("1") => Some(true),
+            Some("0") => Some(false),
+            _ if rtx_99k => Some(true),
+            _ => None,
+        };
+        let drift_on = match get("BRAIN_DRIFT_1STEP") {
+            Some(ref v) => crate::pi05::OneStepMode::from_raw_or_warn(v) != crate::pi05::OneStepMode::Off,
+            None => drift_1step,
+        };
+        let w8a8 = cfg!(feature = "cuda")
+            && match get("BRAIN_W8A8").as_deref() {
+                Some(v) => v == "1",
+                None => fast_on,
+            };
+        let attn = cfg!(feature = "cuda")
+            && match get("BRAIN_ATTN").as_deref() {
+                Some(v) => v == "1",
+                None => fast_on,
+            };
+        let gemm_v4 = match get("BRAIN_GEMM_V4").as_deref() {
+            Some(v) => v == "1",
+            None => fast_on,
+        };
+        let denoise_steps = if drift_on {
+            1
+        } else {
+            match get("BRAIN_DENOISE_STEPS").and_then(|v| v.parse::<usize>().ok()) {
+                Some(n) => n,
+                None if fast_on => 5,
+                None => default_steps,
+            }
+        };
+        Self {
+            fast: fast_on,
+            fuse_glue,
+            rtx_99k: rtx_99k_opt,
+            drift_1step: drift_on,
+            w8a8,
+            attn,
+            gemm_v4,
+            denoise_steps,
+        }
+    }
+
+    /// Resolve options from the current process environment (CLI / legacy `Pi05::load` path).
+    pub fn from_env(default_steps: usize) -> Self {
+        Self::resolve(false, false, false, default_steps, |k| {
+            std::env::var_os(k).map(|v| v.to_string_lossy().into_owned())
+        })
+    }
+}
+
+thread_local! {
+    static ACTIVE_OPTIONS: std::cell::RefCell<Option<RuntimeOptions>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Returns the currently scoped per-engine `RuntimeOptions`, if inside a `Pi05` load or inference call.
+pub fn active_options() -> Option<RuntimeOptions> {
+    ACTIVE_OPTIONS.with(|slot| slot.borrow().clone())
+}
+
+/// RAII guard that binds `opts` to the current thread for the duration of an engine load or forward pass.
+pub struct OptionsScope {
+    prev: Option<RuntimeOptions>,
+}
+
+impl OptionsScope {
+    pub fn enter(opts: &RuntimeOptions) -> Self {
+        let prev = ACTIVE_OPTIONS.with(|slot| slot.borrow_mut().replace(opts.clone()));
+        Self { prev }
+    }
+}
+
+impl Drop for OptionsScope {
+    fn drop(&mut self) {
+        ACTIVE_OPTIONS.with(|slot| *slot.borrow_mut() = self.prev.take());
+    }
+}
+
 /// Applies `--fast` / `--rtx-99k` CLI flags before `apply_fast` (explicit environment variables still win).
 pub fn apply_cli_flags(fast: bool, rtx_99k: bool) {
     let get = |k: &str| std::env::var_os(k).map(|v| v.to_string_lossy().into_owned());

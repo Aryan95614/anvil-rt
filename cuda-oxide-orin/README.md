@@ -33,28 +33,9 @@ Rust's `&[f32]` + `DisjointSlice<f32>` borrow rules emit LLVM `noalias` automati
 
 ## Reproducing on a Jetson Orin (JetPack 6 / CUDA 12.6)
 
-The upstream `cuda-rust` host crates target CUDA 13, but `rustc-codegen-cuda` emits standard PTX 7.4 for `sm_87` that runs directly on JetPack 6's CUDA 12.6 driver via `host/`:
+The upstream `cuda-rust` host crates target CUDA 13, but `rustc-codegen-cuda` emits standard PTX 7.4 for `sm_87` that runs directly on JetPack 6's CUDA 12.6 driver via `host/`. Both `c/axpy.cu` and `examples/axpy_port/src/main.rs` use explicit FMA (`fmaf` / `f32::mul_add`) matching `host/src/main.rs` so bit-exactness holds under any compiler contraction flags:
 
 ```bash
-# 1. Clone NVIDIA/cuda-rust at commit dff7767e702457d5070f3649fd73d9fa425c40e3
-git clone https://github.com/NVIDIA/cuda-rust.git
-git -C cuda-rust checkout dff7767e702457d5070f3649fd73d9fa425c40e3
-
-# 2. Copy the device examples into cuda-oxide
-cp -r examples/* cuda-rust/cuda-oxide/crates/rustc-codegen-cuda/examples/
-
-# 3. Compile Rust kernels to sm_87 PTX
-cd cuda-rust/cuda-oxide
-cargo run -p cargo-oxide -- inspect w8t_port --arch sm_87
-cargo run -p cargo-oxide -- inspect axpy_port --arch sm_87
-cargo run -p cargo-oxide -- inspect mma_port --arch sm_87
-
-# 4. Compile C++ twins to sm_87 PTX
-nvcc -O3 -arch=sm_87 --ptx c/w8_dequant.cu -o w8_dequant.ptx
-nvcc -O3 -arch=sm_87 --ptx c/axpy.cu -o axpy.ptx
-
-# 5. Run interleaved A/B benchmark on GPU via cudarc host
-cargo run --release --manifest-path host/Cargo.toml -- \
-  w8t nvcc=w8_dequant.ptx=w8t_dequant_bf16=c \
-      rust_vec=w8t_port.ptx=w8t_dequant_bf16_vec=rust
+chmod +x cuda-oxide-orin/reproduce.sh
+./cuda-oxide-orin/reproduce.sh
 ```

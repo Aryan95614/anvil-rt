@@ -380,6 +380,7 @@ class MockLiberoBackend:
             peak_temp_c=57.0,
             thermal_throttled=False,
             video_path=rel_video,
+            synthetic=True,
         ).to_dict()
 
     def run_batch(
@@ -782,8 +783,19 @@ def execute_manifest(
 
     completed_by_id: dict[str, dict] = {}
     if cfg.resume and jsonl_path.exists():
-        for rec in sc.read_jsonl(jsonl_path):
-            completed_by_id[rec["case_id"]] = rec
+        want_synth = isinstance(backend, MockLiberoBackend)
+        prior = sc.read_jsonl(jsonl_path)
+        for rec in prior:
+            if bool(rec.get("synthetic", False)) != want_synth:
+                raise ValueError(
+                    f"Refused: {jsonl_path} mixes --dry-run mock rows with measured rows "
+                    f"(case {rec['case_id']}). Use a fresh --out-dir or --no-resume."
+                )
+        # Only finished rollouts count as done; crashed/skipped rows are retried on resume.
+        keep = [rec for rec in prior if rec.get("status") == "completed"]
+        if len(keep) != len(prior):
+            sc.write_jsonl(jsonl_path, keep)
+        completed_by_id = {rec["case_id"]: rec for rec in keep}
 
     if cfg.split == "sealed":
         vid_dir = (out_dir / "sealed_showcase_videos") if cfg.save_showcase_video else None
@@ -854,7 +866,7 @@ def main() -> None:
 
     suite_tag = "libero_family" if len(suites) > 1 else suites[0]
     run_tag = f"{suite_tag}_{cfg.split}_{cfg.mode}_c{cfg.camera_size}_r{cfg.replan_steps}_s{cfg.seed}"
-    out_dir = args.out_dir or (DEFAULT_CACHE_ROOT / run_tag)
+    out_dir = args.out_dir or (DEFAULT_CACHE_ROOT / (run_tag + ("_DRYRUN" if args.dry_run else "")))
 
     if args.dry_run:
         backend: EpisodeBackend = MockLiberoBackend()

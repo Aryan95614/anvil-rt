@@ -43,7 +43,7 @@ fn cpu_twin_rejects_bad_shapes() {
     assert!(attn::attention(&q, &k, &v, 0, 0.0625).is_err());
     assert!(attn::attention(&q, &k, &v, 17, 0.0625).is_err());
     let (q, k, v) = inputs(2, 8, 12);
-    assert!(attn::attention(&q, &k, &v, 12, 0.0625).is_err(), "S % 8 != 0");
+    assert!(attn::attention(&q, &k, &v, 12, 0.0625).is_ok(), "non-multiple-of-8 S must succeed");
 }
 
 #[cfg(feature = "cuda")]
@@ -52,7 +52,16 @@ fn cuda_kernel_matches_cpu_twin() {
     let orig_99k = std::env::var("BRAIN_RTX_99K").ok();
     let dev = Device::new_cuda(0).unwrap();
     let scale = 1.0 / 16.0;
-    for (t, h, s, kv_real) in [(832usize, 8usize, 832usize, 832usize), (50, 8, 896, 882), (7, 8, 72, 70), (5, 8, 40, 35), (2, 8, 8, 5)] {
+    for (t, h, s, kv_real) in [
+        (832usize, 8usize, 832usize, 832usize),
+        (50, 8, 896, 882),
+        (525, 8, 525, 525),
+        (50, 8, 562, 552),
+        (7, 8, 13, 13),
+        (7, 8, 72, 70),
+        (5, 8, 40, 35),
+        (2, 8, 8, 5),
+    ] {
         let (q, k, v) = inputs(t, h, s);
         let (qb, kb, vb) = (q.to_dtype(DType::BF16).unwrap(), k.to_dtype(DType::BF16).unwrap(), v.to_dtype(DType::BF16).unwrap());
         let want = attn::attention(&qb, &kb, &vb, kv_real, scale).unwrap();

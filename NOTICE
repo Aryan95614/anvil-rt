@@ -1,0 +1,17 @@
+Anvil-RT (`anvil-rt`) Notice and Third-Party Licenses
+======================================================
+
+1. Runtime & SDK Code (MIT License)
+   All original Rust, CUDA, Python, C header, and benchmark harness code in this
+   repository is licensed under the MIT License (see `LICENSE`).
+
+2. Pre-trained & Quantized Model Weights (Gemma Terms of Use)
+   This repository does NOT ship model weight files. Pre-rotated `W8T` weight
+   checkpoints referenced in documentation (e.g. `Aryan95614/pi05-libero-anvil-w8t`,
+   converted from `lerobot/pi05_libero_finetuned` / Physical Intelligence pi0.5)
+   are derivatives of Google's PaliGemma / Gemma models.
+
+   Gemma is provided under and subject to the Gemma Terms of Use found at
+   https://ai.google.dev/gemma/terms (including the Gemma Prohibited Use Policy).
+   Users who download, convert, or redistribute Gemma-derived weights must comply
+   with the Gemma Terms of Use and include this notice with any derivative weights.

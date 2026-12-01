@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ctypes
+import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Sequence
 
 import numpy as np
 
@@ -18,6 +20,8 @@ from ._ffi import (
     has_cuda,
     last_error,
 )
+
+MAX_TOKENS = 200
 
 
 @dataclass(frozen=True)
@@ -43,18 +47,84 @@ def _looks_like_hf_repo_id(weights: str) -> bool:
 def resolve_weights(weights: str | Path) -> Path:
     """Return a local checkpoint directory, or download a Hugging Face Hub repo ID if needed."""
     expanded = Path(weights).expanduser()
-    if expanded.is_dir():
+    if expanded.exists():
+        if expanded.is_file() and expanded.name == "model.safetensors":
+            return expanded.parent
         return expanded
     if isinstance(weights, str) and _looks_like_hf_repo_id(weights):
         try:
             from huggingface_hub import snapshot_download
         except ImportError as exc:
             raise ImportError(
-                f"Checkpoint '{weights}' is not a local directory and `huggingface_hub` is not installed. "
-                "Install it via `pip install 'anvil-rt[hf]'` or pass a local directory path."
+                f"Checkpoint '{weights}' is not a local path and `huggingface_hub` is not installed. "
+                "Install it via `pip install huggingface-hub` or pass a local directory path."
             ) from exc
         return Path(snapshot_download(repo_id=weights))
     return expanded
+
+
+def encode_prompt(
+    task: str,
+    state: np.ndarray | Sequence[float] | None = None,
+    *,
+    q01: np.ndarray | Sequence[float] | None = None,
+    q99: np.ndarray | Sequence[float] | None = None,
+    tokenizer_path: str | Path | None = None,
+    _engine_ptr: ctypes.c_void_p | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Encode a `pi0.5` task instruction and robot state into `(ids[200], mask[200])` via Rust `tokenizers`."""
+    lib = get_lib()
+    if not hasattr(lib, "anvil_rt_encode_prompt"):
+        raise RuntimeError("Loaded libbrain_rt predates anvil_rt_encode_prompt; rebuild brain-rt.")
+
+    state_arr = (
+        np.zeros(0, dtype=np.float64)
+        if state is None
+        else np.ascontiguousarray(np.asarray(state, dtype=np.float64)).reshape(-1)
+    )
+    state_len = int(state_arr.shape[0])
+    state_ptr = (
+        state_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+        if state_len > 0
+        else ctypes.POINTER(ctypes.c_double)()
+    )
+
+    if (q01 is None) != (q99 is None):
+        raise ValueError("q01 and q99 must both be provided or both be None")
+
+    q01_arr: np.ndarray | None = None
+    q99_arr: np.ndarray | None = None
+    q01_ptr = ctypes.POINTER(ctypes.c_double)()
+    q99_ptr = ctypes.POINTER(ctypes.c_double)()
+    if q01 is not None and q99 is not None:
+        q01_arr = np.ascontiguousarray(np.asarray(q01, dtype=np.float64)).reshape(-1)
+        q99_arr = np.ascontiguousarray(np.asarray(q99, dtype=np.float64)).reshape(-1)
+        if q01_arr.shape[0] != state_len or q99_arr.shape[0] != state_len:
+            raise ValueError(
+                f"q01/q99 lengths ({q01_arr.shape[0]}, {q99_arr.shape[0]}) must match state length ({state_len})"
+            )
+        if state_len > 0:
+            q01_ptr = q01_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+            q99_ptr = q99_arr.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+
+    tok_bytes = str(Path(tokenizer_path).expanduser()).encode("utf-8") if tokenizer_path is not None else None
+    out_ids = np.empty(MAX_TOKENS, dtype=np.uint32)
+    out_mask = np.empty(MAX_TOKENS, dtype=np.float32)
+
+    rc = lib.anvil_rt_encode_prompt(
+        _engine_ptr if _engine_ptr is not None else ctypes.c_void_p(),
+        tok_bytes,
+        task.encode("utf-8"),
+        state_ptr,
+        ctypes.c_size_t(state_len),
+        q01_ptr,
+        q99_ptr,
+        out_ids.ctypes.data_as(ctypes.POINTER(ctypes.c_uint32)),
+        out_mask.ctypes.data_as(ctypes.POINTER(ctypes.c_float)),
+    )
+    if rc != 0:
+        raise RuntimeError(last_error() or "anvil_rt_encode_prompt failed")
+    return out_ids, out_mask
 
 
 class AnvilEngine:
@@ -135,6 +205,34 @@ class AnvilEngine:
         if self._ptr is None:
             raise RuntimeError("AnvilEngine has already been closed")
         return ctypes.c_void_p(self._ptr)
+
+    def info(self) -> dict:
+        """Return resolved per-engine runtime options (`denoise_steps`, `fast`, `siglip_backend`, etc.)."""
+        lib = get_lib()
+        buf = ctypes.create_string_buffer(2048)
+        rc = lib.anvil_rt_engine_info(self._require_ptr(), buf, len(buf))
+        if rc != 0:
+            raise RuntimeError(last_error() or "anvil_rt_engine_info failed")
+        return json.loads(buf.value.decode("utf-8"))
+
+    def encode_prompt(
+        self,
+        task: str,
+        state: np.ndarray | Sequence[float] | None = None,
+        *,
+        q01: np.ndarray | Sequence[float] | None = None,
+        q99: np.ndarray | Sequence[float] | None = None,
+        tokenizer_path: str | Path | None = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Encode `task` + `state` into `(ids[200], mask[200])`, caching `<weights_dir>/tokenizer.json` on the engine."""
+        return encode_prompt(
+            task,
+            state,
+            q01=q01,
+            q99=q99,
+            tokenizer_path=tokenizer_path,
+            _engine_ptr=self._require_ptr(),
+        )
 
     def infer(
         self,

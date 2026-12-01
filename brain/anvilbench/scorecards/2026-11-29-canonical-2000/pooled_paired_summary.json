@@ -1,0 +1,70 @@
+{
+  "pooled_all_7_suites": {
+    "status": "paired",
+    "n_paired": 1936,
+    "both_pass": 1044,
+    "only_ours": 88,
+    "only_stock": 89,
+    "both_fail": 715,
+    "ours_pct": 58.47,
+    "stock_pct": 58.52,
+    "diff_pp": -0.05,
+    "diff_ci95_pp": [
+      -1.4,
+      1.3
+    ],
+    "mcnemar_p": 1.0,
+    "tost_2pp_p": 0.00229
+  },
+  "pooled_non_b1k_6_suites": {
+    "status": "paired",
+    "n_paired": 1740,
+    "both_pass": 1044,
+    "only_ours": 88,
+    "only_stock": 89,
+    "both_fail": 519,
+    "ours_pct": 65.06,
+    "stock_pct": 65.11,
+    "diff_pp": -0.06,
+    "diff_ci95_pp": [
+      -1.56,
+      1.44
+    ],
+    "mcnemar_p": 1.0,
+    "tost_2pp_p": 0.005534
+  },
+  "dev_paired": {
+    "status": "paired",
+    "n_paired": 994,
+    "both_pass": 553,
+    "only_ours": 49,
+    "only_stock": 41,
+    "both_fail": 351,
+    "ours_pct": 60.56,
+    "stock_pct": 59.76,
+    "diff_pp": 0.8,
+    "diff_ci95_pp": [
+      -1.07,
+      2.67
+    ],
+    "mcnemar_p": 0.460792,
+    "tost_2pp_p": 0.105156
+  },
+  "sealed_paired": {
+    "status": "paired",
+    "n_paired": 942,
+    "both_pass": 491,
+    "only_ours": 39,
+    "only_stock": 48,
+    "both_fail": 364,
+    "ours_pct": 56.26,
+    "stock_pct": 57.22,
+    "diff_pp": -0.96,
+    "diff_ci95_pp": [
+      -2.9,
+      0.98
+    ],
+    "mcnemar_p": 0.391191,
+    "tost_2pp_p": 0.145603
+  }
+}

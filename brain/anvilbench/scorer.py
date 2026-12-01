@@ -53,6 +53,26 @@ def exact_mcnemar_p(only_a: int, only_b: int) -> float:
     return min(1.0, 2.0 * tail)
 
 
+def _norm_sf(z: float) -> float:
+    """Upper-tail standard normal survival function P(Z >= z) using stdlib math.erfc."""
+    return 0.5 * math.erfc(z / math.sqrt(2.0))
+
+
+def paired_tost_p(only_ours: int, only_stock: int, n: int, margin_pp: float = 2.0) -> float:
+    """Two One-Sided Tests (TOST) equivalence p-value for paired binary outcomes at +-margin_pp."""
+    if n <= 0:
+        return 1.0
+    diff = (only_ours - only_stock) / n
+    margin = margin_pp / 100.0
+    se = math.sqrt(max(0.0, (only_ours + only_stock) - ((only_ours - only_stock) ** 2) / n)) / n
+    if se <= 0.0:
+        return 0.0 if abs(diff) < margin else 1.0
+    # H01: diff <= -margin (reject if z_lo large); H02: diff >= +margin (reject if z_hi large)
+    z_lo = (diff + margin) / se
+    z_hi = (margin - diff) / se
+    return round(min(1.0, max(_norm_sf(z_lo), _norm_sf(z_hi))), 6)
+
+
 def compute_roc_auc(labels: list[int], scores: list[float]) -> float | None:
     """Exact ROC-AUC (ties averaged via mid-ranks); None if only one class present."""
     n_pos = sum(labels)
@@ -249,7 +269,8 @@ def score_group(records: list[dict], *, expected_cases: int | None = None) -> di
             "latency_p99_ms": round(tel.percentile(p99s, 99), 2),
             "successes_per_hour": succ_per_hr,
             "peak_ram_mib": round(peak_ram, 2),
-            "fits_8gb_jetson": peak_ram <= sc.JETSON_MEM_LIMIT_MIB,
+            "fits_8gb_jetson": (peak_ram <= sc.JETSON_MEM_LIMIT_MIB) and (peak_swap < 1500.0),
+            "fits_8gb_noswap": (256.0 <= peak_ram <= sc.JETSON_MEM_LIMIT_MIB) and (peak_swap < 1500.0) and (gpu_err12 == 0),
             "peak_swap_mib": round(peak_swap, 2),
             "gpu_alloc_errors": gpu_err12,
             "mean_power_w": mean_power_w,
@@ -301,6 +322,7 @@ def score_paired_arms(ours: list[dict], stock: list[dict]) -> dict:
         "diff_pp": round(diff * 100.0, 2),
         "diff_ci95_pp": [ci_lo, ci_hi],
         "mcnemar_p": round(exact_mcnemar_p(only_ours, only_stock), 6),
+        "tost_2pp_p": paired_tost_p(only_ours, only_stock, n, margin_pp=2.0),
     }
 
 
@@ -368,6 +390,7 @@ def score_run(
 
     return {
         "schema_version": sc.SCHEMA_VERSION,
+        "synthetic": any(bool(r.get("synthetic", False)) for r in valid),
         "set": run_set,
         "overall": overall,
         "worst_category": worst_category,
@@ -407,6 +430,12 @@ def render_markdown(card: dict) -> str:
         "| Category | Completed | Pass % | 95% CI | Progress % | Succ/hr | p99 ms |",
         "|---|---:|---:|---|---:|---:|---:|",
     ]
+    if card.get("synthetic"):
+        lines[1:1] = [
+            "",
+            "> **DRY-RUN: SYNTHETIC MOCK BACKEND, NOT A MEASUREMENT.** Every latency, RAM, power, temperature and "
+            "err12 value below is a sha256-derived placeholder from `MockLiberoBackend`. Never cite it.",
+        ]
     for cat, data in card["by_category"].items():
         c_cov = data["coverage"]
         c_sk = data["skill"]
@@ -439,7 +468,7 @@ def render_markdown(card: dict) -> str:
             f"- n={pv['n_paired']} | both {pv['both_pass']} | only ours {pv['only_ours']} | "
             f"only stock {pv['only_stock']} | neither {pv['both_fail']} | "
             f"delta {pv['diff_pp']:+.2f} pp (95% CI {pv['diff_ci95_pp'][0]}..{pv['diff_ci95_pp'][1]}) | "
-            f"McNemar p={pv['mcnemar_p']}",
+            f"McNemar p={pv['mcnemar_p']} | TOST ±2 pp p={pv.get('tost_2pp_p')}",
         ]
     return "\n".join(lines) + "\n"
 

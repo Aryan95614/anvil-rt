@@ -17,23 +17,25 @@
 #include <tuple>
 
 namespace {
-cublasLtHandle_t handle() {
-    static cublasLtHandle_t h = [] {
-        cublasLtHandle_t x;
-        cublasLtCreate(&x);
-        return x;
-    }();
-    return h;
+cublasLtHandle_t handle(int dev) {
+    static std::map<int, cublasLtHandle_t> hs;
+    auto it = hs.find(dev);
+    if (it != hs.end()) return it->second;
+    cublasLtHandle_t x = nullptr;
+    cublasLtCreate(&x);
+    hs.emplace(dev, x);
+    return x;
 }
 
 constexpr size_t WS_BYTES = 32 << 20;
-void* workspace() {
-    static void* ws = [] {
-        void* p = nullptr;
-        cudaMalloc(&p, WS_BYTES);
-        return p;
-    }();
-    return ws;
+void* workspace(int dev) {
+    static std::map<int, void*> wss;
+    auto it = wss.find(dev);
+    if (it != wss.end()) return it->second;
+    void* p = nullptr;
+    cudaMalloc(&p, WS_BYTES);
+    wss.emplace(dev, p);
+    return p;
 }
 
 struct Plan {
@@ -45,13 +47,17 @@ struct Plan {
 
 extern "C" int brain_lt_gemm(const void* x, const void* wt, const void* bias, const void* res, void* out, int M, int N,
                              int K, int epi, int f16, void* stream) {
-    using Key = std::tuple<int, int, int, int, int, int>;
+    using Key = std::tuple<int, int, int, int, int, int, int>;
     static std::map<Key, Plan> plans;
     static std::mutex mu;
     auto s = static_cast<cudaStream_t>(stream);
     const bool has_res = res != nullptr;
     std::lock_guard<std::mutex> lock(mu);
-    Key key{M, N, K, epi, f16, has_res};
+    int dev = 0;
+    cudaGetDevice(&dev);
+    cublasLtHandle_t lt = handle(dev);
+    void* ws_ptr = workspace(dev);
+    Key key{dev, M, N, K, epi, f16, has_res};
     auto it = plans.find(key);
     const cudaDataType_t t = f16 ? CUDA_R_16F : CUDA_R_16BF;
     if (it == plans.end()) {
@@ -71,7 +77,7 @@ extern "C" int brain_lt_gemm(const void* x, const void* wt, const void* bias, co
         cublasLtMatmulPreferenceSetAttribute(pref, CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES, &ws, sizeof(ws));
         cublasLtMatmulHeuristicResult_t r[16];
         int n = 0;
-        cublasLtMatmulAlgoGetHeuristic(handle(), p.op, p.a, p.b, p.c, p.c, pref, 16, r, &n);
+        cublasLtMatmulAlgoGetHeuristic(lt, p.op, p.a, p.b, p.c, p.c, pref, 16, r, &n);
         cublasLtMatmulPreferenceDestroy(pref);
         if (n == 0) return 2;
         if (epi) cublasLtMatmulDescSetAttribute(p.op, CUBLASLT_MATMUL_DESC_BIAS_POINTER, &bias, sizeof(bias));
@@ -102,7 +108,7 @@ extern "C" int brain_lt_gemm(const void* x, const void* wt, const void* bias, co
         for (int i = 0; i < n; i++) {
             if (no_splitk && unsplit > 0 && splits(i)) continue;
             auto run = [&] {
-                return cublasLtMatmul(handle(), p.op, alpha, wt, p.a, x, p.b, beta, cbuf, p.c, out, p.c, &r[i].algo, workspace(), WS_BYTES, s);
+                return cublasLtMatmul(lt, p.op, alpha, wt, p.a, x, p.b, beta, cbuf, p.c, out, p.c, &r[i].algo, ws_ptr, WS_BYTES, s);
             };
             bool ok = true;
             for (int j = 0; j < 2 && ok; j++) ok = run() == CUBLAS_STATUS_SUCCESS;
@@ -130,7 +136,7 @@ extern "C" int brain_lt_gemm(const void* x, const void* wt, const void* bias, co
     const float f1 = 1.f, fb = has_res ? 1.f : 0.f;
     const void* alpha = f16 ? (const void*)&h1 : (const void*)&f1;
     const void* beta = f16 ? (const void*)&hb : (const void*)&fb;
-    const cublasStatus_t st = cublasLtMatmul(handle(), p.op, alpha, wt, p.a, x, p.b, beta, has_res ? res : out, p.c, out, p.c,
-                                             &p.algo, workspace(), WS_BYTES, s);
+    const cublasStatus_t st = cublasLtMatmul(lt, p.op, alpha, wt, p.a, x, p.b, beta, has_res ? res : out, p.c, out, p.c,
+                                             &p.algo, ws_ptr, WS_BYTES, s);
     return st == CUBLAS_STATUS_SUCCESS ? 0 : 4;
 }

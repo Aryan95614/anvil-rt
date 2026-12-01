@@ -25,8 +25,13 @@ const BN: usize = 128;
 /// math, and the int-to-float fold folded into the accumulator start value. Opt-in until the whole chunk is measured.
 #[cfg(feature = "cuda")]
 fn gemm_kernel() -> &'static str {
-    static V4: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *V4.get_or_init(|| std::env::var("BRAIN_GEMM_V4").is_ok_and(|v| v == "1")) {
+    let use_v4 = if let Some(opts) = crate::config::active_options() {
+        opts.gemm_v4
+    } else {
+        static V4: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *V4.get_or_init(|| std::env::var("BRAIN_GEMM_V4").is_ok_and(|v| v == "1"))
+    };
+    if use_v4 {
         "w8a8_gemm4_bf16"
     } else {
         "w8a8_gemm3_bf16_gm2"
@@ -36,8 +41,11 @@ pub const GEMM_SMEM_3STAGE: u32 = 3 * ((BM + BN) as u32 * (GROUP + 16) as u32 + 
 pub const GEMM_SMEM_2STAGE: u32 = 2 * ((BM + BN) as u32 * (GROUP + 16) as u32 + (BM + BN) as u32 * 4);
 pub const GEMM_SMEM: u32 = GEMM_SMEM_3STAGE;
 
-/// Whether the W8A8 path is on (built with `cuda` and `BRAIN_W8A8=1`).
+/// Whether the W8A8 path is on (built with `cuda` and `BRAIN_W8A8=1` or per-engine `RuntimeOptions.w8a8`).
 pub fn enabled() -> bool {
+    if let Some(opts) = crate::config::active_options() {
+        return cfg!(feature = "cuda") && opts.w8a8;
+    }
     cfg!(feature = "cuda") && std::env::var("BRAIN_W8A8").is_ok_and(|v| v == "1")
 }
 
@@ -178,8 +186,8 @@ impl CustomOp1 for Quant {
 
     fn cpu_fwd(&self, s: &CpuStorage, l: &Layout) -> Result<(CpuStorage, Shape)> {
         let (m, k) = l.shape().dims2()?;
-        if k % GROUP != 0 || !l.is_contiguous() {
-            candle_core::bail!("w8a8 quant: x {:?} (K must be a multiple of 128, contiguous)", l.dims());
+        if m == 0 || k == 0 || k % GROUP != 0 || !l.is_contiguous() {
+            candle_core::bail!("w8a8 quant: x {:?} (M > 0, K a positive multiple of 128, contiguous)", l.dims());
         }
         let CpuStorage::BF16(x) = s else { candle_core::bail!("w8a8 quant: expects bf16") };
         let vals: Vec<f32> = x[l.start_offset()..l.start_offset() + m * k].iter().map(|v| v.to_f32()).collect();
@@ -192,8 +200,12 @@ impl CustomOp1 for Quant {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (m, k) = l.shape().dims2()?;
-        if k % GROUP != 0 || !l.is_contiguous() {
-            candle_core::bail!("w8a8 quant: x {:?} (K must be a multiple of 128, contiguous)", l.dims());
+        if m == 0 || k == 0 || k % GROUP != 0 || !l.is_contiguous() || l.start_offset() % 4 != 0 {
+            candle_core::bail!(
+                "w8a8 quant: x {:?} offset {} (M > 0, K a positive multiple of 128, contiguous, 4-elem aligned)",
+                l.dims(),
+                l.start_offset()
+            );
         }
         let g = k / GROUP;
         let dev = &s.device;
@@ -224,10 +236,11 @@ struct NormQuant {
 /// (rows, cols) of a (..., cols) input against a (cols) weight, both contiguous, cols % 128 == 0.
 fn norm_dims(l1: &Layout, l2: &Layout) -> Result<(usize, usize)> {
     let cols = l2.shape().elem_count();
-    if !l1.is_contiguous() || !l2.is_contiguous() || l1.dims().last() != Some(&cols) || cols % GROUP != 0 {
-        candle_core::bail!("rmsnorm quant: x {:?} vs w {:?} (contiguous, cols a multiple of 128)", l1.dims(), l2.dims());
+    let rows = if cols > 0 { l1.shape().elem_count() / cols } else { 0 };
+    if cols == 0 || rows == 0 || !l1.is_contiguous() || !l2.is_contiguous() || l1.dims().last() != Some(&cols) || cols % GROUP != 0 {
+        candle_core::bail!("rmsnorm quant: x {:?} vs w {:?} (non-empty, contiguous, cols a multiple of 128)", l1.dims(), l2.dims());
     }
-    Ok((l1.shape().elem_count() / cols, cols))
+    Ok((rows, cols))
 }
 
 impl candle_core::CustomOp2 for NormQuant {
@@ -257,6 +270,9 @@ impl candle_core::CustomOp2 for NormQuant {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (m, k) = norm_dims(l1, l2)?;
+        if l1.start_offset() % 4 != 0 || l2.start_offset() % 4 != 0 {
+            candle_core::bail!("rmsnorm quant: x/w start_offset ({}, {}) must be 4-element aligned", l1.start_offset(), l2.start_offset());
+        }
         let g = k / GROUP;
         let dev = &s1.device;
         let x = s1.as_cuda_slice::<half::bf16>()?.slice(l1.start_offset()..);
@@ -287,10 +303,18 @@ impl GegluQuant {
     fn dims(&self, l1: &Layout, l2: &Layout) -> Result<(usize, usize)> {
         let last = *l1.dims().last().unwrap_or(&0);
         let cols = if self.split { last / 2 } else { last };
-        if !l1.is_contiguous() || !l2.is_contiguous() || cols % GROUP != 0 || (!self.split && l1.dims() != l2.dims()) || (self.split && last % 2 != 0) {
-            candle_core::bail!("geglu quant: gate {:?} up {:?} (contiguous, cols a multiple of 128)", l1.dims(), l2.dims());
+        let rows = if last > 0 { l1.shape().elem_count() / last } else { 0 };
+        if cols == 0
+            || rows == 0
+            || !l1.is_contiguous()
+            || !l2.is_contiguous()
+            || cols % GROUP != 0
+            || (!self.split && l1.dims() != l2.dims())
+            || (self.split && last % 2 != 0)
+        {
+            candle_core::bail!("geglu quant: gate {:?} up {:?} (non-empty, contiguous, cols a multiple of 128)", l1.dims(), l2.dims());
         }
-        Ok((l1.shape().elem_count() / last, cols))
+        Ok((rows, cols))
     }
 }
 
@@ -319,6 +343,9 @@ impl candle_core::CustomOp2 for GegluQuant {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (m, k) = self.dims(l1, l2)?;
+        if l1.start_offset() % 4 != 0 || l2.start_offset() % 4 != 0 {
+            candle_core::bail!("geglu quant: gate/up start_offset ({}, {}) must be 4-element aligned", l1.start_offset(), l2.start_offset());
+        }
         let g = k / GROUP;
         let dev = &s1.device;
         let gate = s1.as_cuda_slice::<half::bf16>()?.slice(l1.start_offset()..);
@@ -343,10 +370,13 @@ struct Gemm;
 /// (M, N, K) of a gemm call from its three layouts.
 fn gemm_dims(lp: &Layout, lw: &Layout, ls: &Layout) -> Result<(usize, usize, usize)> {
     let (n, k) = lw.shape().dims2()?;
+    if n == 0 || k == 0 || k % GROUP != 0 || n % BN != 0 {
+        candle_core::bail!("w8a8 gemm: packed {:?} w {:?} sw {:?}", lp.dims(), lw.dims(), ls.dims());
+    }
     let g = k / GROUP;
     let len = lp.shape().elem_count();
     let m = len / (k + 4 * g);
-    if k % GROUP != 0 || n % BN != 0 || m * (k + 4 * g) != len || ls.dims() != [n, g] || !lp.is_contiguous() || !lw.is_contiguous() || !ls.is_contiguous() {
+    if m == 0 || m * (k + 4 * g) != len || ls.dims() != [n, g] || !lp.is_contiguous() || !lw.is_contiguous() || !ls.is_contiguous() {
         candle_core::bail!("w8a8 gemm: packed {:?} w {:?} sw {:?}", lp.dims(), lw.dims(), ls.dims());
     }
     Ok((m, n, k))
@@ -394,6 +424,13 @@ impl CustomOp3 for Gemm {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (m, n, k) = gemm_dims(lp, lw, ls)?;
+        if lp.start_offset() % 16 != 0 || lw.start_offset() % 16 != 0 {
+            candle_core::bail!(
+                "w8a8 gemm: packed/w start_offset ({}, {}) must be 16-byte aligned",
+                lp.start_offset(),
+                lw.start_offset()
+            );
+        }
         let dev = &sp.device;
         let p = sp.as_cuda_slice::<u8>()?.slice(lp.start_offset()..);
         let (codes, scales) = (p.slice(..m * k), p.slice(m * k..));
@@ -433,8 +470,8 @@ impl CustomOp1 for TransposeS8 {
     fn cpu_fwd(&self, s: &CpuStorage, l: &Layout) -> Result<(CpuStorage, Shape)> {
         let (k, n) = l.shape().dims2()?;
         let CpuStorage::U8(q) = s else { candle_core::bail!("w8t to s8: expects u8") };
-        if !l.is_contiguous() {
-            candle_core::bail!("w8t to s8: contiguous input only");
+        if k == 0 || n == 0 || !l.is_contiguous() {
+            candle_core::bail!("w8t to s8: non-empty contiguous input only");
         }
         let q = &q[l.start_offset()..];
         let mut out = vec![0u8; n * k];
@@ -451,8 +488,8 @@ impl CustomOp1 for TransposeS8 {
         use candle_core::cuda_backend::cudarc::driver::{LaunchConfig, PushKernelArg};
         use candle_core::cuda_backend::WrapErr;
         let (k, n) = l.shape().dims2()?;
-        if !l.is_contiguous() {
-            candle_core::bail!("w8t to s8: contiguous input only");
+        if k == 0 || n == 0 || !l.is_contiguous() {
+            candle_core::bail!("w8t to s8: non-empty contiguous input only");
         }
         let dev = &s.device;
         let q = s.as_cuda_slice::<u8>()?.slice(l.start_offset()..);

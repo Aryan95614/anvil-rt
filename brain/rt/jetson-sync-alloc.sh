@@ -14,8 +14,13 @@
 # Copies cudarc into $HOME, patches it, and points this build at it. Run from brain/rt on the Jetson, then build with
 # --features brain-rt/cuda. The Mac build is unaffected.
 set -euo pipefail
-SRC=$(ls -d "$HOME"/.cargo/registry/src/*/cudarc-0.19.9 | head -1)
-DST="${CUDARC_PATCH_DST:-$HOME/cudarc-0.19.9-sync-alloc}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
+cargo fetch --locked --manifest-path Cargo.toml
+SRC=$(cargo metadata --format-version 1 --locked --manifest-path Cargo.toml \
+  | python3 -c 'import sys,json,os; m=json.load(sys.stdin); print(next((os.path.dirname(p["manifest_path"]) for p in m["packages"] if p["name"]=="cudarc" and p["version"]=="0.19.10"), ""))')
+[ -d "$SRC" ] || { echo "jetson-sync-alloc.sh: cudarc 0.19.10 not found; run '\''cargo fetch --locked'\'' in brain/rt (CARGO_HOME=${CARGO_HOME:-$HOME/.cargo})" >&2; exit 1; }
+DST="${CUDARC_PATCH_DST:-$HOME/cudarc-0.19.10-sync-alloc}"
 rm -rf "$DST" && cp -r "$SRC" "$DST" && chmod -R u+w "$DST"
 sed -i 's/memory_pools_supported > 0$/memory_pools_supported > 0 \&\& std::env::var_os("CUDARC_ASYNC_ALLOC").is_some()/' \
   "$DST/src/driver/safe/core.rs"

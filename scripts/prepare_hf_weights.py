@@ -64,7 +64,8 @@ def infer_clean_source_label(src: str) -> str:
 def render_model_card(source_label: str, repo_id: str) -> str:
     short_name = repo_id.split("/")[-1]
     return f"""---
-license: apache-2.0
+license: gemma
+license_link: https://ai.google.dev/gemma/terms
 base_model: {source_label}
 library_name: anvil-rt
 tags:
@@ -79,6 +80,8 @@ tags:
 # {short_name}
 
 Pre-rotated `W8T` (`brain-w8t-rot`) weights converted from [`{source_label}`](https://huggingface.co/{source_label}) for zero-Python inference with [`anvil-rt`](https://github.com/Aryan95614/anvil-rt).
+
+> **License & Attribution Notice:** These weights are a quantized derivative of `{source_label}` (Physical Intelligence π0.5 built on Google PaliGemma / Gemma). Gemma is provided under and subject to the [Gemma Terms of Use](https://ai.google.dev/gemma/terms) (including the Gemma Prohibited Use Policy); downstream use and redistribution of these derivative weights remain subject to those terms. The [`anvil-rt`](https://github.com/Aryan95614/anvil-rt) runtime code and Python SDK are separately licensed under the MIT License.
 
 - **SigLIP + PaliGemma VLM linear layers**: block-128 Walsh-Hadamard input-rotated symmetric int8 (`128`-element group scales, pre-transposed `.rqt` / `.rscale_t`, with `down_proj` offline double-quantized so 8 GB edge boards need zero `f32` load temporaries).
 - **Action expert (`gemma_expert`)**: preserved in `bf16`.

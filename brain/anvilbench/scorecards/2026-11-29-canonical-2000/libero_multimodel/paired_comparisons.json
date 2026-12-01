@@ -1,0 +1,70 @@
+{
+  "anvil_vs_cosmos3_edge_libero": {
+    "status": "paired",
+    "n_paired": 200,
+    "both_pass": 186,
+    "only_ours": 6,
+    "only_stock": 8,
+    "both_fail": 0,
+    "ours_pct": 96.0,
+    "stock_pct": 97.0,
+    "diff_pp": -1.0,
+    "diff_ci95_pp": [
+      -4.66,
+      2.66
+    ],
+    "mcnemar_p": 0.790527,
+    "tost_2pp_p": 0.296358
+  },
+  "anvil_vs_cosmos3_edge_libero_pro": {
+    "status": "paired",
+    "n_paired": 151,
+    "both_pass": 60,
+    "only_ours": 15,
+    "only_stock": 5,
+    "both_fail": 71,
+    "ours_pct": 49.67,
+    "stock_pct": 43.05,
+    "diff_pp": 6.62,
+    "diff_ci95_pp": [
+      0.91,
+      12.33
+    ],
+    "mcnemar_p": 0.041389,
+    "tost_2pp_p": 0.943775
+  },
+  "anvil_vs_pi0_libero": {
+    "status": "paired",
+    "n_paired": 200,
+    "both_pass": 142,
+    "only_ours": 50,
+    "only_stock": 5,
+    "both_fail": 3,
+    "ours_pct": 96.0,
+    "stock_pct": 73.5,
+    "diff_pp": 22.5,
+    "diff_ci95_pp": [
+      15.94,
+      29.06
+    ],
+    "mcnemar_p": 0.0,
+    "tost_2pp_p": 1.0
+  },
+  "anvil_vs_pi0_libero_pro": {
+    "status": "paired",
+    "n_paired": 151,
+    "both_pass": 17,
+    "only_ours": 58,
+    "only_stock": 2,
+    "both_fail": 74,
+    "ours_pct": 49.67,
+    "stock_pct": 12.58,
+    "diff_pp": 37.09,
+    "diff_ci95_pp": [
+      28.96,
+      45.22
+    ],
+    "mcnemar_p": 0.0,
+    "tost_2pp_p": 1.0
+  }
+}
