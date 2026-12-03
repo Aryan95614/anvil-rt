@@ -272,6 +272,10 @@ anvil-rt/
     └── anvilbench/                    # 2,000-episode sealed regression suite & Jetson gauntlet
 ```
 
+## Repository History Note
+
+This public runtime (`anvil-rt`) was extracted from a larger private robotics repository to release the standalone inference engine, custom CUDA/`cuda-oxide` kernels, and `AnvilBench` evaluation suite cleanly. All development happened outside of academic and co-op hours; unrelated history was filtered during extraction, so the public history spans a shorter window than the underlying build. Every kernel, profiler trace, and benchmark artifact reflects iterative, hands-on engineering and hardware verification on a physical 8 GB Jetson Orin Nano.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
