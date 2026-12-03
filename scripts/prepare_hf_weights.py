@@ -302,6 +302,8 @@ def main() -> int:
     out_safetensors = args.out_dir / "model.safetensors"
 
     if args.dry_run:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         print(f"[dry-run] source checkpoint : {args.src} (label: {source_label})")
         print(f"[dry-run] output file       : {out_safetensors} (format=brain-w8t-rot, down_proj offline rotmix2)")
         print(f"[dry-run] model card        : {args.out_dir / 'README.md'}")

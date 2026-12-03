@@ -89,7 +89,7 @@ class TestAnvilRtSdk(unittest.TestCase):
     def test_cuda_library_oserror_falls_back_cleanly_to_cpu_library(self) -> None:
         real_cpu_lib = _candidate_library_paths()[0]
         cuda_name, cpu_name = _candidate_names()[0], _candidate_names()[1]
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             pkg_dir = Path(tmp).resolve() / "anvil_rt"
             lib_dir = pkg_dir / "_lib"
             lib_dir.mkdir(parents=True)
@@ -104,7 +104,7 @@ class TestAnvilRtSdk(unittest.TestCase):
             self.assertEqual(loaded.anvil_rt_version().decode("utf-8"), "0.1.0")
 
     def test_windows_cuda_path_and_dll_directory_registration(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             cuda_root = Path(tmp).resolve() / "CUDA" / "v12.6"
             bin_dir = cuda_root / "bin"
             bin_x64 = bin_dir / "x64"
@@ -138,7 +138,7 @@ class TestAnvilRtSdk(unittest.TestCase):
         self.assertTrue(len(str(ctx.exception)) > 0)
 
     def test_resolve_weights_accepts_existing_local_directory(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             self.assertEqual(resolve_weights(tmp), Path(tmp))
 
     def test_lerobot_policy_chunk_queue_and_duck_typed_tensors(self) -> None:
@@ -216,7 +216,7 @@ class TestAnvilRtSdk(unittest.TestCase):
     def test_resolve_weights_checks_local_existence_before_hf_repo_pattern(self) -> None:
         import os
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             old_cwd = os.getcwd()
             try:
                 os.chdir(tmp)
@@ -270,7 +270,7 @@ class TestAnvilRtSdk(unittest.TestCase):
             hdr_bytes = json.dumps(header).encode("utf-8")
             path.write_bytes(struct.pack("<Q", len(hdr_bytes)) + hdr_bytes + b"".join(blobs))
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             ckpt = Path(tmp)
             tok_path = ckpt / "tokenizer.json"
             tok_path.write_text(json.dumps(minimal_tok), encoding="utf-8")
